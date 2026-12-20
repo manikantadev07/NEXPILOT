@@ -27,8 +27,11 @@ public static class Win32Interop
     private const uint INPUT_KEYBOARD = 1;
     private const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
     private const uint MOUSEEVENTF_LEFTUP = 0x0004;
+    private const uint MOUSEEVENTF_RIGHTDOWN = 0x0008;
+    private const uint MOUSEEVENTF_RIGHTUP = 0x0010;
     private const uint MOUSEEVENTF_WHEEL = 0x0800;
     private const uint MOUSEEVENTF_HWHEEL = 0x1000;
+    private const int SW_RESTORE = 9;
     private const uint KEYEVENTF_KEYUP = 0x0002;
     private const uint KEYEVENTF_UNICODE = 0x0004;
     private const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
@@ -102,6 +105,70 @@ public static class Win32Interop
 
     [DllImport("user32.dll")]
     public static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsIconic(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+
+    [DllImport("kernel32.dll")]
+    private static extern uint GetCurrentThreadId();
+
+    private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+    public static bool ForceForegroundWindow(IntPtr hWnd)
+    {
+        if (hWnd == IntPtr.Zero) return false;
+        if (IsIconic(hWnd)) ShowWindow(hWnd, SW_RESTORE);
+        var fg = GetForegroundWindow();
+        uint curTid = GetCurrentThreadId();
+        uint fgTid = fg != IntPtr.Zero ? GetWindowThreadProcessId(fg, out _) : 0;
+        bool attached = false;
+        try
+        {
+            if (fgTid != 0 && fgTid != curTid)
+                attached = AttachThreadInput(curTid, fgTid, true);
+            return SetForegroundWindow(hWnd);
+        }
+        finally
+        {
+            if (attached) AttachThreadInput(curTid, fgTid, false);
+        }
+    }
+
+    public static IntPtr FindVisibleWindowByTitleOrProcess(string needle)
+    {
+        if (string.IsNullOrWhiteSpace(needle)) return IntPtr.Zero;
+        IntPtr match = IntPtr.Zero;
+        EnumWindows((hwnd, _) =>
+        {
+            if (!IsWindowVisible(hwnd)) return true;
+            var title = GetWindowTitle(hwnd);
+            if (!string.IsNullOrEmpty(title) && title.Contains(needle, StringComparison.OrdinalIgnoreCase))
+            {
+                match = hwnd;
+                return false;
+            }
+            var proc = GetWindowProcessName(hwnd);
+            if (!string.IsNullOrEmpty(proc) && proc.Contains(needle, StringComparison.OrdinalIgnoreCase))
+            {
+                match = hwnd;
+                return false;
+            }
+            return true;
+        }, IntPtr.Zero);
+        return match;
+    }
 
     [DllImport("user32.dll")]
     public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
@@ -217,38 +284,97 @@ public static class Win32Interop
         SendInput(1, [inp], Marshal.SizeOf<INPUT>());
     }
 
-    public static void ClickAtScreenPoint(int screenX, int screenY)
+    public static void ClickAtScreenPoint(int screenX, int screenY, string button = "left")
     {
         SetCursorPos(screenX, screenY);
-        var inputs = new[]
+        if (button == "right")
         {
-            new INPUT { type = INPUT_MOUSE, u = new InputUnion { mi = new MOUSEINPUT { dwFlags = MOUSEEVENTF_LEFTDOWN, dwExtraInfo = OurTag } } },
-            new INPUT { type = INPUT_MOUSE, u = new InputUnion { mi = new MOUSEINPUT { dwFlags = MOUSEEVENTF_LEFTUP, dwExtraInfo = OurTag } } }
-        };
-        SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
+            SendInput(2, [
+                new INPUT { type = INPUT_MOUSE, u = new InputUnion { mi = new MOUSEINPUT { dwFlags = MOUSEEVENTF_RIGHTDOWN, dwExtraInfo = OurTag } } },
+                new INPUT { type = INPUT_MOUSE, u = new InputUnion { mi = new MOUSEINPUT { dwFlags = MOUSEEVENTF_RIGHTUP, dwExtraInfo = OurTag } } }
+            ], Marshal.SizeOf<INPUT>());
+            return;
+        }
+        var down = new INPUT { type = INPUT_MOUSE, u = new InputUnion { mi = new MOUSEINPUT { dwFlags = MOUSEEVENTF_LEFTDOWN, dwExtraInfo = OurTag } } };
+        var up = new INPUT { type = INPUT_MOUSE, u = new InputUnion { mi = new MOUSEINPUT { dwFlags = MOUSEEVENTF_LEFTUP, dwExtraInfo = OurTag } } };
+        if (button == "double")
+            SendInput(4, [down, up, down, up], Marshal.SizeOf<INPUT>());
+        else
+            SendInput(2, [down, up], Marshal.SizeOf<INPUT>());
     }
 
-    public static void SendChord(ushort modVk, ushort keyVk)
+    public static async Task MoveMouseSmoothAsync(int targetX, int targetY, CancellationToken ct, int steps = 8)
     {
-        var inputs = new[]
+        if (!GetCursorPos(out var start))
         {
-            new INPUT { type = INPUT_KEYBOARD, u = new InputUnion { ki = new KEYBDINPUT { wVk = modVk, wScan = (ushort)(MapVirtualKeyW(modVk, 0) & 0xFF), dwExtraInfo = OurTag } } },
-            new INPUT { type = INPUT_KEYBOARD, u = new InputUnion { ki = new KEYBDINPUT { wVk = keyVk, wScan = (ushort)(MapVirtualKeyW(keyVk, 0) & 0xFF), dwExtraInfo = OurTag } } },
-            new INPUT { type = INPUT_KEYBOARD, u = new InputUnion { ki = new KEYBDINPUT { wVk = keyVk, wScan = (ushort)(MapVirtualKeyW(keyVk, 0) & 0xFF), dwFlags = KEYEVENTF_KEYUP, dwExtraInfo = OurTag } } },
-            new INPUT { type = INPUT_KEYBOARD, u = new InputUnion { ki = new KEYBDINPUT { wVk = modVk, wScan = (ushort)(MapVirtualKeyW(modVk, 0) & 0xFF), dwFlags = KEYEVENTF_KEYUP, dwExtraInfo = OurTag } } }
+            SetCursorPos(targetX, targetY);
+            return;
+        }
+        for (int i = 1; i <= steps; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            double t = (double)i / steps;
+            SetCursorPos((int)Math.Round(start.X + (targetX - start.X) * t),
+                         (int)Math.Round(start.Y + (targetY - start.Y) * t));
+            await Task.Delay(8, ct);
+        }
+    }
+
+    public static async Task DragMouseSmoothAsync(int startX, int startY, int endX, int endY, CancellationToken ct, int steps = 12)
+    {
+        SetCursorPos(startX, startY);
+        await Task.Delay(25, ct);
+        SendInput(1, [new INPUT { type = INPUT_MOUSE, u = new InputUnion { mi = new MOUSEINPUT { dwFlags = MOUSEEVENTF_LEFTDOWN, dwExtraInfo = OurTag } } }], Marshal.SizeOf<INPUT>());
+        try
+        {
+            for (int i = 1; i <= steps; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                double t = (double)i / steps;
+                SetCursorPos((int)Math.Round(startX + (endX - startX) * t),
+                             (int)Math.Round(startY + (endY - startY) * t));
+                await Task.Delay(12, ct);
+            }
+        }
+        finally
+        {
+            SendInput(1, [new INPUT { type = INPUT_MOUSE, u = new InputUnion { mi = new MOUSEINPUT { dwFlags = MOUSEEVENTF_LEFTUP, dwExtraInfo = OurTag } } }], Marshal.SizeOf<INPUT>());
+        }
+    }
+
+    public static void SendChord(ushort modVk, ushort keyVk, bool withShift = false)
+    {
+        var list = new List<INPUT>(6)
+        {
+            new() { type = INPUT_KEYBOARD, u = new InputUnion { ki = new KEYBDINPUT { wVk = modVk, wScan = (ushort)(MapVirtualKeyW(modVk, 0) & 0xFF), dwExtraInfo = OurTag } } }
         };
-        SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
+        if (withShift)
+            list.Add(new INPUT { type = INPUT_KEYBOARD, u = new InputUnion { ki = new KEYBDINPUT { wVk = 0x10, wScan = (ushort)(MapVirtualKeyW(0x10, 0) & 0xFF), dwExtraInfo = OurTag } } });
+        list.Add(new INPUT { type = INPUT_KEYBOARD, u = new InputUnion { ki = new KEYBDINPUT { wVk = keyVk, wScan = (ushort)(MapVirtualKeyW(keyVk, 0) & 0xFF), dwExtraInfo = OurTag } } });
+        list.Add(new INPUT { type = INPUT_KEYBOARD, u = new InputUnion { ki = new KEYBDINPUT { wVk = keyVk, wScan = (ushort)(MapVirtualKeyW(keyVk, 0) & 0xFF), dwFlags = KEYEVENTF_KEYUP, dwExtraInfo = OurTag } } });
+        if (withShift)
+            list.Add(new INPUT { type = INPUT_KEYBOARD, u = new InputUnion { ki = new KEYBDINPUT { wVk = 0x10, wScan = (ushort)(MapVirtualKeyW(0x10, 0) & 0xFF), dwFlags = KEYEVENTF_KEYUP, dwExtraInfo = OurTag } } });
+        list.Add(new INPUT { type = INPUT_KEYBOARD, u = new InputUnion { ki = new KEYBDINPUT { wVk = modVk, wScan = (ushort)(MapVirtualKeyW(modVk, 0) & 0xFF), dwFlags = KEYEVENTF_KEYUP, dwExtraInfo = OurTag } } });
+        SendInput((uint)list.Count, [.. list], Marshal.SizeOf<INPUT>());
     }
 
     public static bool SendKeyName(string keyName)
     {
-        switch (keyName.Trim().ToLowerInvariant())
+        var k = keyName.Trim().ToLowerInvariant();
+        if (k.Length == 1 && char.IsAsciiLetterOrDigit(k[0]))
+        {
+            SendVk(char.ToUpperInvariant(k[0]));
+            return true;
+        }
+        switch (k)
         {
             case "enter": SendVk(0x0D); return true;
             case "escape": SendVk(0x1B); return true;
             case "tab": SendVk(0x09); return true;
+            case "shift+tab": SendChord(0x10, 0x09); return true;
             case "backspace": SendVk(0x08); return true;
             case "delete": SendVk(0x2E, extended: true); return true;
+            case "insert": SendVk(0x2D, extended: true); return true;
             case "space": SendVk(0x20); return true;
             case "up": SendVk(0x26, extended: true); return true;
             case "down": SendVk(0x28, extended: true); return true;
@@ -258,21 +384,57 @@ public static class Win32Interop
             case "end": SendVk(0x23, extended: true); return true;
             case "pageup": SendVk(0x21, extended: true); return true;
             case "pagedown": SendVk(0x22, extended: true); return true;
+            case "slash": SendVk(0xBF); return true;
+            case "plus": SendVk(0xBB); return true;
+            case "minus": SendVk(0xBD); return true;
+            case "bracketleft": SendVk(0xDB); return true;
+            case "bracketright": SendVk(0xDD); return true;
+            case "comma": SendVk(0xBC); return true;
+            case "period": SendVk(0xBE); return true;
+            case "f1": SendVk(0x70); return true;
+            case "f2": SendVk(0x71); return true;
+            case "f3": SendVk(0x72); return true;
+            case "f5": SendVk(0x74); return true;
+            case "f6": SendVk(0x75); return true;
+            case "f7": SendVk(0x76); return true;
+            case "f8": SendVk(0x77); return true;
+            case "f9": SendVk(0x78); return true;
+            case "f10": SendVk(0x79); return true;
+            case "f11": SendVk(0x7A); return true;
+            case "f12": SendVk(0x7B); return true;
             case "ctrl+a": SendChord(0x11, 0x41); return true;
-            case "ctrl+l": SendChord(0x11, 0x4C); return true;
+            case "ctrl+b": SendChord(0x11, 0x42); return true;
+            case "ctrl+c": SendChord(0x11, 0x43); return true;
+            case "ctrl+e": SendChord(0x11, 0x45); return true;
             case "ctrl+f": SendChord(0x11, 0x46); return true;
-            case "slash":
-                // VK_OEM_2 triggers YouTube's '/' search shortcut reliably in Chromium
-                SendVk(0xBF);
-                return true;
-            default:
-                return false;
+            case "ctrl+i": SendChord(0x11, 0x49); return true;
+            case "ctrl+k": SendChord(0x11, 0x4B); return true;
+            case "ctrl+l": SendChord(0x11, 0x4C); return true;
+            case "ctrl+n": SendChord(0x11, 0x4E); return true;
+            case "ctrl+o": SendChord(0x11, 0x4F); return true;
+            case "ctrl+p": SendChord(0x11, 0x50); return true;
+            case "ctrl+s": SendChord(0x11, 0x53); return true;
+            case "ctrl+t": SendChord(0x11, 0x54); return true;
+            case "ctrl+u": SendChord(0x11, 0x55); return true;
+            case "ctrl+v": SendChord(0x11, 0x56); return true;
+            case "ctrl+w": SendChord(0x11, 0x57); return true;
+            case "ctrl+x": SendChord(0x11, 0x58); return true;
+            case "ctrl+y": SendChord(0x11, 0x59); return true;
+            case "ctrl+z": SendChord(0x11, 0x5A); return true;
+            case "ctrl+shift+z": SendChord(0x11, 0x5A, withShift: true); return true;
+            case "ctrl+plus": SendChord(0x11, 0xBB); return true;
+            case "ctrl+minus": SendChord(0x11, 0xBD); return true;
+            case "ctrl+0": SendChord(0x11, 0x30); return true;
+            case "alt+tab": SendChord(0x12, 0x09); return true;
+            case "alt+left": SendChord(0x12, 0x25); return true;
+            case "alt+right": SendChord(0x12, 0x27); return true;
+            default: return false;
         }
     }
 
     /// <summary>
-    /// Types Unicode text visibly by grapheme cluster (preserving Telugu combining characters!),
-    /// without clobbering the user's clipboard. Invokes onElement after each text element.
+    /// Fast Unicode typing preserving Telugu grapheme clusters and batching ASCII runs
+    /// into single SendInput calls (~5-10x faster than 16ms/char delays!).
     /// </summary>
     public static async Task TypeUnicodeByGraphemeAsync(
         string text,
@@ -284,44 +446,61 @@ public static class Win32Interop
         if (clearExisting)
         {
             SendChord(0x11, 0x41); // Ctrl+A
-            await Task.Delay(50, ct);
+            await Task.Delay(15, ct);
             SendVk(0x08); // Backspace
-            await Task.Delay(50, ct);
+            await Task.Delay(15, ct);
         }
 
         var normalized = text.Replace("\r\n", "\n");
         var en = StringInfo.GetTextElementEnumerator(normalized);
         var built = new System.Text.StringBuilder();
+        var batch = new List<INPUT>(32);
+
+        void FlushBatch()
+        {
+            if (batch.Count == 0) return;
+            SendInput((uint)batch.Count, [.. batch], Marshal.SizeOf<INPUT>());
+            batch.Clear();
+        }
+
         while (en.MoveNext())
         {
             ct.ThrowIfCancellationRequested();
             var elem = en.GetTextElement();
             if (elem is "\n" or "\r")
             {
+                FlushBatch();
                 SendVk(0x0D);
             }
             else if (elem == "\t")
             {
+                FlushBatch();
                 SendVk(0x09);
             }
             else
             {
-                var inputs = new List<INPUT>(elem.Length * 2);
                 foreach (var ch in elem)
                 {
-                    inputs.Add(KeyUnicode(ch, false));
-                    inputs.Add(KeyUnicode(ch, true));
+                    batch.Add(KeyUnicode(ch, false));
+                    batch.Add(KeyUnicode(ch, true));
                 }
-                SendInput((uint)inputs.Count, [.. inputs], Marshal.SizeOf<INPUT>());
+                // Batch up to 12 chars / 24 key events per SendInput for snappy speed while keeping Telugu clusters intact
+                if (batch.Count >= 24 || elem.Length > 1)
+                {
+                    FlushBatch();
+                    onProgress?.Invoke(built.Append(elem).ToString());
+                    await Task.Yield();
+                    continue;
+                }
             }
             built.Append(elem);
-            onProgress?.Invoke(built.ToString());
-            await Task.Delay(16, ct);
         }
+        FlushBatch();
+        onProgress?.Invoke(built.ToString());
 
         if (pressEnter)
         {
-            await Task.Delay(80, ct);
+            await Task.Delay(25, ct);
             SendVk(0x0D);
         }
     }

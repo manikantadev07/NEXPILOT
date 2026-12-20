@@ -146,6 +146,35 @@ public static class UiAutomationHelper
                 new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit),
                 new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ComboBox)
             );
+            // Fast path: FindFirst exact match avoids walking thousands of Chrome/YouTube DOM nodes!
+            foreach (var frag in nameFragments)
+            {
+                var exact = root.FindFirst(TreeScope.Descendants, new AndCondition(
+                    typeCond,
+                    new PropertyCondition(AutomationElement.IsEnabledProperty, true),
+                    new PropertyCondition(AutomationElement.NameProperty, frag, PropertyConditionFlags.IgnoreCase)));
+                if (exact is not null && !exact.Current.IsPassword)
+                {
+                    var enm = exact.Current.Name ?? "";
+                    if (!(frag.Equals("Search", StringComparison.OrdinalIgnoreCase) &&
+                          (enm.Contains("address and search bar", StringComparison.OrdinalIgnoreCase) ||
+                           enm.Contains("search tabs", StringComparison.OrdinalIgnoreCase) ||
+                           enm.Contains("tab search", StringComparison.OrdinalIgnoreCase))))
+                    {
+                        var er = exact.Current.BoundingRectangle;
+                        Rect? eBounds = (er.IsEmpty || double.IsNaN(er.X) || er.Width <= 0 || er.Height <= 0) ? null : new Rect(er.X, er.Y, er.Width, er.Height);
+                        if (eBounds is not null)
+                        {
+                            Win32Interop.ClickAtScreenPoint(
+                                (int)Math.Round(eBounds.Value.Left + Math.Min(eBounds.Value.Width / 2.0, 140)),
+                                (int)Math.Round(eBounds.Value.Top + eBounds.Value.Height / 2.0));
+                        }
+                        try { exact.SetFocus(); } catch { }
+                        return new UiControlResult(true, $"Focused '{enm}'.", eBounds);
+                    }
+                }
+            }
+
             var enabledCond = new AndCondition(typeCond, new PropertyCondition(AutomationElement.IsEnabledProperty, true));
             var edits = root.FindAll(TreeScope.Descendants, enabledCond);
 

@@ -1,13 +1,18 @@
 # Build outputs & published binaries (upload releases via GitHub Releases, not git!)
+*.exe
 bin/
 obj/
 artifacts/
 src/NexPilot.Installer/payload/
 publish/
+release/
+dist/
 out/
+node_modules/
 
 # User settings, secrets, and keys (NEVER commit secrets!)
 settings.json
+.env
 *.env
 .env*
 *.key

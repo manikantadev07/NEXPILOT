@@ -37,8 +37,23 @@ public sealed class FakeExecutor : IActionExecutor
     public Task<ActionResult> ExecuteClickNamedControlAsync(string controlName, ExecutionContextSnapshot ctx, CancellationToken ct) =>
         Task.FromResult(new ActionResult(true, AssistantState.Done, $"Clicked {controlName}"));
 
-    public Task<ActionResult> ExecuteClickScreenTargetAsync(string targetDescription, ExecutionContextSnapshot ctx, CancellationToken ct) =>
-        Task.FromResult(new ActionResult(true, AssistantState.Done, $"Clicked screen target {targetDescription}"));
+    public Task<ActionResult> ExecuteClickScreenTargetAsync(string targetDescription, ExecutionContextSnapshot ctx, CancellationToken ct, string button = "left") =>
+        Task.FromResult(new ActionResult(true, AssistantState.Done, $"Clicked screen target {targetDescription} ({button})"));
+
+    public Task<ActionResult> ExecuteMoveMouseToTargetAsync(string targetDescription, ExecutionContextSnapshot ctx, CancellationToken ct) =>
+        Task.FromResult(new ActionResult(true, AssistantState.Done, $"Moved to {targetDescription}"));
+
+    public Task<ActionResult> ExecuteDragMouseBetweenTargetsAsync(string fromDescription, string toDescription, ExecutionContextSnapshot ctx, CancellationToken ct) =>
+        Task.FromResult(new ActionResult(true, AssistantState.Done, $"Dragged {fromDescription} to {toDescription}"));
+
+    public Task<ActionResult> ExecuteSystemVolumeAsync(string action, int amount, CancellationToken ct) =>
+        Task.FromResult(new ActionResult(true, AssistantState.Done, $"Volume {action} {amount}"));
+
+    public Task<ActionResult> ExecuteSystemBrightnessAsync(string action, int amount, CancellationToken ct) =>
+        Task.FromResult(new ActionResult(true, AssistantState.Done, $"Brightness {action} {amount}"));
+
+    public Task<ActionResult> ExecuteBatteryStatusAsync(CancellationToken ct) =>
+        Task.FromResult(new ActionResult(true, AssistantState.Done, "Battery 85%"));
 
     public Task<ActionResult> ExecuteTypeTextAsync(string text, ExecutionContextSnapshot ctx, CancellationToken ct, bool clearExisting = false, bool pressEnter = false) =>
         Task.FromResult(new ActionResult(true, AssistantState.Done, $"Typed {text}"));
@@ -283,10 +298,69 @@ public class NexPilotTests
     {
         Assert.Null(ActionDispatcher.ValidateProposal(new ActionProposal("k1", ActionType.PressKey, 1, Target: "enter")));
         Assert.Null(ActionDispatcher.ValidateProposal(new ActionProposal("k2", ActionType.PressKey, 1, Target: "ctrl+a")));
+        Assert.Null(ActionDispatcher.ValidateProposal(new ActionProposal("k2b", ActionType.PressKey, 1, Target: "ctrl+b")));
+        Assert.Null(ActionDispatcher.ValidateProposal(new ActionProposal("k2c", ActionType.PressKey, 1, Target: "ctrl+k")));
+        Assert.Null(ActionDispatcher.ValidateProposal(new ActionProposal("k2d", ActionType.PressKey, 1, Target: "k")));
         Assert.NotNull(ActionDispatcher.ValidateProposal(new ActionProposal("k3", ActionType.PressKey, 1, Target: "alt+f4")));
         Assert.NotNull(ActionDispatcher.ValidateProposal(new ActionProposal("k4", ActionType.PressKey, 1, Target: "win+r")));
         Assert.NotNull(ActionDispatcher.ValidateProposal(new ActionProposal("s1", ActionType.ClickScreenTarget, 1, Target: "Send")));
         Assert.NotNull(ActionDispatcher.ValidateProposal(new ActionProposal("s2", ActionType.ClickScreenTarget, 1, Target: "పంపు")));
+    }
+
+    [Theory]
+    [InlineData("volume up", "up", 15)]
+    [InlineData("increase volume", "up", 15)]
+    [InlineData("వాల్యూమ్ పెంచు", "up", 15)]
+    [InlineData("వాల్యూమ్ తగ్గించు", "down", 15)]
+    [InlineData("set volume to 70", "set", 70)]
+    [InlineData("mute", "mute", 0)]
+    [InlineData("unmute", "unmute", 0)]
+    public void ParsesSystemVolumeEnglishAndTelugu(string input, string expectedDir, int expectedAmount)
+    {
+        var p = CommandParser.TryParseLocal(input, 1);
+        Assert.NotNull(p);
+        Assert.Equal(ActionType.SystemVolume, p.Type);
+        Assert.Equal(expectedDir, p.Direction);
+        Assert.Equal(expectedAmount, p.Amount);
+    }
+
+    [Fact]
+    public void MapsVideoEditorAliasesAndVolumeToolName()
+    {
+        Assert.Equal("Adobe Premiere Pro", CommandParser.NormalizeAppAlias("premiere pro"));
+        Assert.Equal("VN", CommandParser.NormalizeAppAlias("విఎన్"));
+        Assert.Equal("system_volume", ActionDispatcher.ActionTypeToToolName(ActionType.SystemVolume));
+        Assert.Equal("drag_mouse", ActionDispatcher.ActionTypeToToolName(ActionType.DragMouseBetweenTargets));
+        Assert.Equal("double_click_target", ActionDispatcher.ActionTypeToToolName(ActionType.DoubleClickScreenTarget));
+        Assert.Equal("system_brightness", ActionDispatcher.ActionTypeToToolName(ActionType.SystemBrightness));
+        Assert.Equal("battery_status", ActionDispatcher.ActionTypeToToolName(ActionType.BatteryStatus));
+    }
+
+    [Theory]
+    [InlineData("brightness up", "up", 15)]
+    [InlineData("decrease brightness", "down", 15)]
+    [InlineData("set brightness to 60", "set", 60)]
+    [InlineData("బ్రైట్‌నెస్ పెంచు", "up", 15)]
+    [InlineData("బ్రైట్నెస్ తగ్గించు", "down", 15)]
+    public void ParsesSystemBrightnessEnglishAndTelugu(string input, string expectedDir, int expectedAmount)
+    {
+        var p = CommandParser.TryParseLocal(input, 1);
+        Assert.NotNull(p);
+        Assert.Equal(ActionType.SystemBrightness, p.Type);
+        Assert.Equal(expectedDir, p.Direction);
+        Assert.Equal(expectedAmount, p.Amount);
+    }
+
+    [Theory]
+    [InlineData("battery percentage")]
+    [InlineData("how much charge left")]
+    [InlineData("చార్జ్ ఎంత ఉంది")]
+    [InlineData("బ్యాటరీ ఎంత ఉంది")]
+    public void ParsesBatteryStatusEnglishAndTelugu(string input)
+    {
+        var p = CommandParser.TryParseLocal(input, 1);
+        Assert.NotNull(p);
+        Assert.Equal(ActionType.BatteryStatus, p.Type);
     }
 
     [Fact]

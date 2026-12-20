@@ -45,6 +45,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         _cue = cue;
         _gmailApi = new GmailApiClient(creds);
         Dispatcher = new ActionDispatcher(this, settings.ConfirmationTimeoutSeconds);
+        _apps.WarmUpAsync();
 
         Dispatcher.StateChanged += OnDispatcherStateChanged;
         Dispatcher.PendingDraftChanged += draft => _overlay.ShowDraftReview(draft);
@@ -86,13 +87,11 @@ public sealed class AssistantController : IActionExecutor, IDisposable
     private void OnDispatcherStateChanged(AssistantState st, string msg)
     {
         _overlay.SetState(st, msg);
-        // Voice-only output: speak errors and completed results whenever Live audio isn't actively replying
-        bool liveSpeakingRecently = (DateTimeOffset.UtcNow - _lastLiveAudioUtc).TotalSeconds < 2.2;
+        // Single consistent voice: when Gemini Live is connected, Live speaks the response itself
+        // (never double-speak with offline Windows TTS or mix male/female / Telugu/English voices!).
+        if (_live.IsConnected) return;
         if (!string.IsNullOrWhiteSpace(msg) && st is AssistantState.Error or AssistantState.Done or AssistantState.WaitingConfirmation)
-        {
-            if (st == AssistantState.Error || !liveSpeakingRecently)
-                _speech.Speak(msg);
-        }
+            _speech.Speak(msg);
     }
 
     public void StopAll(string reason = "Stopped")
@@ -393,19 +392,22 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         return Task.FromResult(new ActionResult(res.Ok, res.Ok ? AssistantState.Done : AssistantState.Error, res.Message));
     }
 
-    public async Task<ActionResult> ExecuteClickScreenTargetAsync(string targetDescription, ExecutionContextSnapshot ctx, CancellationToken ct)
+    public async Task<ActionResult> ExecuteClickScreenTargetAsync(string targetDescription, ExecutionContextSnapshot ctx, CancellationToken ct, string button = "left")
     {
         ct.ThrowIfCancellationRequested();
-        var uia = UiAutomationHelper.ClickNamedControl(ctx.ActiveWindowHandle, targetDescription);
-        if (uia.Ok)
+        if (button == "left")
         {
-            if (uia.Bounds is not null) _cue.ShowHighlightAndRipple(uia.Bounds.Value);
-            return new ActionResult(true, AssistantState.Done, uia.Message);
+            var uia = UiAutomationHelper.ClickNamedControl(ctx.ActiveWindowHandle, targetDescription);
+            if (uia.Ok)
+            {
+                if (uia.Bounds is not null) _cue.ShowHighlightAndRipple(uia.Bounds.Value);
+                return new ActionResult(true, AssistantState.Done, uia.Message);
+            }
         }
 
         var apiKey = _creds.Read(WindowsCredentialStore.GeminiTarget);
         if (string.IsNullOrWhiteSpace(apiKey))
-            return new ActionResult(false, AssistantState.Error, $"Control '{targetDescription}' not found via UI Automation. Add Gemini API key for screen vision.");
+            return new ActionResult(false, AssistantState.Error, $"Control '{targetDescription}' not found. Add Gemini API key for screen vision.");
 
         var shot = ScreenHelper.CaptureActiveScreen();
         if (shot is null)
@@ -417,15 +419,90 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         if (!vision.Found)
             return new ActionResult(false, AssistantState.Error, $"Could not find '{targetDescription}' on screen.");
         if (vision.IsHighRisk)
-            return new ActionResult(false, AssistantState.Error, $"Refused: '{vision.Label}' requires explicit user confirmation.");
+            return new ActionResult(false, AssistantState.Error, $"Refused: '{vision.Label}' requires confirmation.");
 
         int px = shot.ScreenBounds.Left + (int)Math.Round(vision.XNorm * shot.ScreenBounds.Width);
         int py = shot.ScreenBounds.Top + (int)Math.Round(vision.YNorm * shot.ScreenBounds.Height);
-        var cueRect = new Rect(px - 28, py - 22, 56, 44);
-        _cue.ShowHighlightAndRipple(cueRect);
-        await Task.Delay(120, ct);
-        Win32Interop.ClickAtScreenPoint(px, py);
-        return new ActionResult(true, AssistantState.Done, $"Clicked '{(string.IsNullOrWhiteSpace(vision.Label) ? targetDescription : vision.Label)}'.");
+        await Win32Interop.MoveMouseSmoothAsync(px, py, ct, steps: 6);
+        _cue.ShowHighlightAndRipple(new Rect(px - 28, py - 22, 56, 44));
+        Win32Interop.ClickAtScreenPoint(px, py, button);
+        var verb = button switch { "double" => "Double-clicked", "right" => "Right-clicked", _ => "Clicked" };
+        return new ActionResult(true, AssistantState.Done, $"{verb} {(string.IsNullOrWhiteSpace(vision.Label) ? targetDescription : vision.Label)}.");
+    }
+
+    public async Task<ActionResult> ExecuteMoveMouseToTargetAsync(string targetDescription, ExecutionContextSnapshot ctx, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var apiKey = _creds.Read(WindowsCredentialStore.GeminiTarget);
+        if (string.IsNullOrWhiteSpace(apiKey))
+            return new ActionResult(false, AssistantState.Error, "Add Gemini API key for screen vision mouse movement.");
+
+        var shot = ScreenHelper.CaptureActiveScreen();
+        if (shot is null) return new ActionResult(false, AssistantState.Error, "Could not capture the screen.");
+        var vision = await _gemini.FindScreenTargetAsync(apiKey, _settings.TextModel, shot.JpegBytes, targetDescription, ct);
+        if (!vision.Ok || !vision.Found)
+            return new ActionResult(false, AssistantState.Error, $"Could not find '{targetDescription}' on screen.");
+
+        int px = shot.ScreenBounds.Left + (int)Math.Round(vision.XNorm * shot.ScreenBounds.Width);
+        int py = shot.ScreenBounds.Top + (int)Math.Round(vision.YNorm * shot.ScreenBounds.Height);
+        await Win32Interop.MoveMouseSmoothAsync(px, py, ct, steps: 8);
+        _cue.ShowPointerAt(new Rect(px - 10, py - 10, 20, 20));
+        return new ActionResult(true, AssistantState.Done, $"Moved pointer to {(string.IsNullOrWhiteSpace(vision.Label) ? targetDescription : vision.Label)}.");
+    }
+
+    public async Task<ActionResult> ExecuteDragMouseBetweenTargetsAsync(string fromDescription, string toDescription, ExecutionContextSnapshot ctx, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var apiKey = _creds.Read(WindowsCredentialStore.GeminiTarget);
+        if (string.IsNullOrWhiteSpace(apiKey))
+            return new ActionResult(false, AssistantState.Error, "Add Gemini API key for screen vision drag and drop.");
+
+        var shot = ScreenHelper.CaptureActiveScreen();
+        if (shot is null) return new ActionResult(false, AssistantState.Error, "Could not capture the screen.");
+
+        var startTask = _gemini.FindScreenTargetAsync(apiKey, _settings.TextModel, shot.JpegBytes, fromDescription, ct);
+        var endTask = _gemini.FindScreenTargetAsync(apiKey, _settings.TextModel, shot.JpegBytes, toDescription, ct);
+        await Task.WhenAll(startTask, endTask);
+
+        var start = startTask.Result;
+        var end = endTask.Result;
+        if (!start.Ok || !start.Found) return new ActionResult(false, AssistantState.Error, $"Could not find '{fromDescription}'.");
+        if (!end.Ok || !end.Found) return new ActionResult(false, AssistantState.Error, $"Could not find '{toDescription}'.");
+        if (start.IsHighRisk || end.IsHighRisk) return new ActionResult(false, AssistantState.Error, "Refused: high-risk target.");
+
+        int x1 = shot.ScreenBounds.Left + (int)Math.Round(start.XNorm * shot.ScreenBounds.Width);
+        int y1 = shot.ScreenBounds.Top + (int)Math.Round(start.YNorm * shot.ScreenBounds.Height);
+        int x2 = shot.ScreenBounds.Left + (int)Math.Round(end.XNorm * shot.ScreenBounds.Width);
+        int y2 = shot.ScreenBounds.Top + (int)Math.Round(end.YNorm * shot.ScreenBounds.Height);
+
+        _cue.ShowHighlightAndRipple(new Rect(x1 - 24, y1 - 24, 48, 48));
+        await Win32Interop.DragMouseSmoothAsync(x1, y1, x2, y2, ct, steps: 12);
+        _cue.ShowHighlightAndRipple(new Rect(x2 - 24, y2 - 24, 48, 48));
+        return new ActionResult(true, AssistantState.Done, $"Dragged {fromDescription} to {toDescription}.");
+    }
+
+    public Task<ActionResult> ExecuteSystemVolumeAsync(string action, int amount, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var (ok, _, _, msg) = SystemVolumeHelper.Apply(action, amount);
+        return Task.FromResult(new ActionResult(ok, ok ? AssistantState.Done : AssistantState.Error, msg));
+    }
+
+    public Task<ActionResult> ExecuteSystemBrightnessAsync(string action, int amount, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        return Task.Run(() =>
+        {
+            var (ok, _, msg) = SystemControlsHelper.AdjustBrightness(action, amount);
+            return new ActionResult(ok, ok ? AssistantState.Done : AssistantState.Error, msg);
+        }, ct);
+    }
+
+    public Task<ActionResult> ExecuteBatteryStatusAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var (ok, _, _, msg) = SystemControlsHelper.GetBatteryStatus();
+        return Task.FromResult(new ActionResult(ok, ok ? AssistantState.Done : AssistantState.Error, msg));
     }
 
     public async Task<ActionResult> ExecuteTypeTextAsync(string text, ExecutionContextSnapshot ctx, CancellationToken ct, bool clearExisting = false, bool pressEnter = false)
@@ -444,7 +521,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
                 if (found.Ok && found.Bounds is not null)
                     _cue.ShowHighlightAndRipple(found.Bounds.Value);
             }
-            await Task.Delay(180, ct);
+            await Task.Delay(50, ct);
         }
 
         if (UiAutomationHelper.IsPasswordElementFocused())
@@ -514,27 +591,26 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         {
             if (_apps.TryFocusExistingWindow("YouTube"))
             {
-                await Task.Delay(350, ct);
+                await Task.Delay(100, ct);
                 hwnd = Win32Interop.GetForegroundWindow();
                 title = Win32Interop.GetWindowTitle(hwnd);
             }
             else
             {
                 await ExecuteOpenSiteAsync("https://www.youtube.com", ct);
-                hwnd = await WaitForWindowTitleAsync("YouTube", 4500, ct);
+                hwnd = await WaitForWindowTitleAsync("YouTube", 3000, ct);
                 title = Win32Interop.GetWindowTitle(hwnd);
                 if (!title.Contains("YouTube", StringComparison.OrdinalIgnoreCase))
                 {
-                    // Guaranteed fallback: open search results directly if YouTube hasn't finished loading yet
                     await ExecuteOpenSiteAsync($"https://www.youtube.com/results?search_query={Uri.EscapeDataString(query)}", ct);
                     return new ActionResult(true, AssistantState.Done, $"Searched YouTube for '{query}'.");
                 }
-                await Task.Delay(700, ct);
+                await Task.Delay(250, ct);
             }
         }
 
         await FocusYouTubeSearchBarAsync(hwnd, ct);
-        await Task.Delay(220, ct);
+        await Task.Delay(60, ct);
         if (UiAutomationHelper.IsPasswordElementFocused())
             return new ActionResult(false, AssistantState.Error, "Refused: password field is focused.");
 
@@ -618,7 +694,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             var fg = Win32Interop.GetForegroundWindow();
             if (Win32Interop.GetWindowTitle(fg).Contains(containsText, StringComparison.OrdinalIgnoreCase))
                 return fg;
-            await Task.Delay(250, ct);
+            await Task.Delay(50, ct);
         }
         return Win32Interop.GetForegroundWindow();
     }
@@ -644,8 +720,8 @@ public sealed class AssistantController : IActionExecutor, IDisposable
                       + (!string.IsNullOrWhiteSpace(subject) ? $"&su={Uri.EscapeDataString(subject)}" : "");
             await ExecuteOpenSiteAsync(url, ct);
 
-            var gmailHwnd = await WaitForWindowTitleAsync("Gmail", 5000, ct);
-            await Task.Delay(1200, ct);
+            var gmailHwnd = await WaitForWindowTitleAsync("Gmail", 3500, ct);
+            await Task.Delay(400, ct);
 
             // Visibly type Subject / Body on screen so the user sees the draft being typed!
             if (gmailHwnd != IntPtr.Zero && !UiAutomationHelper.IsPasswordElementFocused())
@@ -655,7 +731,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
                     var toField = UiAutomationHelper.FindAndFocusEditByName(gmailHwnd, "To recipients", "To");
                     if (toField.Ok)
                     {
-                        await Task.Delay(120, ct);
+                        await Task.Delay(40, ct);
                         await Win32Interop.TypeUnicodeByGraphemeAsync(resolvedTo, _ => { }, ct);
                     }
                 }
@@ -664,7 +740,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
                     var subField = UiAutomationHelper.FindAndFocusEditByName(gmailHwnd, "Subject");
                     if (subField.Ok)
                     {
-                        await Task.Delay(120, ct);
+                        await Task.Delay(40, ct);
                         await Win32Interop.TypeUnicodeByGraphemeAsync(subject, _ => { }, ct, clearExisting: true);
                     }
                 }
@@ -674,7 +750,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
                     if (bodyField.Ok)
                     {
                         if (bodyField.Bounds is not null) _cue.ShowPointerAt(bodyField.Bounds);
-                        await Task.Delay(120, ct);
+                        await Task.Delay(40, ct);
                         await Win32Interop.TypeUnicodeByGraphemeAsync(body, _ => { }, ct);
                         _cue.HideAll();
                     }

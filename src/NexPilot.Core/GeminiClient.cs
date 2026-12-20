@@ -354,7 +354,14 @@ public sealed class GeminiLiveSession : IAsyncDisposable
                     model = model.StartsWith("models/") ? model : $"models/{model}",
                     generationConfig = new
                     {
-                        responseModalities = new[] { "AUDIO" }
+                        responseModalities = new[] { "AUDIO" },
+                        speechConfig = new
+                        {
+                            voiceConfig = new
+                            {
+                                prebuiltVoiceConfig = new { voiceName = "Aoede" }
+                            }
+                        }
                     },
                     inputAudioTranscription = new { },
                     outputAudioTranscription = new { },
@@ -364,11 +371,17 @@ public sealed class GeminiLiveSession : IAsyncDisposable
                         {
                             new
                             {
-                                text = "You are NexPilot, a fast, helpful Windows voice assistant supporting Telugu, English, and code-switching. " +
+                                text = "You are NexPilot, a fast, helpful Windows voice assistant supporting Telugu and English. " +
+                                       "CRITICAL VOICE RULE: Always reply in ONE consistent language per turn — if the user speaks Telugu, reply ONLY in simple natural Telugu; if the user speaks English, reply ONLY in simple natural English. NEVER mix two languages or repeat errors in a second language. Keep spoken replies very brief (1 short sentence). " +
                                        "Always stay ready for back-to-back commands. Use the best tool immediately: " +
+                                       "for volume control (increase, decrease, mute, unmute, set percent) ALWAYS call system_volume (never tell the user to open Settings); " +
+                                       "for screen brightness (increase, decrease, set percent) ALWAYS call system_brightness; " +
+                                       "for battery / charge percentage ALWAYS call battery_status; " +
+                                       "for any app (Chrome, Edge, VN, Adobe Premiere Pro, CapCut, Notepad, Calculator, etc.) use open_app; " +
                                        "for searching or changing the YouTube search bar use search_youtube; " +
                                        "to see the screen and play a YouTube video use play_youtube_video; " +
-                                       "to click any visible button/link on screen use click_screen_target; " +
+                                       "to click, double-click, right-click, move the mouse cursor, or drag items/clips on ANY app screen (including VN and Premiere Pro timelines) use click_screen_target, double_click_target, right_click_target, move_mouse, or drag_mouse; " +
+                                       "to press editing/app keyboard shortcuts (ctrl+b, ctrl+k, ctrl+z, ctrl+y, ctrl+s, ctrl+c, ctrl+v, ctrl+x, ctrl+a, space, j, k, l, i, o, c, v, m, enter, tab, delete, arrows, f1-f12) use press_key; " +
                                        "to replace text set clearExisting=true and set pressEnter=true when submitting; " +
                                        "to draft an email (translate Telugu instruction to English email when asked, normalize spoken email addresses like 'v krishna 9299 at gmail dot com') use draft_email. " +
                                        "Never send emails without fresh explicit user confirmation. Stop immediately if the user says Stop, ఆపు, or ఆపేయ్."
@@ -387,9 +400,16 @@ public sealed class GeminiLiveSession : IAsyncDisposable
                                 new { name = "play_youtube_video", description = "Look at the real screen and click/play a YouTube video by title or description (e.g. 'first video').", parameters = new { type = "OBJECT", properties = new { description = new { type = "STRING" } }, required = new[] { "description" } } },
                                 new { name = "scroll", description = "Scroll active window up or down.", parameters = new { type = "OBJECT", properties = new { direction = new { type = "STRING" }, amount = new { type = "INTEGER" } }, required = new[] { "direction" } } },
                                 new { name = "click_named_control", description = "Click a named UI control via Windows UI Automation.", parameters = new { type = "OBJECT", properties = new { name = new { type = "STRING" } }, required = new[] { "name" } } },
-                                new { name = "click_screen_target", description = "Inspect the real screen with vision and click a visible target described by the user.", parameters = new { type = "OBJECT", properties = new { description = new { type = "STRING" } }, required = new[] { "description" } } },
+                                new { name = "click_screen_target", description = "Inspect the real screen with vision and left-click a visible target described by the user.", parameters = new { type = "OBJECT", properties = new { description = new { type = "STRING" } }, required = new[] { "description" } } },
+                                new { name = "double_click_target", description = "Inspect the real screen with vision and double-click a visible item, file, or clip.", parameters = new { type = "OBJECT", properties = new { description = new { type = "STRING" } }, required = new[] { "description" } } },
+                                new { name = "right_click_target", description = "Inspect the real screen with vision and right-click a visible item, clip, or control.", parameters = new { type = "OBJECT", properties = new { description = new { type = "STRING" } }, required = new[] { "description" } } },
+                                new { name = "move_mouse", description = "Inspect the real screen and move the mouse cursor smoothly to a visible target without clicking.", parameters = new { type = "OBJECT", properties = new { description = new { type = "STRING" } }, required = new[] { "description" } } },
+                                new { name = "drag_mouse", description = "Inspect the real screen and drag the mouse cursor from one visible target (e.g. clip) to another (e.g. timeline).", parameters = new { type = "OBJECT", properties = new { from = new { type = "STRING" }, to = new { type = "STRING" } }, required = new[] { "from", "to" } } },
+                                new { name = "system_volume", description = "Directly control Windows master volume (never tell the user to open Settings).", parameters = new { type = "OBJECT", properties = new { action = new { type = "STRING", description = "up, down, mute, unmute, or set" }, amount = new { type = "INTEGER", description = "Step percent (default 15) or target percent 0..100 for set" } }, required = new[] { "action" } } },
+                                new { name = "system_brightness", description = "Directly adjust Windows laptop display brightness.", parameters = new { type = "OBJECT", properties = new { action = new { type = "STRING", description = "up, down, or set" }, amount = new { type = "INTEGER", description = "Step percent (default 15) or target percent 0..100 for set" } }, required = new[] { "action" } } },
+                                new { name = "battery_status", description = "Read the exact laptop battery charge percentage and charging state.", parameters = new { type = "OBJECT", properties = new { } } },
                                 new { name = "type_text", description = "Type Telugu or English text at the active cursor. Optionally clear existing text first and press Enter.", parameters = new { type = "OBJECT", properties = new { text = new { type = "STRING" }, clearExisting = new { type = "BOOLEAN" }, pressEnter = new { type = "BOOLEAN" } }, required = new[] { "text" } } },
-                                new { name = "press_key", description = "Press a safe key (enter, escape, tab, backspace, delete, space, up, down, ctrl+a, ctrl+l, slash).", parameters = new { type = "OBJECT", properties = new { key = new { type = "STRING" } }, required = new[] { "key" } } },
+                                new { name = "press_key", description = "Press a safe key or editing shortcut (enter, escape, tab, shift+tab, backspace, delete, space, up, down, left, right, home, end, pageup, pagedown, slash, f1-f12, single letters/digits like c/v/j/k/l/i/o/m, ctrl+a/b/c/v/x/z/y/s/k/f/l/n/o/p/t/w/plus/minus/0, ctrl+shift+z, alt+tab, alt+left/right).", parameters = new { type = "OBJECT", properties = new { key = new { type = "STRING" } }, required = new[] { "key" } } },
                                 new { name = "draft_email", description = "Draft an email visibly in Gmail for user review (never sends automatically).", parameters = new { type = "OBJECT", properties = new { to = new { type = "STRING" }, subject = new { type = "STRING" }, body = new { type = "STRING" } }, required = new[] { "body" } } },
                                 new { name = "cancel", description = "Immediately stop all active actions.", parameters = new { type = "OBJECT", properties = new { } } }
                             }
@@ -576,6 +596,13 @@ public sealed class GeminiLiveSession : IAsyncDisposable
             "scroll" => new ActionProposal(callId, ActionType.Scroll, generation, Direction: Str(args, "direction") ?? "down", Amount: Math.Clamp(Int(args, "amount", 3), 1, CommandParser.MaxScrollNotches)),
             "click_named_control" => new ActionProposal(callId, ActionType.ClickNamedControl, generation, Target: Str(args, "name")),
             "click_screen_target" => new ActionProposal(callId, ActionType.ClickScreenTarget, generation, Target: Str(args, "description")),
+            "double_click_target" => new ActionProposal(callId, ActionType.DoubleClickScreenTarget, generation, Target: Str(args, "description")),
+            "right_click_target" => new ActionProposal(callId, ActionType.RightClickScreenTarget, generation, Target: Str(args, "description")),
+            "move_mouse" => new ActionProposal(callId, ActionType.MoveMouseToTarget, generation, Target: Str(args, "description")),
+            "drag_mouse" => new ActionProposal(callId, ActionType.DragMouseBetweenTargets, generation, Target: Str(args, "from"), TargetTo: Str(args, "to")),
+            "system_volume" => new ActionProposal(callId, ActionType.SystemVolume, generation, Direction: (Str(args, "action") ?? "up").ToLowerInvariant(), Amount: Math.Clamp(Int(args, "amount", 15), 0, 100)),
+            "system_brightness" => new ActionProposal(callId, ActionType.SystemBrightness, generation, Direction: (Str(args, "action") ?? "up").ToLowerInvariant(), Amount: Math.Clamp(Int(args, "amount", 15), 0, 100)),
+            "battery_status" => new ActionProposal(callId, ActionType.BatteryStatus, generation),
             "type_text" => new ActionProposal(callId, ActionType.TypeText, generation, Text: Str(args, "text"), ClearExisting: Bool(args, "clearExisting"), PressEnter: Bool(args, "pressEnter")),
             "press_key" => new ActionProposal(callId, ActionType.PressKey, generation, Target: Str(args, "key")),
             "draft_email" => new ActionProposal(callId, ActionType.DraftEmail, generation, To: Str(args, "to"), Subject: Str(args, "subject"), Body: Str(args, "body")),

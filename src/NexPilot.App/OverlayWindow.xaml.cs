@@ -25,7 +25,6 @@ public partial class OverlayWindow : Window
     public event Action<string>? CommandSubmitted;
     public event Action? MicClicked;
     public event Action? StopClicked;
-    public event Action? HideRequested;
     public event Action? SettingsRequested;
     public event Action? QuitRequested;
     public event Action<string>? ConfirmSendClicked;

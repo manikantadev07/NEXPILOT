@@ -1,0 +1,61 @@
+# NexPilot v1.0.0 — Release Notes
+
+**Release Date:** 2026-12-20  
+**Publisher:** Nex AI Studio  
+**Platform:** Windows 10 / 11 (64-bit, `win-x64`)  
+**Installer Type:** Complete self-contained single-file Windows installer (no .NET 10 installation required)
+
+---
+
+## Download
+
+- **Installer:** [NexPilot-Setup.exe](https://github.com/manikantadev07/NexPilot/releases/latest/download/NexPilot-Setup.exe)
+- **File Size:** `290,420,908` bytes (`276.97 MiB` / `290.42 MB`)
+- **Code Signature:** `NotSigned` (unsigned personal release)
+- **SHA-256 Checksum (`NexPilot-Setup.exe`):**
+  ```
+  D8507B8A85917E78C31DEC775883B3218B19E4B91A7DFB42F4D600F5844DE90B
+  ```
+
+*(The embedded standalone app `NexPilot.exe` is `174,123,374` bytes, SHA-256: `73DEAA9983AF5B7450905EF67E1CF4AF7DEE846BBAA3A1B28C658528BACE19BF`.)*
+
+Verify your download in PowerShell before running:
+
+```powershell
+Get-FileHash "$env:USERPROFILE\Downloads\NexPilot-Setup.exe" -Algorithm SHA256
+```
+
+---
+
+## Highlights & Features in v1.0.0
+
+- **Orb-Only Voice-First UI:** Launches as a clean floating `72×72` cloudy white-to-azure Orb with live microphone-driven breathing/pulsing animation and concentric cyan rings. Text bars remain hidden until you explicitly choose **Right-click Orb → `Type command`**.
+- **Voice-Only Responses:** Speaks answers, confirmations, and errors aloud via Gemini Live 24 kHz audio (with a thread-safe playback fix) and an offline queued Windows `System.Speech` TTS fallback for local commands and errors.
+- **Always Listening Mode:** Automatically returns to active listening after finishing commands and performs bounded silent reconnects on Live session refreshes — stopping only on an actual error or explicit **Stop** (`Ctrl+Alt+F12`, Orb click, or saying `"Stop"` / `"ఆపు"` / `"ఆపేయ్"`).
+- **YouTube Auto-Focus Search & Screen Vision:** Automatically clicks and focuses YouTube's search bar (UIA skipping Chrome's address bar and tab-search → Gemini Vision fallback → `VK_OEM_2` `/` shortcut), clears existing text, types Telugu/English visibly by grapheme cluster, and submits with Enter. Fixed Vision JSON parsing (`responseMimeType: "application/json"`, `responseSchema`, `maxOutputTokens: 1024`, skipping hidden `thought` parts, `0..1000` grounding coordinates) so playing items by name or position (`"play 1st video"`, `"play 5th video"`, `"ఐదో వీడియో ప్లే చేయి"`, `"రెండో మెయిల్"`) works reliably.
+- **Safe Visible Gmail Drafting:** Normalizes spoken email addresses, resolves Address Book contacts, drafts English emails from Telugu instructions, and visibly types drafts into Gmail Compose. **Never sends automatically** — requires fresh explicit user confirmation (`Send now` / `ఇప్పుడు పంపు`).
+- **Windows App Control & Safety Guardrails:** Discovers installed apps via Start Menu and Registry App Paths. Blocks password fields and credential/banking apps, refuses high-risk clicks without confirmation, enforces HTTPS-only URLs, and strictly allowlists key presses.
+- **Security:** Zero hardcoded API keys, `.env` files, or credentials are bundled. Optional Gemini API keys are stored locally in **Windows Credential Manager**.
+
+---
+
+## Installation Notes & Windows SmartScreen
+
+1. Download **`NexPilot-Setup.exe`** and verify the SHA-256 checksum above.
+2. Double-click **`NexPilot-Setup.exe`**.
+3. **SmartScreen Warning:** Because this build is currently **unsigned (`NotSigned`)**, Windows Defender SmartScreen may display *"Windows protected your PC"*. After confirming the SHA-256 checksum matches, click **`More info` → `Run anyway`**.
+4. NexPilot installs per-user into `%LOCALAPPDATA%\Programs\NexPilot\`, creates **Desktop** and **Start Menu** shortcuts, and registers an entry in **Settings → Apps → Installed apps** for clean uninstall (`Uninstall-NexPilot.exe --uninstall`).
+5. First-time setup: Right-click the **NexPilot Orb** (or system tray icon) → **`Settings`** → expand **`Setup, Microphone, Gemini API & Gmail`** to choose your mic, preferred browser (`Chrome`/`Edge`), and enter your own optional Gemini API key (`Save` → `Test` → `Done`).
+
+## Known Notes / Offline AI
+
+- **Basic typed commands** (`Open Calculator`, `Open Chrome`, `Open YouTube`, `scroll down`, `type <text>`, `Stop`) work offline with no API key.
+- **Live voice, screen vision, and AI email drafting** require your own optional Gemini API key (configured locally in Settings).
+- **Ollama** is not bundled or directly wired into this C# `NexPilot-Setup.exe` release; see the **Offline Commands & Ollama** section in [README.md](README.md) if you also want to run a local Ollama model (`gemma3:4b`) with an Ollama-compatible client.
+- **Faster Response & Switching:** Batched ASCII/Telugu-safe typing (`~5–10×` faster), `FindFirst` UIA fast path before `FindAll`, `EnumWindows` + `AttachThreadInput` foreground switching, background app-index warm-up, smaller `960px` JPEG vision frames, and trimmed action delays.
+- **One Consistent Voice & Language:** Pinned Gemini Live to a single voice (`Aoede`) and suppressed duplicate offline TTS while Live is connected (and pinned offline `System.Speech` to a single voice when offline) — no more mixed male/female or dual-language replies.
+- **Real Windows System Volume Control:** Instant background control via `NAudio` CoreAudio (`volume up`, `volume down`, `mute`, `unmute`, `set volume 80`, `వాల్యూమ్ పెంచు`, `వాల్యూమ్ తగ్గించు`).
+- **Full Mouse Arrow & Editing Keyboard Controls:** Smooth pointer movement (`move_mouse`), drag-and-drop (`drag_mouse`), left/double/right click (`click_screen_target`, `double_click_target`, `right_click_target`), and expanded safe editor shortcuts (`ctrl+b`, `ctrl+k`, `ctrl+z`, `ctrl+y`, `ctrl+shift+z`, `ctrl+s`, `f1–f12`, single letters/digits, `alt+tab`) for step-by-step control of apps like VN, Adobe Premiere Pro, CapCut, and browsers.
+- **Brightness, Battery % & Media Folders:** Real laptop display brightness via Windows WMI (`brightness up`, `brightness down`, `set brightness 60`, `బ్రైట్‌నెస్ పెంచు`, `బ్రైట్నెస్ తగ్గించు`), instant battery/charge readout (`battery percentage`, `చార్జ్ ఎంత ఉంది`), and quick folder shortcuts (`Pictures`, `Videos`, `Downloads`, `Documents`).
+- **Expanded Creative App Support:** Instant open aliases for **Canva** (`canva.com`), **Photopea** (`photopea.com`), **Adobe Photoshop**, **VN**, **Adobe Premiere Pro**, **CapCut**, **DaVinci Resolve**, **Blender**, and **Unity Hub** (plus smooth mouse gliding, drag-and-drop, left/double/right click, and safe editor shortcuts).
+- **Verification:** `60/60` unit tests pass (`dotnet test`) and all three projects (`NexPilot.Core`, `NexPilot.App`, `NexPilot.Installer`) publish with **0 warnings and 0 errors** for `win-x64`. End-to-end live voice/vision checks depend on each user's microphone, display driver (for WMI brightness), Chrome profile state, and Gemini API key.

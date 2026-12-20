@@ -170,8 +170,114 @@ public sealed class AudioService : IDisposable
 }
 
 /// <summary>
+/// Real Windows Master Volume control via NAudio CoreAudio (instant, works in background).
+/// </summary>
+public static class SystemVolumeHelper
+{
+    public static (bool Ok, int LevelPercent, bool Muted, string Message) Apply(string action, int amount)
+    {
+        try
+        {
+            using var enumerator = new NAudio.CoreAudioApi.MMDeviceEnumerator();
+            using var device = enumerator.GetDefaultAudioEndpoint(
+                NAudio.CoreAudioApi.DataFlow.Render,
+                NAudio.CoreAudioApi.Role.Multimedia);
+            var vol = device.AudioEndpointVolume;
+            switch (action.Trim().ToLowerInvariant())
+            {
+                case "up":
+                    vol.Mute = false;
+                    vol.MasterVolumeLevelScalar = Math.Clamp(vol.MasterVolumeLevelScalar + amount / 100f, 0f, 1f);
+                    break;
+                case "down":
+                    vol.MasterVolumeLevelScalar = Math.Clamp(vol.MasterVolumeLevelScalar - amount / 100f, 0f, 1f);
+                    break;
+                case "set":
+                    vol.Mute = false;
+                    vol.MasterVolumeLevelScalar = Math.Clamp(amount / 100f, 0f, 1f);
+                    break;
+                case "mute":
+                    vol.Mute = true;
+                    break;
+                case "unmute":
+                    vol.Mute = false;
+                    break;
+                default:
+                    return (false, 0, false, $"Unsupported volume action '{action}'.");
+            }
+            int pct = (int)Math.Round(vol.MasterVolumeLevelScalar * 100f);
+            string msg = vol.Mute ? "Volume muted." : $"Volume set to {pct} percent.";
+            return (true, pct, vol.Mute, msg);
+        }
+        catch (Exception ex)
+        {
+            return (false, 0, false, $"Could not change volume: {ex.Message}");
+        }
+    }
+}
+
+/// <summary>
+/// Real Windows Master Volume, Laptop Brightness (WMI), and Battery % controls.
+/// </summary>
+public static class SystemControlsHelper
+{
+    public static (bool Ok, int Percent, string Message) AdjustBrightness(string action, int amount)
+    {
+        try
+        {
+            string act = action.Trim().ToLowerInvariant();
+            string script = act switch
+            {
+                "set" => $"$t = [int]{Math.Clamp(amount, 0, 100)}; (Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods).WmiSetBrightness(1, $t); Write-Output $t",
+                "up" => $"$c = (Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightness).CurrentBrightness; $t = [Math]::Min(100, $c + {Math.Clamp(amount, 1, 100)}); (Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods).WmiSetBrightness(1, $t); Write-Output $t",
+                "down" => $"$c = (Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightness).CurrentBrightness; $t = [Math]::Max(0, $c - {Math.Clamp(amount, 1, 100)}); (Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods).WmiSetBrightness(1, $t); Write-Output $t",
+                _ => ""
+            };
+            if (string.IsNullOrEmpty(script))
+                return (false, 0, $"Unsupported brightness action '{action}'.");
+
+            var psi = new ProcessStartInfo("powershell", $"-NoProfile -WindowStyle Hidden -Command \"{script}\"")
+            {
+                CreateNoWindow = true,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            };
+            using var p = Process.Start(psi);
+            if (p is null) return (false, 0, "Could not start brightness controller.");
+            var output = p.StandardOutput.ReadToEnd().Trim();
+            p.WaitForExit(3000);
+            if (int.TryParse(output, out var pct))
+                return (true, pct, $"Brightness set to {pct} percent.");
+            return (false, 0, "Display brightness control is not supported on this monitor.");
+        }
+        catch (Exception ex)
+        {
+            return (false, 0, $"Could not change brightness: {ex.Message}");
+        }
+    }
+
+    public static (bool Ok, int Percent, bool Charging, string Message) GetBatteryStatus()
+    {
+        try
+        {
+            var ps = System.Windows.Forms.SystemInformation.PowerStatus;
+            if (ps.BatteryChargeStatus == System.Windows.Forms.BatteryChargeStatus.NoSystemBattery)
+                return (true, 100, true, "This computer is running on AC power with no battery.");
+            int pct = (int)Math.Clamp(Math.Round(ps.BatteryLifePercent * 100f), 0, 100);
+            bool charging = ps.PowerLineStatus == System.Windows.Forms.PowerLineStatus.Online;
+            return (true, pct, charging, charging ? $"Battery is at {pct} percent and charging." : $"Battery is at {pct} percent.");
+        }
+        catch (Exception ex)
+        {
+            return (false, 0, false, $"Could not read battery status: {ex.Message}");
+        }
+    }
+}
+
+/// <summary>
 /// Persistent low-latency offline Windows TTS queue (System.Speech via hidden PowerShell worker).
-/// Keeps voice-only replies instant with zero network dependency and zero overlapping speech.
+/// Pinned to ONE consistent voice so replies never flip between male and female.
 /// </summary>
 public sealed class OfflineSpeechService : IDisposable
 {
@@ -216,7 +322,8 @@ public sealed class OfflineSpeechService : IDisposable
         var script =
             "Add-Type -AssemblyName System.Speech; " +
             "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; " +
-            "$s.Volume = 100; $s.Rate = 0; " +
+            "try { $s.SelectVoiceByHints([System.Speech.Synthesis.VoiceGender]::Female) } catch {}; " +
+            "$s.Volume = 100; $s.Rate = 1; " +
             "while ($null -ne ($line = [Console]::In.ReadLine())) { " +
             "if ($line.Length -gt 0) { $s.Speak($line) } }";
         var psi = new ProcessStartInfo("powershell", $"-NoProfile -WindowStyle Hidden -Command \"{script}\"")

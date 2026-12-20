@@ -14,7 +14,7 @@ public sealed record ScreenCaptureResult(byte[] JpegBytes, Rectangle ScreenBound
 /// </summary>
 public static class ScreenHelper
 {
-    public static ScreenCaptureResult? CaptureActiveScreen(int maxWidth = 1280, long jpegQuality = 78)
+    public static ScreenCaptureResult? CaptureActiveScreen(int maxWidth = 960, long jpegQuality = 70)
     {
         try
         {

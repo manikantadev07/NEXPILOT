@@ -16,7 +16,11 @@ public sealed class AppDiscovery
         ("File Explorer", "explorer.exe"),
         ("Paint", "mspaint.exe"),
         ("Settings", "ms-settings:"),
-        ("Microsoft Edge", "msedge.exe")
+        ("Microsoft Edge", "msedge.exe"),
+        ("Pictures", Environment.GetFolderPath(Environment.SpecialFolder.MyPictures)),
+        ("Videos", Environment.GetFolderPath(Environment.SpecialFolder.MyVideos)),
+        ("Downloads", System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads")),
+        ("Documents", Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments))
     ];
 
     public IReadOnlyList<InstalledAppEntry> GetInstalledApps(bool forceRefresh = false)
@@ -124,18 +128,13 @@ public sealed class AppDiscovery
         var canonical = CommandParser.NormalizeAppAlias(nameOrProcess);
         try
         {
-            foreach (var p in Process.GetProcesses())
-            {
-                if (p.MainWindowHandle == IntPtr.Zero) continue;
-                var title = p.MainWindowTitle ?? "";
-                if (p.ProcessName.Contains(canonical, StringComparison.OrdinalIgnoreCase) ||
-                    title.Contains(canonical, StringComparison.OrdinalIgnoreCase))
-                {
-                    return Win32Interop.SetForegroundWindow(p.MainWindowHandle);
-                }
-            }
+            var hwnd = Win32Interop.FindVisibleWindowByTitleOrProcess(canonical);
+            if (hwnd != IntPtr.Zero)
+                return Win32Interop.ForceForegroundWindow(hwnd);
         }
         catch { }
         return false;
     }
+
+    public void WarmUpAsync() => _ = Task.Run(() => { try { GetInstalledApps(); } catch { } });
 }

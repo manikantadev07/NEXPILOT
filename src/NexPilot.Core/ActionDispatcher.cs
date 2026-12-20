@@ -7,7 +7,12 @@ public interface IActionExecutor
     Task<ActionResult> ExecuteOpenSiteAsync(string url, CancellationToken ct);
     Task<ActionResult> ExecuteScrollAsync(string direction, int amount, bool continuous, CancellationToken ct);
     Task<ActionResult> ExecuteClickNamedControlAsync(string controlName, ExecutionContextSnapshot ctx, CancellationToken ct);
-    Task<ActionResult> ExecuteClickScreenTargetAsync(string targetDescription, ExecutionContextSnapshot ctx, CancellationToken ct);
+    Task<ActionResult> ExecuteClickScreenTargetAsync(string targetDescription, ExecutionContextSnapshot ctx, CancellationToken ct, string button = "left");
+    Task<ActionResult> ExecuteMoveMouseToTargetAsync(string targetDescription, ExecutionContextSnapshot ctx, CancellationToken ct);
+    Task<ActionResult> ExecuteDragMouseBetweenTargetsAsync(string fromDescription, string toDescription, ExecutionContextSnapshot ctx, CancellationToken ct);
+    Task<ActionResult> ExecuteSystemVolumeAsync(string action, int amount, CancellationToken ct);
+    Task<ActionResult> ExecuteSystemBrightnessAsync(string action, int amount, CancellationToken ct);
+    Task<ActionResult> ExecuteBatteryStatusAsync(CancellationToken ct);
     Task<ActionResult> ExecuteTypeTextAsync(string text, ExecutionContextSnapshot ctx, CancellationToken ct, bool clearExisting = false, bool pressEnter = false);
     Task<ActionResult> ExecutePressKeyAsync(string keyName, ExecutionContextSnapshot ctx, CancellationToken ct);
     Task<ActionResult> ExecuteSearchYouTubeAsync(string query, ExecutionContextSnapshot ctx, CancellationToken ct);
@@ -36,10 +41,27 @@ public sealed class ActionDispatcher
 
     private static readonly HashSet<string> AllowedKeys = new(StringComparer.OrdinalIgnoreCase)
     {
-        "enter", "escape", "tab", "backspace", "delete", "space",
+        // Basic & navigation
+        "enter", "escape", "tab", "shift+tab", "backspace", "delete", "insert", "space",
         "up", "down", "left", "right", "home", "end", "pageup", "pagedown",
-        "ctrl+a", "ctrl+l", "ctrl+f", "slash"
+        "slash", "plus", "minus", "bracketleft", "bracketright", "comma", "period",
+        // Function keys (Alt+F4 explicitly blocked)
+        "f1", "f2", "f3", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12",
+        // Safe editing / browser / app chords (VN, Premiere Pro, CapCut, DaVinci, Office, Chrome, Edge)
+        "ctrl+a", "ctrl+b", "ctrl+c", "ctrl+v", "ctrl+x", "ctrl+z", "ctrl+y", "ctrl+shift+z",
+        "ctrl+s", "ctrl+k", "ctrl+f", "ctrl+l", "ctrl+n", "ctrl+o", "ctrl+p", "ctrl+t", "ctrl+w",
+        "ctrl+e", "ctrl+i", "ctrl+u", "ctrl+plus", "ctrl+minus", "ctrl+0",
+        "alt+tab", "alt+left", "alt+right"
     };
+
+    public static bool IsAllowedKey(string? keyName)
+    {
+        if (string.IsNullOrWhiteSpace(keyName)) return false;
+        var k = keyName.Trim();
+        if (AllowedKeys.Contains(k)) return true;
+        // Allow single ASCII letter or digit for editor shortcuts (e.g. j/k/l, i/o, c, v, m)
+        return k.Length == 1 && char.IsAsciiLetterOrDigit(k[0]);
+    }
 
     public static string ActionTypeToToolName(ActionType type) => type switch
     {
@@ -49,6 +71,13 @@ public sealed class ActionDispatcher
         ActionType.Scroll => "scroll",
         ActionType.ClickNamedControl => "click_named_control",
         ActionType.ClickScreenTarget => "click_screen_target",
+        ActionType.DoubleClickScreenTarget => "double_click_target",
+        ActionType.RightClickScreenTarget => "right_click_target",
+        ActionType.MoveMouseToTarget => "move_mouse",
+        ActionType.DragMouseBetweenTargets => "drag_mouse",
+        ActionType.SystemVolume => "system_volume",
+        ActionType.SystemBrightness => "system_brightness",
+        ActionType.BatteryStatus => "battery_status",
         ActionType.TypeText => "type_text",
         ActionType.PressKey => "press_key",
         ActionType.SearchYouTube => "search_youtube",
@@ -173,11 +202,40 @@ public sealed class ActionDispatcher
 
             case ActionType.ClickNamedControl:
             case ActionType.ClickScreenTarget:
+            case ActionType.DoubleClickScreenTarget:
+            case ActionType.RightClickScreenTarget:
                 if (string.IsNullOrWhiteSpace(p.Target) || p.Target.Length > 160)
                     return "Invalid control name.";
                 // Never allow generic clicks to silently press Send / Delete / Pay buttons
                 if (IsHighRiskControl(p.Target))
                     return $"Refused: '{p.Target}' requires explicit confirmation.";
+                return null;
+
+            case ActionType.MoveMouseToTarget:
+                if (string.IsNullOrWhiteSpace(p.Target) || p.Target.Length > 160)
+                    return "Invalid mouse target.";
+                return null;
+
+            case ActionType.DragMouseBetweenTargets:
+                if (string.IsNullOrWhiteSpace(p.Target) || string.IsNullOrWhiteSpace(p.TargetTo))
+                    return "Both drag start and end targets are required.";
+                return null;
+
+            case ActionType.SystemVolume:
+                if (p.Direction is not ("up" or "down" or "mute" or "unmute" or "set"))
+                    return "Volume action must be up, down, mute, unmute, or set.";
+                if (p.Amount < 0 || p.Amount > 100)
+                    return "Volume level must be between 0 and 100.";
+                return null;
+
+            case ActionType.SystemBrightness:
+                if (p.Direction is not ("up" or "down" or "set"))
+                    return "Brightness action must be up, down, or set.";
+                if (p.Amount < 0 || p.Amount > 100)
+                    return "Brightness level must be between 0 and 100.";
+                return null;
+
+            case ActionType.BatteryStatus:
                 return null;
 
             case ActionType.TypeText:
@@ -186,7 +244,7 @@ public sealed class ActionDispatcher
                 return null;
 
             case ActionType.PressKey:
-                if (string.IsNullOrWhiteSpace(p.Target) || !AllowedKeys.Contains(p.Target.Trim()))
+                if (!IsAllowedKey(p.Target))
                     return $"Refused: key '{p.Target}' is not in the safe allowlist.";
                 return null;
 
@@ -254,7 +312,7 @@ public sealed class ActionDispatcher
         }
 
         var ctx = _executor.GetContextSnapshot(proposal.Generation);
-        if (proposal.Type is ActionType.TypeText or ActionType.ClickNamedControl or ActionType.ClickScreenTarget or ActionType.Scroll or ActionType.PressKey or ActionType.SearchYouTube or ActionType.PlayYouTubeVideo)
+        if (proposal.Type is ActionType.TypeText or ActionType.ClickNamedControl or ActionType.ClickScreenTarget or ActionType.DoubleClickScreenTarget or ActionType.RightClickScreenTarget or ActionType.MoveMouseToTarget or ActionType.DragMouseBetweenTargets or ActionType.Scroll or ActionType.PressKey or ActionType.SearchYouTube or ActionType.PlayYouTubeVideo)
         {
             if (ctx.IsSecureOrBlockedApp || (ctx.ActiveProcessName is not null && BlockedProcesses.Contains(ctx.ActiveProcessName)))
             {
@@ -306,9 +364,48 @@ public sealed class ActionDispatcher
 
                 case ActionType.ClickScreenTarget:
                     StateChanged?.Invoke(AssistantState.Opening, $"Finding {proposal.Target}");
-                    var scRes = await _executor.ExecuteClickScreenTargetAsync(proposal.Target!, ctx, ct);
+                    var scRes = await _executor.ExecuteClickScreenTargetAsync(proposal.Target!, ctx, ct, "left");
                     StateChanged?.Invoke(scRes.State, scRes.Message);
                     return scRes;
+
+                case ActionType.DoubleClickScreenTarget:
+                    StateChanged?.Invoke(AssistantState.Opening, $"Double-clicking {proposal.Target}");
+                    var dcRes = await _executor.ExecuteClickScreenTargetAsync(proposal.Target!, ctx, ct, "double");
+                    StateChanged?.Invoke(dcRes.State, dcRes.Message);
+                    return dcRes;
+
+                case ActionType.RightClickScreenTarget:
+                    StateChanged?.Invoke(AssistantState.Opening, $"Right-clicking {proposal.Target}");
+                    var rcRes = await _executor.ExecuteClickScreenTargetAsync(proposal.Target!, ctx, ct, "right");
+                    StateChanged?.Invoke(rcRes.State, rcRes.Message);
+                    return rcRes;
+
+                case ActionType.MoveMouseToTarget:
+                    StateChanged?.Invoke(AssistantState.Opening, $"Moving mouse to {proposal.Target}");
+                    var mvRes = await _executor.ExecuteMoveMouseToTargetAsync(proposal.Target!, ctx, ct);
+                    StateChanged?.Invoke(mvRes.State, mvRes.Message);
+                    return mvRes;
+
+                case ActionType.DragMouseBetweenTargets:
+                    StateChanged?.Invoke(AssistantState.Opening, $"Dragging {proposal.Target} to {proposal.TargetTo}");
+                    var drgRes = await _executor.ExecuteDragMouseBetweenTargetsAsync(proposal.Target!, proposal.TargetTo!, ctx, ct);
+                    StateChanged?.Invoke(drgRes.State, drgRes.Message);
+                    return drgRes;
+
+                case ActionType.SystemVolume:
+                    var volRes = await _executor.ExecuteSystemVolumeAsync(proposal.Direction!, proposal.Amount, ct);
+                    StateChanged?.Invoke(volRes.State, volRes.Message);
+                    return volRes;
+
+                case ActionType.SystemBrightness:
+                    var brRes = await _executor.ExecuteSystemBrightnessAsync(proposal.Direction!, proposal.Amount, ct);
+                    StateChanged?.Invoke(brRes.State, brRes.Message);
+                    return brRes;
+
+                case ActionType.BatteryStatus:
+                    var batRes = await _executor.ExecuteBatteryStatusAsync(ct);
+                    StateChanged?.Invoke(batRes.State, batRes.Message);
+                    return batRes;
 
                 case ActionType.TypeText:
                     StateChanged?.Invoke(AssistantState.Typing, "Typing");

@@ -30,7 +30,11 @@ public static partial class CommandParser
         ["యూట్యూబ్"] = "https://www.youtube.com",
         ["google"] = "https://www.google.com",
         ["గూగుల్"] = "https://www.google.com",
-        ["github"] = "https://github.com"
+        ["github"] = "https://github.com",
+        ["canva"] = "https://www.canva.com",
+        ["కాన్వా"] = "https://www.canva.com",
+        ["photopea"] = "https://www.photopea.com",
+        ["ఫోటోపీ"] = "https://www.photopea.com"
     };
 
     private static readonly Dictionary<string, string> AppAliases = new(StringComparer.OrdinalIgnoreCase)
@@ -58,7 +62,31 @@ public static partial class CommandParser
         ["సెట్టింగ్స్"] = "Settings",
         ["settings"] = "Settings",
         ["వర్డ్"] = "Word",
-        ["ఎక్సెల్"] = "Excel"
+        ["ఎక్సెల్"] = "Excel",
+        ["vn"] = "VN",
+        ["vn editor"] = "VN",
+        ["విఎన్"] = "VN",
+        ["premiere pro"] = "Adobe Premiere Pro",
+        ["premiere"] = "Adobe Premiere Pro",
+        ["adobe premiere"] = "Adobe Premiere Pro",
+        ["ప్రీమియర్ ప్రో"] = "Adobe Premiere Pro",
+        ["capcut"] = "CapCut",
+        ["photoshop"] = "Adobe Photoshop",
+        ["ఫోటోషాప్"] = "Adobe Photoshop",
+        ["davinci"] = "DaVinci Resolve",
+        ["davinci resolve"] = "DaVinci Resolve",
+        ["blender"] = "Blender",
+        ["బ్లెండర్"] = "Blender",
+        ["unity"] = "Unity Hub",
+        ["యూనిటీ"] = "Unity Hub",
+        ["pictures"] = "Pictures",
+        ["పిక్చర్స్"] = "Pictures",
+        ["videos"] = "Videos",
+        ["వీడియోస్"] = "Videos",
+        ["downloads"] = "Downloads",
+        ["డౌన్లోడ్స్"] = "Downloads",
+        ["documents"] = "Documents",
+        ["డాక్యుమెంట్స్"] = "Documents"
     };
 
     public static bool IsStopCommand(string? text)
@@ -147,11 +175,28 @@ public static partial class CommandParser
         var ytPlay = TryParsePlayVideo(id, lower, generation);
         if (ytPlay is not null) return ytPlay;
 
-        // Press Enter / safe key shortcuts
+        // Key presses / safe shortcuts
         if (Regex.IsMatch(lower, @"^(?:press\s+)?enter$", RegexOptions.IgnoreCase) ||
             lower.Equals("ఎంటర్", StringComparison.OrdinalIgnoreCase) ||
             lower.Equals("ఎంటర్ నొక్కు", StringComparison.OrdinalIgnoreCase))
             return new ActionProposal(id, ActionType.PressKey, generation, Target: "enter");
+
+        // Real Windows system volume control (English & Telugu)
+        var vol = TryParseSystemVolume(id, lower, generation);
+        if (vol is not null) return vol;
+
+        // Real Windows screen brightness control (English & Telugu)
+        var br = TryParseSystemBrightness(id, lower, generation);
+        if (br is not null) return br;
+
+        // Real Windows battery / charge percentage query (English & Telugu)
+        if (Regex.IsMatch(lower, @"\b(battery|charge)\b", RegexOptions.IgnoreCase) &&
+            Regex.IsMatch(lower, @"\b(percent|percentage|level|status|how\s+much|left|remaining)\b", RegexOptions.IgnoreCase) ||
+            lower.Equals("battery", StringComparison.OrdinalIgnoreCase) ||
+            lower.Contains("చార్జ్ ఎంత", StringComparison.OrdinalIgnoreCase) ||
+            lower.Contains("బ్యాటరీ ఎంత", StringComparison.OrdinalIgnoreCase) ||
+            lower.Contains("చార్జింగ్ ఎంత", StringComparison.OrdinalIgnoreCase))
+            return new ActionProposal(id, ActionType.BatteryStatus, generation);
 
         // Replace / change text visibly (Ctrl+A + Backspace + Type)
         var replaceMatch = Regex.Match(raw, @"^(?:change\s+(?:the\s+)?text\s+to|replace\s+(?:text\s+)?with|clear\s+and\s+type|టెక్స్ట్\s*మార్చు)\s+(.+)$", RegexOptions.IgnoreCase | RegexOptions.Singleline);
@@ -208,6 +253,64 @@ public static partial class CommandParser
         if (value.Length >= 2 && value.StartsWith('"') && value.EndsWith('"'))
             return value[1..^1];
         return value;
+    }
+
+    private static ActionProposal? TryParseSystemVolume(string id, string lower, long generation)
+    {
+        var setMatch = Regex.Match(lower, @"(?:set\s+volume\s+(?:to\s+)?|volume\s+)(\d{1,3})\s*(?:%|percent)?", RegexOptions.IgnoreCase);
+        if (setMatch.Success)
+            return new ActionProposal(id, ActionType.SystemVolume, generation, Direction: "set", Amount: Math.Clamp(int.Parse(setMatch.Groups[1].Value, CultureInfo.InvariantCulture), 0, 100));
+
+        var teSetMatch = Regex.Match(lower, @"(?:వాల్యూమ్|సౌండ్)\s*(\d{1,3})\s*(?:%|పెట్టు|చెయ్యి|చేయి)", RegexOptions.IgnoreCase);
+        if (teSetMatch.Success)
+            return new ActionProposal(id, ActionType.SystemVolume, generation, Direction: "set", Amount: Math.Clamp(int.Parse(teSetMatch.Groups[1].Value, CultureInfo.InvariantCulture), 0, 100));
+
+        if (lower.Contains("unmute", StringComparison.OrdinalIgnoreCase) || lower.Contains("అన్మ్యూట్", StringComparison.OrdinalIgnoreCase) || lower.Contains("అన్ మ్యూట్", StringComparison.OrdinalIgnoreCase))
+            return new ActionProposal(id, ActionType.SystemVolume, generation, Direction: "unmute", Amount: 0);
+
+        if (lower.Contains("mute", StringComparison.OrdinalIgnoreCase) || lower.Contains("మ్యూట్", StringComparison.OrdinalIgnoreCase) || lower.Equals("సౌండ్ ఆపు", StringComparison.OrdinalIgnoreCase))
+            return new ActionProposal(id, ActionType.SystemVolume, generation, Direction: "mute", Amount: 0);
+
+        if (Regex.IsMatch(lower, @"\b(volume\s+up|increase\s+(?:the\s+)?volume|raise\s+(?:the\s+)?volume|turn\s+(?:it\s+|the\s+volume\s+)?up|louder|sound\s+up)\b", RegexOptions.IgnoreCase) ||
+            lower.Contains("వాల్యూమ్ పెంచు", StringComparison.OrdinalIgnoreCase) || lower.Contains("వాల్యూమ్ ఇంక్రీస్", StringComparison.OrdinalIgnoreCase) ||
+            lower.Contains("సౌండ్ పెంచు", StringComparison.OrdinalIgnoreCase) || lower.Contains("సౌండ్ ఎక్కువ", StringComparison.OrdinalIgnoreCase))
+            return new ActionProposal(id, ActionType.SystemVolume, generation, Direction: "up", Amount: 15);
+
+        if (Regex.IsMatch(lower, @"\b(volume\s+down|decrease\s+(?:the\s+)?volume|lower\s+(?:the\s+)?volume|turn\s+(?:it\s+|the\s+volume\s+)?down|quieter|sound\s+down)\b", RegexOptions.IgnoreCase) ||
+            lower.Contains("వాల్యూమ్ తగ్గించు", StringComparison.OrdinalIgnoreCase) || lower.Contains("వాల్యూమ్ డిక్రీస్", StringComparison.OrdinalIgnoreCase) ||
+            lower.Contains("సౌండ్ తగ్గించు", StringComparison.OrdinalIgnoreCase) || lower.Contains("సౌండ్ తక్కువ", StringComparison.OrdinalIgnoreCase))
+            return new ActionProposal(id, ActionType.SystemVolume, generation, Direction: "down", Amount: 15);
+
+        if (Regex.IsMatch(lower, @"\b(max\s+volume|full\s+volume)\b", RegexOptions.IgnoreCase) || lower.Contains("ఫుల్ సౌండ్", StringComparison.OrdinalIgnoreCase))
+            return new ActionProposal(id, ActionType.SystemVolume, generation, Direction: "set", Amount: 100);
+
+        return null;
+    }
+
+    private static ActionProposal? TryParseSystemBrightness(string id, string lower, long generation)
+    {
+        var setMatch = Regex.Match(lower, @"(?:set\s+brightness\s+(?:to\s+)?|brightness\s+)(\d{1,3})\s*(?:%|percent)?", RegexOptions.IgnoreCase);
+        if (setMatch.Success)
+            return new ActionProposal(id, ActionType.SystemBrightness, generation, Direction: "set", Amount: Math.Clamp(int.Parse(setMatch.Groups[1].Value, CultureInfo.InvariantCulture), 0, 100));
+
+        var teSet = Regex.Match(lower, @"బ్రైట్[\u200c\u200d]?నెస్\s*(\d{1,3})\s*(?:%|పెట్టు|చెయ్యి|చేయి)", RegexOptions.IgnoreCase);
+        if (teSet.Success)
+            return new ActionProposal(id, ActionType.SystemBrightness, generation, Direction: "set", Amount: Math.Clamp(int.Parse(teSet.Groups[1].Value, CultureInfo.InvariantCulture), 0, 100));
+
+        if (Regex.IsMatch(lower, @"\b(brightness\s+up|increase\s+(?:the\s+)?brightness|raise\s+(?:the\s+)?brightness|brighter)\b", RegexOptions.IgnoreCase) ||
+            lower.Contains("బ్రైట్‌నెస్ పెంచు", StringComparison.OrdinalIgnoreCase) || lower.Contains("బ్రైట్నెస్ పెంచు", StringComparison.OrdinalIgnoreCase) ||
+            lower.Contains("బ్రైట్నెస్ ఇంక్రీస్", StringComparison.OrdinalIgnoreCase) || lower.Contains("బ్రైట్‌నెస్ ఇంక్రీస్", StringComparison.OrdinalIgnoreCase))
+            return new ActionProposal(id, ActionType.SystemBrightness, generation, Direction: "up", Amount: 15);
+
+        if (Regex.IsMatch(lower, @"\b(brightness\s+down|decrease\s+(?:the\s+)?brightness|lower\s+(?:the\s+)?brightness|dimmer|dim\s+(?:the\s+)?screen)\b", RegexOptions.IgnoreCase) ||
+            lower.Contains("బ్రైట్‌నెస్ తగ్గించు", StringComparison.OrdinalIgnoreCase) || lower.Contains("బ్రైట్నెస్ తగ్గించు", StringComparison.OrdinalIgnoreCase) ||
+            lower.Contains("బ్రైట్నెస్ డిక్రీస్", StringComparison.OrdinalIgnoreCase) || lower.Contains("బ్రైట్‌నెస్ డిక్రీస్", StringComparison.OrdinalIgnoreCase))
+            return new ActionProposal(id, ActionType.SystemBrightness, generation, Direction: "down", Amount: 15);
+
+        if (Regex.IsMatch(lower, @"\b(max\s+brightness|full\s+brightness)\b", RegexOptions.IgnoreCase))
+            return new ActionProposal(id, ActionType.SystemBrightness, generation, Direction: "set", Amount: 100);
+
+        return null;
     }
 
     private static ActionProposal? TryParseYouTubeSearch(string id, string lower, long generation)
