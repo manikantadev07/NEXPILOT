@@ -80,3 +80,4 @@ dotnet publish .\src\NexPilot.App\NexPilot.App.csproj -c Release -r win-x64 --se
 ## Attribution & License
 
 Inspired by and adapted with Windows-native C#/.NET implementation alongside concepts from the open-source [Freefall](https://github.com/walidboulanouar/freefall) project (MIT License). Do not commit personal API keys, `settings.json`, or generated build binaries to source control.
+# NEXPILOT
