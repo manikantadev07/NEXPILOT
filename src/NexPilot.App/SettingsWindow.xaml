@@ -164,6 +164,20 @@
                         </StackPanel>
                         <TextBlock x:Name="ProxyStatusText" FontSize="11" Foreground="#475569" TextWrapping="Wrap" Margin="0,0,0,10"/>
 
+                        <!-- Supabase Shared Database (Workflows & Public Q&A Cache) -->
+                        <TextBlock Text="Supabase Database (Shared Workflows &amp; Q&amp;A Cache)" FontSize="12" FontWeight="SemiBold" Foreground="#0F172A"/>
+                        <TextBlock Text="Optional Postgres backend for zero-AI macros and cached public Q&amp;A. Never stores private browser data."
+                                   FontSize="11" Foreground="#64748B" TextWrapping="Wrap" Margin="0,2,0,4"/>
+                        <TextBox x:Name="SupabaseUrlBox" Height="28" Padding="6,3" Margin="0,0,0,4" ToolTip="https://your-project.supabase.co"/>
+                        <PasswordBox x:Name="SupabaseKeyBox" Height="30" Padding="6,3" Margin="0,0,0,4" ToolTip="Supabase anon / publishable key (Windows Credential Manager)"/>
+                        <CheckBox x:Name="SupabaseCacheQaCheck" Content="Opt-in: cache non-personal Q&amp;A answers in Supabase" FontSize="11" Margin="0,0,0,6"/>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                            <Button Content="Save Supabase" Padding="10,5" Margin="0,0,6,0" Click="SaveSupabase_Click" Cursor="Hand"/>
+                            <Button Content="Test Supabase" Padding="10,5" Margin="0,0,6,0" Click="TestSupabase_Click" Cursor="Hand"/>
+                            <Button Content="Forget" Padding="10,5" Click="ForgetSupabase_Click" Cursor="Hand"/>
+                        </StackPanel>
+                        <TextBlock x:Name="SupabaseStatusText" FontSize="11" Foreground="#475569" TextWrapping="Wrap" Margin="0,0,0,10"/>
+
                         <!-- Microphone Setup -->
                         <TextBlock Text="Microphone &amp; Voice Test" FontSize="12" FontWeight="SemiBold" Foreground="#0F172A"/>
                         <ComboBox x:Name="MicCombo" Height="30" Margin="0,4,0,6"/>

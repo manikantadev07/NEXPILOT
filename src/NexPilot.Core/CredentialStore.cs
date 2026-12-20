@@ -26,6 +26,7 @@ public sealed class WindowsCredentialStore : ICredentialStore
     public const string OllamaTarget = "NexPilot/Ollama";
     public const string CustomAiTarget = "NexPilot/CustomAi";
     public const string ProxyTokenTarget = "NexPilot/ProxyToken";
+    public const string SupabaseAnonKeyTarget = "NexPilot/SupabaseAnonKey";
     public const string GmailTokenTarget = "NexPilot/GmailOAuth";
     public const string GmailClientSecretTarget = "NexPilot/GmailClientSecret";
 
@@ -38,7 +39,8 @@ public sealed class WindowsCredentialStore : ICredentialStore
         [GroqTarget] = ["GROQ_API_KEY"],
         [DeepSeekTarget] = ["DEEPSEEK_API_KEY"],
         [OllamaTarget] = ["OLLAMA_API_KEY"],
-        [CustomAiTarget] = ["OPENAI_COMPATIBLE_API_KEY"]
+        [CustomAiTarget] = ["OPENAI_COMPATIBLE_API_KEY"],
+        [SupabaseAnonKeyTarget] = ["SUPABASE_ANON_KEY"]
     };
 
     private static string? ReadEnvFallback(string target)

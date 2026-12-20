@@ -150,6 +150,7 @@ public partial class App : System.Windows.Application
             try { Win32Interop.SetDesktopShortcut(_settings.ShowOnDesktop, exe, ico); } catch { }
             UnregisterHotkeys();
             RegisterHotkeys();
+            _ = _controller.RefreshSupabaseWorkflowsAsync();
         };
         _settingsWindow.Closed += (_, _) => _settingsWindow = null;
         _settingsWindow.Show();

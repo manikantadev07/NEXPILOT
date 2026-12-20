@@ -16,6 +16,7 @@ public partial class SettingsWindow : Window
     private readonly AudioService _audio;
     private readonly GeminiClient _gemini = new();
     private readonly MultiProviderAiClient _multiAi = new();
+    private readonly SupabaseClient _supabase = new();
     private readonly GmailApiClient _gmail;
     private bool _loadingProviderUi;
     private string? _rebindingTarget; // "voice" | "stop"
@@ -42,6 +43,8 @@ public partial class SettingsWindow : Window
         GmailApi.IsChecked = settings.GmailMode == "api";
         OAuthClientIdBox.Text = settings.GmailOAuthClientId ?? "";
         ProxyUrlBox.Text = string.IsNullOrWhiteSpace(settings.ProxyUrl) ? "https://nexpilot-proxy.vercel.app" : settings.ProxyUrl;
+        SupabaseUrlBox.Text = settings.SupabaseUrl ?? "";
+        SupabaseCacheQaCheck.IsChecked = settings.SupabaseCachePublicQa;
         AddressBookBox.Text = string.Join(Environment.NewLine, settings.AddressBook.Select(kv => $"{kv.Key} = {kv.Value}"));
 
         RenderKeycaps(VoiceKeycaps, settings.VoiceShortcut);
@@ -71,6 +74,7 @@ public partial class SettingsWindow : Window
             _audio.MicLevelChanged -= OnMicLevel;
             _gemini.Dispose();
             _multiAi.Dispose();
+            _supabase.Dispose();
             _gmail.Dispose();
         };
     }
@@ -199,6 +203,8 @@ public partial class SettingsWindow : Window
         }
         if (GeminiClient.IsValidProxyUrl(_settings.ProxyUrl) && !string.IsNullOrWhiteSpace(_creds.Read(WindowsCredentialStore.ProxyTokenTarget)))
             saved.Add("Vercel Proxy");
+        if (SupabaseClient.IsValidSupabaseUrl(_settings.SupabaseUrl) && !string.IsNullOrWhiteSpace(_creds.Read(WindowsCredentialStore.SupabaseAnonKeyTarget)))
+            saved.Add("Supabase DB");
         SavedProvidersText.Text = saved.Count == 0
             ? "Saved keys: None yet (Ollama & local commands work without a key)."
             : $"Active: {AiProviderCatalog.GetOrDefault(_settings.ActiveAiProvider).DisplayName}  |  Saved keys: {string.Join(", ", saved)}";
@@ -372,6 +378,59 @@ public partial class SettingsWindow : Window
         ProxyStatusText.Text = "Proxy URL and token removed.";
     }
 
+    private void SaveSupabase_Click(object sender, RoutedEventArgs e)
+    {
+        var url = SupabaseUrlBox.Text.Trim().TrimEnd('/');
+        var key = SupabaseKeyBox.Password.Trim();
+        if (!SupabaseClient.IsValidSupabaseUrl(url))
+        {
+            SupabaseStatusText.Text = "Enter a valid https:// Supabase project URL first.";
+            return;
+        }
+        _settings.SupabaseUrl = url;
+        _settings.SupabaseCachePublicQa = SupabaseCacheQaCheck.IsChecked == true;
+        if (!string.IsNullOrEmpty(key))
+        {
+            _creds.Write(WindowsCredentialStore.SupabaseAnonKeyTarget, key);
+            SupabaseKeyBox.Clear();
+        }
+        bool hasKey = !string.IsNullOrWhiteSpace(_creds.Read(WindowsCredentialStore.SupabaseAnonKeyTarget));
+        RefreshSavedProvidersSummary();
+        SupabaseStatusText.Text = hasKey
+            ? "Supabase URL saved and anon key stored securely in Windows Credential Manager (NexPilot/SupabaseAnonKey)."
+            : "Supabase URL saved. Enter and save your anon key too.";
+    }
+
+    private async void TestSupabase_Click(object sender, RoutedEventArgs e)
+    {
+        var url = SupabaseUrlBox.Text.Trim().TrimEnd('/');
+        var key = string.IsNullOrWhiteSpace(SupabaseKeyBox.Password)
+            ? _creds.Read(WindowsCredentialStore.SupabaseAnonKeyTarget)
+            : SupabaseKeyBox.Password.Trim();
+        if (!SupabaseClient.IsValidSupabaseUrl(url) || string.IsNullOrWhiteSpace(key))
+        {
+            SupabaseStatusText.Text = "Enter Supabase URL and anon key first.";
+            return;
+        }
+        SupabaseStatusText.Text = "Testing Supabase connection...";
+        var (ok, _, msg) = await _supabase.TestConnectionAsync(url, key);
+        SupabaseStatusText.Text = ok ? msg : $"Failed: {msg}";
+        SupabaseStatusText.Foreground = ok ? Brushes.Green : Brushes.DarkRed;
+    }
+
+    private void ForgetSupabase_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.SupabaseUrl = "";
+        _settings.SupabaseCachePublicQa = false;
+        SupabaseUrlBox.Clear();
+        SupabaseKeyBox.Clear();
+        SupabaseCacheQaCheck.IsChecked = false;
+        _creds.Delete(WindowsCredentialStore.SupabaseAnonKeyTarget);
+        RefreshSavedProvidersSummary();
+        SupabaseStatusText.Text = "Supabase URL and anon key removed.";
+        SupabaseStatusText.Foreground = Brushes.SlateGray;
+    }
+
     private void TestMic_Click(object sender, RoutedEventArgs e)
     {
         if (_testingMic)
@@ -436,6 +495,8 @@ public partial class SettingsWindow : Window
         _settings.GmailMode = GmailApi.IsChecked == true ? "api" : "visible";
         _settings.GmailOAuthClientId = OAuthClientIdBox.Text.Trim();
         _settings.ProxyUrl = ProxyUrlBox.Text.Trim().TrimEnd('/');
+        _settings.SupabaseUrl = SupabaseUrlBox.Text.Trim().TrimEnd('/');
+        _settings.SupabaseCachePublicQa = SupabaseCacheQaCheck.IsChecked == true;
         _settings.SelectedMicDevice = MicCombo.SelectedItem as string;
         var sp = SelectedProvider;
         _settings.ActiveAiProvider = sp.Id;

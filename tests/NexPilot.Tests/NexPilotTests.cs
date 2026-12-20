@@ -500,4 +500,50 @@ public class NexPilotTests
             if (File.Exists(tmpFile)) File.Delete(tmpFile);
         }
     }
+
+    [Theory]
+    [InlineData("https://abcdefgh.supabase.co", true)]
+    [InlineData("http://abcdefgh.supabase.co", false)]
+    [InlineData("https://user:pass@abcdefgh.supabase.co", false)]
+    [InlineData("", false)]
+    public void ValidatesSupabaseUrlsStrictly(string url, bool expected)
+    {
+        Assert.Equal(expected, SupabaseClient.IsValidSupabaseUrl(url));
+    }
+
+    [Fact]
+    public void MatchesSupabaseWorkflowTriggersAndPreservesTelugu()
+    {
+        var workflows = new List<SupabaseWorkflow>
+        {
+            new("1", "canva", "Open Canva", "Canva", ["start canva design", "కాన్వా డిజైన్ ఓపెన్ చేయి"],
+                [new SupabaseWorkflowStep("open_site", Url: "https://www.canva.com")])
+        };
+        Assert.NotNull(SupabaseClient.TryMatchWorkflow(workflows, "Start Canva Design!"));
+        Assert.NotNull(SupabaseClient.TryMatchWorkflow(workflows, "కాన్వా డిజైన్ ఓపెన్ చేయి"));
+        Assert.Null(SupabaseClient.TryMatchWorkflow(workflows, "unrelated command"));
+        Assert.Equal("కాన్వా డిజైన్ ఓపెన్ చేయి", SupabaseClient.NormalizeQuestionKey("కాన్వా డిజైన్ ఓపెన్ చేయి!"));
+    }
+
+    [Fact]
+    public void SettingsStorePersistsSupabaseSettingsWithoutKeys()
+    {
+        var tmpFile = Path.Combine(Path.GetTempPath(), $"nexpilot-sb-{Guid.NewGuid():N}.json");
+        try
+        {
+            var store = new SettingsStore(tmpFile, tmpFile + ".defaults");
+            store.Save(new NexPilotSettings
+            {
+                SupabaseUrl = "https://example.supabase.co",
+                SupabaseCachePublicQa = true
+            });
+            var loaded = store.Load();
+            Assert.Equal("https://example.supabase.co", loaded.SupabaseUrl);
+            Assert.True(loaded.SupabaseCachePublicQa);
+        }
+        finally
+        {
+            if (File.Exists(tmpFile)) File.Delete(tmpFile);
+        }
+    }
 }

@@ -19,8 +19,10 @@ public sealed class AssistantController : IActionExecutor, IDisposable
     private readonly CueWindow _cue;
     private readonly GeminiClient _gemini = new();
     private readonly MultiProviderAiClient _multiAi = new();
+    private readonly SupabaseClient _supabase = new();
     private readonly GmailApiClient _gmailApi;
     private readonly GeminiLiveSession _live = new();
+    private volatile IReadOnlyList<SupabaseWorkflow> _cachedWorkflows = Array.Empty<SupabaseWorkflow>();
     private volatile bool _alwaysListening;
     private volatile bool _userStopped;
     private DateTimeOffset _lastLiveAudioUtc = DateTimeOffset.MinValue;
@@ -48,6 +50,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         _gmailApi = new GmailApiClient(creds);
         Dispatcher = new ActionDispatcher(this, settings.ConfirmationTimeoutSeconds);
         _apps.WarmUpAsync();
+        _ = RefreshSupabaseWorkflowsAsync();
 
         Dispatcher.StateChanged += OnDispatcherStateChanged;
         Dispatcher.PendingDraftChanged += draft => _overlay.ShowDraftReview(draft);
@@ -273,6 +276,54 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         });
     }
 
+    public async Task RefreshSupabaseWorkflowsAsync()
+    {
+        var url = _settings.SupabaseUrl?.Trim();
+        var key = _creds.Read(WindowsCredentialStore.SupabaseAnonKeyTarget);
+        if (!SupabaseClient.IsValidSupabaseUrl(url) || string.IsNullOrWhiteSpace(key))
+        {
+            _cachedWorkflows = Array.Empty<SupabaseWorkflow>();
+            return;
+        }
+        var res = await _supabase.FetchPublicWorkflowsAsync(url!, key!);
+        if (res.Ok) _cachedWorkflows = res.Workflows;
+    }
+
+    private (string? Url, string? AnonKey, bool Ready) GetSupabaseAuth()
+    {
+        var url = _settings.SupabaseUrl?.Trim();
+        var key = _creds.Read(WindowsCredentialStore.SupabaseAnonKeyTarget);
+        bool ready = SupabaseClient.IsValidSupabaseUrl(url) && !string.IsNullOrWhiteSpace(key);
+        return (url, key, ready);
+    }
+
+    private async Task ExecuteWorkflowStepsAsync(SupabaseWorkflow wf, long gen)
+    {
+        _overlay.SetState(AssistantState.Opening, $"Running {wf.Title}");
+        foreach (var step in wf.Steps)
+        {
+            if (step.DelayMs > 0)
+                await Task.Delay(Math.Clamp(step.DelayMs, 0, 5000));
+
+            ActionProposal? prop = step.Type?.Trim().ToLowerInvariant() switch
+            {
+                "open_app" => new ActionProposal($"wf-{Guid.NewGuid():N}", ActionType.OpenApp, gen, Target: step.Target),
+                "open_site" => new ActionProposal($"wf-{Guid.NewGuid():N}", ActionType.OpenSite, gen, Url: step.Url),
+                "focus_window" => new ActionProposal($"wf-{Guid.NewGuid():N}", ActionType.FocusWindow, gen, Target: step.Target),
+                "search_youtube" => new ActionProposal($"wf-{Guid.NewGuid():N}", ActionType.SearchYouTube, gen, Text: step.Text, ClearExisting: true, PressEnter: true),
+                "press_key" => new ActionProposal($"wf-{Guid.NewGuid():N}", ActionType.PressKey, gen, Target: step.Target),
+                "type_text" => new ActionProposal($"wf-{Guid.NewGuid():N}", ActionType.TypeText, gen, Text: step.Text),
+                "scroll" => new ActionProposal($"wf-{Guid.NewGuid():N}", ActionType.Scroll, gen, Direction: step.Direction ?? "down", Amount: Math.Clamp(step.Amount, 1, CommandParser.MaxScrollNotches)),
+                "switch_tab" => new ActionProposal($"wf-{Guid.NewGuid():N}", ActionType.SwitchTab, gen, Direction: step.Direction ?? "next", Target: step.Target, Amount: Math.Clamp(step.Amount, 1, 9)),
+                "click_named_control" => new ActionProposal($"wf-{Guid.NewGuid():N}", ActionType.ClickNamedControl, gen, Target: step.Target),
+                _ => null
+            };
+            if (prop is null) continue;
+            var res = await Dispatcher.DispatchAsync(prop);
+            if (!res.Ok) return;
+        }
+    }
+
     public async Task HandleTextCommandAsync(string input)
     {
         var text = input.Trim();
@@ -302,6 +353,31 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             return;
         }
 
+        // 1b. Shared Supabase Workflows / Macros (0 AI API calls!)
+        var matchedWf = SupabaseClient.TryMatchWorkflow(_cachedWorkflows, text);
+        if (matchedWf is not null)
+        {
+            await ExecuteWorkflowStepsAsync(matchedWf, gen);
+            return;
+        }
+
+        bool isEmailRequest = text.Contains("mail", StringComparison.OrdinalIgnoreCase) ||
+                              text.Contains("మెయిల్", StringComparison.OrdinalIgnoreCase) ||
+                              text.Contains("ఈమెయిల్", StringComparison.OrdinalIgnoreCase);
+
+        // 1c. Shared Supabase public Q&A cache (0 AI API calls on cache hit!)
+        var sb = GetSupabaseAuth();
+        if (sb.Ready && !isEmailRequest)
+        {
+            var cached = await _supabase.LookupKnowledgeAsync(sb.Url!, sb.AnonKey!, text);
+            if (cached is not null && !string.IsNullOrWhiteSpace(cached.Answer))
+            {
+                _overlay.SetState(AssistantState.Done, cached.Answer.Trim());
+                _speech.Speak(cached.Answer.Trim());
+                return;
+            }
+        }
+
         // 2. Complex command / email drafting via active AI provider (or Gemini/Proxy fallback)
         var active = GetActiveTextAiAuth();
         var gemAuth = GetGeminiAuth();
@@ -313,9 +389,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         }
 
         _overlay.SetState(AssistantState.Thinking, "Thinking");
-        if (text.Contains("mail", StringComparison.OrdinalIgnoreCase) ||
-            text.Contains("మెయిల్", StringComparison.OrdinalIgnoreCase) ||
-            text.Contains("ఈమెయిల్", StringComparison.OrdinalIgnoreCase))
+        if (isEmailRequest)
         {
             var draft = useMulti
                 ? await _multiAi.DraftEmailAsync(active.Profile, active.ApiKey, active.BaseUrl, active.Model, text, _settings.AddressBook)
@@ -345,8 +419,11 @@ public sealed class AssistantController : IActionExecutor, IDisposable
                 : await _gemini.GenerateTextViaProxyAsync(gemAuth.ProxyUrl!, gemAuth.ProxyToken!, text);
         if (reply.Ok)
         {
-            _overlay.SetState(AssistantState.Done, reply.Text.Trim());
-            _speech.Speak(reply.Text.Trim());
+            var answer = reply.Text.Trim();
+            _overlay.SetState(AssistantState.Done, answer);
+            _speech.Speak(answer);
+            if (sb.Ready && _settings.SupabaseCachePublicQa)
+                _ = _supabase.SaveKnowledgeAsync(sb.Url!, sb.AnonKey!, text, answer, _settings.DefaultLanguage);
         }
         else
         {
@@ -981,6 +1058,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         _audio.Dispose();
         _gemini.Dispose();
         _multiAi.Dispose();
+        _supabase.Dispose();
         _gmailApi.Dispose();
     }
 }

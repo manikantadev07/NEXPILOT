@@ -10,14 +10,14 @@
 ## Download
 
 - **Installer:** [NexPilot-Setup.exe](https://github.com/manikantadev07/NexPilot/releases/latest/download/NexPilot-Setup.exe)
-- **File Size:** `127,924,790` bytes (`122.00 MiB` / `127.92 MB`, compressed self-contained single-file)
+- **File Size:** `127,934,518` bytes (`122.01 MiB` / `127.93 MB`, compressed self-contained single-file)
 - **Code Signature:** `NotSigned` (unsigned personal release)
 - **SHA-256 Checksum (`NexPilot-Setup.exe`):**
   ```
-  07ECBB8D2F4D4043EC8D7A110C492AB2CC4997A67F97BD90431D01584BE010DE
+  7B5E045D511F56BEF2B7E050C72EA74F6DF826421E3AA331585551DD709F5DB0
   ```
 
-*(The embedded standalone app `NexPilot.exe` is `76,071,532` bytes, SHA-256: `FCA43466D1C461FD6A9260632B02396DEC737715A7159D3FBBFF2F61E821C622`.)*
+*(The embedded standalone app `NexPilot.exe` is `76,081,135` bytes, SHA-256: `C1239E460BA5D413DE179F1BC8198E1A7EF8104FEEB3EA2894C9FC293F9B257B`.)*
 
 Verify your download in PowerShell before running:
 
@@ -70,4 +70,8 @@ Get-FileHash "$env:USERPROFILE\Downloads\NexPilot-Setup.exe" -Algorithm SHA256
   - Users can now choose and save their own API key directly in **Settings → Setup, Microphone, AI APIs & Gmail** (stored strictly in **Windows Credential Manager**, never in `settings.json` or GitHub): **Google Gemini**, **OpenAI (ChatGPT)**, **Anthropic Claude**, **OpenRouter**, **Groq**, **DeepSeek**, **Ollama (Local Free / optional Cloud API key)**, and **Custom OpenAI-Compatible** (any `https://` endpoint or `http://localhost` / `http://127.0.0.1`, editable Base URL & Model name).
   - Real-time bidirectional Live Voice (`gemini-live-1`, fixed voice `Aoede`) uses **Gemini** or **Vercel Proxy**; text/email drafting works across all providers, and screen vision works on vision-capable providers (Gemini, OpenAI, Claude, OpenRouter, Ollama, Custom).
 - **Gliding AI Pointer Arrow (v9):** A glowing blue click-through pointer cue (`FollowCursorAt`, `WDA_EXCLUDEFROMCAPTURE`, DPI-accurate) now visibly glides alongside the real Windows mouse cursor during every move, click, tab switch, and drag-and-drop operation, finishing with the expanding click ripple.
-- **Verification:** `84/84` unit tests pass (`dotnet test`) and all three projects (`NexPilot.Core`, `NexPilot.App`, `NexPilot.Installer`) publish with **0 warnings and 0 errors** for `win-x64`. End-to-end live voice/vision checks depend on each user's microphone, display driver (for WMI brightness), Chrome profile state, and chosen AI API key / proxy configuration.
+- **Supabase Shared Database Integration (v10):**
+  - Added [`supabase/schema.sql`](supabase/schema.sql) with strict Row Level Security (RLS): `public.workflows` (public read, owner write, 5 starter workflows), `public.knowledge_cache` (opt-in non-personal Q&A cache to reduce AI API calls), and `public.user_profiles` (private per-user sync).
+  - Added `SupabaseClient` + **Settings → Supabase Database** (`Supabase Project URL`, `anon` key stored in Windows Credential Manager under `NexPilot/SupabaseAnonKey`, and an opt-in checkbox **`Cache non-personal Q&A answers in Supabase`**).
+  - Command routing order: local offline parser (`0 API`) → cached Supabase shared workflows (`0 API`, run through strict `ActionDispatcher` allowlists) → Supabase `knowledge_cache` lookup (`0 API` on hit) → active AI provider (with optional opt-in cache write after non-personal Q&A responses).
+- **Verification:** `90/90` unit tests pass (`dotnet test`) and all three projects (`NexPilot.Core`, `NexPilot.App`, `NexPilot.Installer`) publish with **0 warnings and 0 errors** for `win-x64`. End-to-end live voice/vision/Supabase checks depend on each user's microphone, display driver (for WMI brightness), Chrome profile state, and chosen AI API key / Supabase project configuration.
