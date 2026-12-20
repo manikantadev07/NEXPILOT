@@ -53,6 +53,25 @@ public partial class CueWindow : Window
         return physicalBounds;
     }
 
+    public void FollowCursorAt(int physicalX, int physicalY)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            var r = ToDips(new Rect(physicalX, physicalY, 1, 1));
+            Width = 44;
+            Height = 44;
+            Left = Math.Max(0, r.Left - 6);
+            Top = Math.Max(0, r.Top - 6);
+            TargetOutline.Visibility = Visibility.Collapsed;
+            Ripple.Visibility = Visibility.Collapsed;
+            PointerCue.Visibility = Visibility.Visible;
+            if (!IsVisible) Show();
+            _hideTimer.Interval = TimeSpan.FromMilliseconds(800);
+            _hideTimer.Stop();
+            _hideTimer.Start();
+        });
+    }
+
     public void ShowPointerAt(Rect? targetBounds)
     {
         Dispatcher.Invoke(() =>

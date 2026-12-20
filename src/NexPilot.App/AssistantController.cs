@@ -453,7 +453,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
 
     private async Task MoveHoverAndClickAsync(int px, int py, Rect highlightRect, string button, CancellationToken ct, int steps = 18)
     {
-        await Win32Interop.MoveMouseSmoothAsync(px, py, ct, steps: steps, stepDelayMs: 11);
+        await Win32Interop.MoveMouseSmoothAsync(px, py, ct, steps: steps, stepDelayMs: 11, onStep: (cx, cy) => _cue.FollowCursorAt(cx, cy));
         _cue.ShowHighlightAndRipple(highlightRect);
         await Task.Delay(55, ct);
         Win32Interop.ClickAtScreenPoint(px, py, button);
@@ -617,7 +617,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             var r = uia.Bounds.Value;
             int ux = (int)Math.Round(r.Left + r.Width / 2.0);
             int uy = (int)Math.Round(r.Top + r.Height / 2.0);
-            await Win32Interop.MoveMouseSmoothAsync(ux, uy, ct, steps: 18, stepDelayMs: 11);
+            await Win32Interop.MoveMouseSmoothAsync(ux, uy, ct, steps: 18, stepDelayMs: 11, onStep: (cx, cy) => _cue.FollowCursorAt(cx, cy));
             _cue.ShowPointerAt(r);
             return new ActionResult(true, AssistantState.Done, uia.Message.Replace("Found ", "Moved pointer to "));
         }
@@ -633,7 +633,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
 
         int px = shot.ScreenBounds.Left + (int)Math.Round(vision.XNorm * shot.ScreenBounds.Width);
         int py = shot.ScreenBounds.Top + (int)Math.Round(vision.YNorm * shot.ScreenBounds.Height);
-        await Win32Interop.MoveMouseSmoothAsync(px, py, ct, steps: 18, stepDelayMs: 11);
+        await Win32Interop.MoveMouseSmoothAsync(px, py, ct, steps: 18, stepDelayMs: 11, onStep: (cx, cy) => _cue.FollowCursorAt(cx, cy));
         _cue.ShowPointerAt(new Rect(px - 10, py - 10, 20, 20));
         return new ActionResult(true, AssistantState.Done, $"Moved pointer to {(string.IsNullOrWhiteSpace(vision.Label) ? targetDescription : vision.Label)}.");
     }
@@ -663,7 +663,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         int y2 = shot.ScreenBounds.Top + (int)Math.Round(end.YNorm * shot.ScreenBounds.Height);
 
         _cue.ShowHighlightAndRipple(new Rect(x1 - 24, y1 - 24, 48, 48));
-        await Win32Interop.DragMouseSmoothAsync(x1, y1, x2, y2, ct, steps: 12);
+        await Win32Interop.DragMouseSmoothAsync(x1, y1, x2, y2, ct, steps: 18, onStep: (cx, cy) => _cue.FollowCursorAt(cx, cy));
         _cue.ShowHighlightAndRipple(new Rect(x2 - 24, y2 - 24, 48, 48));
         return new ActionResult(true, AssistantState.Done, $"Dragged {fromDescription} to {toDescription}.");
     }

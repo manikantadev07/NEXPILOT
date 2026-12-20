@@ -14,10 +14,10 @@
 - **Code Signature:** `NotSigned` (unsigned personal release)
 - **SHA-256 Checksum (`NexPilot-Setup.exe`):**
   ```
-  C88F65CB81D7BA1EB2A27CFE66D46925FD633F7A1AA55FF977EC3D7BF54B08D8
+  07ECBB8D2F4D4043EC8D7A110C492AB2CC4997A67F97BD90431D01584BE010DE
   ```
 
-*(The embedded standalone app `NexPilot.exe` is `76,071,201` bytes, SHA-256: `EF7BC0194CEAA8D023BE75F048B453ADF0515606FE1C7FDBDCA342BBE4DE22F6`.)*
+*(The embedded standalone app `NexPilot.exe` is `76,071,532` bytes, SHA-256: `FCA43466D1C461FD6A9260632B02396DEC737715A7159D3FBBFF2F61E821C622`.)*
 
 Verify your download in PowerShell before running:
 
@@ -69,4 +69,5 @@ Get-FileHash "$env:USERPROFILE\Downloads\NexPilot-Setup.exe" -Algorithm SHA256
 - **Multi-Provider & Custom AI API Support (v8):**
   - Users can now choose and save their own API key directly in **Settings → Setup, Microphone, AI APIs & Gmail** (stored strictly in **Windows Credential Manager**, never in `settings.json` or GitHub): **Google Gemini**, **OpenAI (ChatGPT)**, **Anthropic Claude**, **OpenRouter**, **Groq**, **DeepSeek**, **Ollama (Local Free / optional Cloud API key)**, and **Custom OpenAI-Compatible** (any `https://` endpoint or `http://localhost` / `http://127.0.0.1`, editable Base URL & Model name).
   - Real-time bidirectional Live Voice (`gemini-live-1`, fixed voice `Aoede`) uses **Gemini** or **Vercel Proxy**; text/email drafting works across all providers, and screen vision works on vision-capable providers (Gemini, OpenAI, Claude, OpenRouter, Ollama, Custom).
+- **Gliding AI Pointer Arrow (v9):** A glowing blue click-through pointer cue (`FollowCursorAt`, `WDA_EXCLUDEFROMCAPTURE`, DPI-accurate) now visibly glides alongside the real Windows mouse cursor during every move, click, tab switch, and drag-and-drop operation, finishing with the expanding click ripple.
 - **Verification:** `84/84` unit tests pass (`dotnet test`) and all three projects (`NexPilot.Core`, `NexPilot.App`, `NexPilot.Installer`) publish with **0 warnings and 0 errors** for `win-x64`. End-to-end live voice/vision checks depend on each user's microphone, display driver (for WMI brightness), Chrome profile state, and chosen AI API key / proxy configuration.

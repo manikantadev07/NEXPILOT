@@ -344,11 +344,12 @@ public static class Win32Interop
     /// and dispatches real MOUSEEVENTF_MOVE events so Chromium/YouTube/Unity/Unreal
     /// fire hover states and wake hidden controls.
     /// </summary>
-    public static async Task MoveMouseSmoothAsync(int targetX, int targetY, CancellationToken ct, int steps = 18, int stepDelayMs = 11)
+    public static async Task MoveMouseSmoothAsync(int targetX, int targetY, CancellationToken ct, int steps = 18, int stepDelayMs = 11, Action<int, int>? onStep = null)
     {
         if (!GetCursorPos(out var start))
         {
             SendMouseMoveAbsolute(targetX, targetY);
+            onStep?.Invoke(targetX, targetY);
             return;
         }
         int dx = targetX - start.X;
@@ -356,6 +357,7 @@ public static class Win32Interop
         if (Math.Abs(dx) < 3 && Math.Abs(dy) < 3)
         {
             SendMouseMoveAbsolute(targetX, targetY);
+            onStep?.Invoke(targetX, targetY);
             return;
         }
         int safeSteps = Math.Clamp(steps, 4, 40);
@@ -368,14 +370,15 @@ public static class Win32Interop
             int cx = (int)Math.Round(start.X + dx * eased);
             int cy = (int)Math.Round(start.Y + dy * eased);
             SendMouseMoveAbsolute(cx, cy);
+            onStep?.Invoke(cx, cy);
             if (stepDelayMs > 0)
                 await Task.Delay(stepDelayMs, ct);
         }
     }
 
-    public static async Task DragMouseSmoothAsync(int startX, int startY, int endX, int endY, CancellationToken ct, int steps = 18)
+    public static async Task DragMouseSmoothAsync(int startX, int startY, int endX, int endY, CancellationToken ct, int steps = 18, Action<int, int>? onStep = null)
     {
-        await MoveMouseSmoothAsync(startX, startY, ct, steps: 12, stepDelayMs: 9);
+        await MoveMouseSmoothAsync(startX, startY, ct, steps: 12, stepDelayMs: 9, onStep: onStep);
         await Task.Delay(35, ct);
         SendInput(1, [new INPUT { type = INPUT_MOUSE, u = new InputUnion { mi = new MOUSEINPUT { dwFlags = MOUSEEVENTF_LEFTDOWN, dwExtraInfo = OurTag } } }], Marshal.SizeOf<INPUT>());
         try
@@ -385,8 +388,10 @@ public static class Win32Interop
                 ct.ThrowIfCancellationRequested();
                 double t = (double)i / steps;
                 double eased = 1.0 - Math.Pow(1.0 - t, 3.0);
-                SendMouseMoveAbsolute((int)Math.Round(startX + (endX - startX) * eased),
-                                      (int)Math.Round(startY + (endY - startY) * eased));
+                int cx = (int)Math.Round(startX + (endX - startX) * eased);
+                int cy = (int)Math.Round(startY + (endY - startY) * eased);
+                SendMouseMoveAbsolute(cx, cy);
+                onStep?.Invoke(cx, cy);
                 await Task.Delay(10, ct);
             }
         }
