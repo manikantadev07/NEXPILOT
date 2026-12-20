@@ -10,14 +10,14 @@
 ## Download
 
 - **Installer:** [NexPilot-Setup.exe](https://github.com/manikantadev07/NexPilot/releases/latest/download/NexPilot-Setup.exe)
-- **File Size:** `127,911,990` bytes (`121.99 MiB` / `127.91 MB`, compressed self-contained single-file)
+- **File Size:** `127,924,790` bytes (`122.00 MiB` / `127.92 MB`, compressed self-contained single-file)
 - **Code Signature:** `NotSigned` (unsigned personal release)
 - **SHA-256 Checksum (`NexPilot-Setup.exe`):**
   ```
-  A818354C8D99953CD29015F23FDBDFD021616E4E6E1F0D7618C15DB33E139DC7
+  C88F65CB81D7BA1EB2A27CFE66D46925FD633F7A1AA55FF977EC3D7BF54B08D8
   ```
 
-*(The embedded standalone app `NexPilot.exe` is `76,058,557` bytes, SHA-256: `7DB719DD5548EA80A329E9081C01D47E802AE29AE54133C6B00A4691722FB5E1`.)*
+*(The embedded standalone app `NexPilot.exe` is `76,071,201` bytes, SHA-256: `EF7BC0194CEAA8D023BE75F048B453ADF0515606FE1C7FDBDCA342BBE4DE22F6`.)*
 
 Verify your download in PowerShell before running:
 
@@ -66,4 +66,7 @@ Get-FileHash "$env:USERPROFILE\Downloads\NexPilot-Setup.exe" -Algorithm SHA256
   - Upgraded UIA button ranking to prefer interactive controls and prevent collisions (`Like` skips `Dislike`/`Unlike`; `Subscribe` skips `Subscribed`/`Subscriptions`), and routed all `click_named_control` commands through ranked UIA → sharper `1280px` (`q=82`) Vision fallback → one-shot scroll-and-retry for YouTube below-the-fold buttons (`Like`, `Dislike`, `Subscribe`, `Share`, `Skip Ad`, `Fullscreen`).
   - Added `switch_tab` (`next`, `prev`, `1..9`, or tab name in English & Telugu) so the mouse arrow smoothly moves to Chrome/Edge tabs and clicks them (with Vision & `ctrl+tab` / `ctrl+shift+tab` / `ctrl+1..9` fallbacks).
   - Added FIFO sequential `_toolQueue` so multi-step Gemini Live tool chains execute strictly in order with zero cursor/keyboard races, plus `Unreal Engine` (`ue5`, `అన్రియల్ ఇంజిన్`) alias and expanded safe 3D/editor shortcuts (`ctrl+d`, `ctrl+g`, `ctrl+r`, `ctrl+space`, `shift+a`, `shift+d`, `alt+a`, `alt+enter`, `ctrl+shift+s`, `ctrl+shift+t`).
-- **Verification:** `75/75` unit tests pass (`dotnet test`) and all three projects (`NexPilot.Core`, `NexPilot.App`, `NexPilot.Installer`) publish with **0 warnings and 0 errors** for `win-x64`. End-to-end live voice/vision checks depend on each user's microphone, display driver (for WMI brightness), Chrome profile state, and Gemini API key / proxy configuration.
+- **Multi-Provider & Custom AI API Support (v8):**
+  - Users can now choose and save their own API key directly in **Settings → Setup, Microphone, AI APIs & Gmail** (stored strictly in **Windows Credential Manager**, never in `settings.json` or GitHub): **Google Gemini**, **OpenAI (ChatGPT)**, **Anthropic Claude**, **OpenRouter**, **Groq**, **DeepSeek**, **Ollama (Local Free / optional Cloud API key)**, and **Custom OpenAI-Compatible** (any `https://` endpoint or `http://localhost` / `http://127.0.0.1`, editable Base URL & Model name).
+  - Real-time bidirectional Live Voice (`gemini-live-1`, fixed voice `Aoede`) uses **Gemini** or **Vercel Proxy**; text/email drafting works across all providers, and screen vision works on vision-capable providers (Gemini, OpenAI, Claude, OpenRouter, Ollama, Custom).
+- **Verification:** `84/84` unit tests pass (`dotnet test`) and all three projects (`NexPilot.Core`, `NexPilot.App`, `NexPilot.Installer`) publish with **0 warnings and 0 errors** for `win-x64`. End-to-end live voice/vision checks depend on each user's microphone, display driver (for WMI brightness), Chrome profile state, and chosen AI API key / proxy configuration.

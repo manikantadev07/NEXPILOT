@@ -115,7 +115,7 @@
                 </Grid>
 
                 <!-- Expandable Setup & Integrations (keeps default view clean like Image 4) -->
-                <Expander x:Name="SetupExpander" Header="Setup, Microphone, Gemini API &amp; Gmail"
+                <Expander x:Name="SetupExpander" Header="Setup, Microphone, AI APIs &amp; Gmail"
                           Foreground="#1565D8" FontWeight="SemiBold" Margin="0,0,0,16">
                     <StackPanel Margin="0,12,0,0">
 
@@ -123,23 +123,35 @@
                         <WrapPanel Margin="0,0,0,10">
                             <Border Background="#F1F5F9" CornerRadius="10" Padding="8,4" Margin="0,0,6,6"><TextBlock x:Name="HealthLocal" Text="Local: Ready" FontSize="11.5" Foreground="#15803D"/></Border>
                             <Border Background="#F1F5F9" CornerRadius="10" Padding="8,4" Margin="0,0,6,6"><TextBlock x:Name="HealthMic" Text="Mic: Check" FontSize="11.5" Foreground="#475569"/></Border>
-                            <Border Background="#F1F5F9" CornerRadius="10" Padding="8,4" Margin="0,0,6,6"><TextBlock x:Name="HealthText" Text="Gemini Text: —" FontSize="11.5" Foreground="#475569"/></Border>
+                            <Border Background="#F1F5F9" CornerRadius="10" Padding="8,4" Margin="0,0,6,6"><TextBlock x:Name="HealthText" Text="AI Text: —" FontSize="11.5" Foreground="#475569"/></Border>
                             <Border Background="#F1F5F9" CornerRadius="10" Padding="8,4" Margin="0,0,6,6"><TextBlock x:Name="HealthLive" Text="Live Audio: —" FontSize="11.5" Foreground="#475569"/></Border>
                             <Border Background="#F1F5F9" CornerRadius="10" Padding="8,4" Margin="0,0,6,6"><TextBlock x:Name="HealthGmail" Text="Gmail: Visible" FontSize="11.5" Foreground="#475569"/></Border>
                         </WrapPanel>
 
-                        <!-- Gemini API Key -->
-                        <TextBlock Text="Gemini API key (Windows Credential Manager)" FontSize="12" FontWeight="SemiBold" Foreground="#0F172A"/>
-                        <TextBlock Text="Active voice goes to Google only while listening. No continuous desktop streaming."
+                        <!-- Multi-Provider AI API Configuration -->
+                        <TextBlock Text="AI Provider &amp; API Keys (Windows Credential Manager)" FontSize="12" FontWeight="SemiBold" Foreground="#0F172A"/>
+                        <TextBlock Text="Choose any provider below. Keys are saved securely on this PC only. Real-time Live Voice uses Gemini or Proxy."
                                    FontSize="11" Foreground="#64748B" TextWrapping="Wrap" Margin="0,2,0,6"/>
-                        <PasswordBox x:Name="GeminiKeyBox" Height="32" Padding="6,4" Margin="0,0,0,6"/>
-                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                            <Button Content="Get key" Padding="10,5" Margin="0,0,6,0" Click="GetApiKey_Click" Cursor="Hand"/>
-                            <Button Content="Test" Padding="10,5" Margin="0,0,6,0" Click="TestGemini_Click" Cursor="Hand"/>
-                            <Button Content="Save" Padding="10,5" Margin="0,0,6,0" Click="SaveGemini_Click" Cursor="Hand"/>
-                            <Button Content="Forget" Padding="10,5" Click="ForgetGemini_Click" Cursor="Hand"/>
+                        <ComboBox x:Name="ProviderCombo" Height="30" Margin="0,0,0,4" SelectionChanged="ProviderCombo_SelectionChanged"/>
+                        <TextBlock x:Name="ProviderCapsText" FontSize="11" Foreground="#1565D8" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                        <TextBlock Text="Model name" FontSize="11" Foreground="#475569"/>
+                        <TextBox x:Name="ProviderModelBox" Height="28" Padding="6,3" Margin="0,2,0,4"/>
+                        <StackPanel x:Name="ProviderBaseUrlPanel" Visibility="Collapsed" Margin="0,0,0,4">
+                            <TextBlock Text="Base URL (https:// or http://localhost)" FontSize="11" Foreground="#475569"/>
+                            <TextBox x:Name="ProviderBaseUrlBox" Height="28" Padding="6,3" Margin="0,2,0,0"/>
                         </StackPanel>
-                        <TextBlock x:Name="GeminiStatusText" FontSize="11" Foreground="#475569" TextWrapping="Wrap" Margin="0,0,0,10"/>
+                        <StackPanel x:Name="ProviderKeyPanel">
+                            <TextBlock x:Name="ProviderKeyLabel" Text="API Key" FontSize="11" Foreground="#475569"/>
+                            <PasswordBox x:Name="GeminiKeyBox" Height="32" Padding="6,4" Margin="0,2,0,6"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                            <Button x:Name="GetKeyBtn" Content="Get key" Padding="10,5" Margin="0,0,6,0" Click="GetApiKey_Click" Cursor="Hand"/>
+                            <Button Content="Test" Padding="10,5" Margin="0,0,6,0" Click="TestGemini_Click" Cursor="Hand"/>
+                            <Button Content="Save &amp; Use" Padding="10,5" Margin="0,0,6,0" Click="SaveGemini_Click" Cursor="Hand"/>
+                            <Button x:Name="ForgetKeyBtn" Content="Forget" Padding="10,5" Click="ForgetGemini_Click" Cursor="Hand"/>
+                        </StackPanel>
+                        <TextBlock x:Name="GeminiStatusText" FontSize="11" Foreground="#475569" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                        <TextBlock x:Name="SavedProvidersText" FontSize="10.5" Foreground="#64748B" TextWrapping="Wrap" Margin="0,0,0,10"/>
 
                         <!-- Optional Proxy Server (no personal Gemini key needed!) -->
                         <TextBlock Text="Proxy Server (optional — hide master key on Vercel)" FontSize="12" FontWeight="SemiBold" Foreground="#0F172A"/>
@@ -179,7 +191,7 @@
 
                         <!-- Accessibility / Privacy toggles -->
                         <CheckBox x:Name="ReducedMotionCheck" Content="Reduce motion" Margin="0,0,0,4"/>
-                        <CheckBox x:Name="PrivacyConsentCheck" Content="I understand active voice is sent to Google Gemini when connected" Margin="0,0,0,10"/>
+                        <CheckBox x:Name="PrivacyConsentCheck" Content="I understand active voice/prompts go to my selected AI provider" Margin="0,0,0,10"/>
 
                         <!-- Address book -->
                         <TextBlock Text="Local address book (one per line: Name = email@example.com)" FontSize="11.5" FontWeight="SemiBold" Foreground="#0F172A"/>

@@ -18,9 +18,39 @@ public interface ICredentialStore
 public sealed class WindowsCredentialStore : ICredentialStore
 {
     public const string GeminiTarget = "NexPilot/Gemini";
+    public const string OpenAiTarget = "NexPilot/OpenAI";
+    public const string AnthropicTarget = "NexPilot/Anthropic";
+    public const string OpenRouterTarget = "NexPilot/OpenRouter";
+    public const string GroqTarget = "NexPilot/Groq";
+    public const string DeepSeekTarget = "NexPilot/DeepSeek";
+    public const string OllamaTarget = "NexPilot/Ollama";
+    public const string CustomAiTarget = "NexPilot/CustomAi";
     public const string ProxyTokenTarget = "NexPilot/ProxyToken";
     public const string GmailTokenTarget = "NexPilot/GmailOAuth";
     public const string GmailClientSecretTarget = "NexPilot/GmailClientSecret";
+
+    private static readonly Dictionary<string, string[]> EnvFallbacks = new(StringComparer.OrdinalIgnoreCase)
+    {
+        [GeminiTarget] = ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
+        [OpenAiTarget] = ["OPENAI_API_KEY"],
+        [AnthropicTarget] = ["ANTHROPIC_API_KEY", "CLAUDE_API_KEY"],
+        [OpenRouterTarget] = ["OPENROUTER_API_KEY"],
+        [GroqTarget] = ["GROQ_API_KEY"],
+        [DeepSeekTarget] = ["DEEPSEEK_API_KEY"],
+        [OllamaTarget] = ["OLLAMA_API_KEY"],
+        [CustomAiTarget] = ["OPENAI_COMPATIBLE_API_KEY"]
+    };
+
+    private static string? ReadEnvFallback(string target)
+    {
+        if (!EnvFallbacks.TryGetValue(target, out var names)) return null;
+        foreach (var name in names)
+        {
+            var val = Environment.GetEnvironmentVariable(name);
+            if (!string.IsNullOrWhiteSpace(val)) return val.Trim();
+        }
+        return null;
+    }
 
     private const uint CRED_TYPE_GENERIC = 1;
     private const uint CRED_PERSIST_LOCAL_MACHINE = 2;
@@ -57,7 +87,7 @@ public sealed class WindowsCredentialStore : ICredentialStore
     public string? Read(string target)
     {
         if (!OperatingSystem.IsWindows())
-            return target == GeminiTarget ? Environment.GetEnvironmentVariable("GEMINI_API_KEY") : null;
+            return ReadEnvFallback(target);
 
         if (CredReadW(target, CRED_TYPE_GENERIC, 0, out var credPtr))
         {
@@ -78,12 +108,7 @@ public sealed class WindowsCredentialStore : ICredentialStore
             }
         }
 
-        if (target == GeminiTarget)
-        {
-            var env = Environment.GetEnvironmentVariable("GEMINI_API_KEY");
-            return string.IsNullOrWhiteSpace(env) ? null : env.Trim();
-        }
-        return null;
+        return ReadEnvFallback(target);
     }
 
     public void Write(string target, string secret)

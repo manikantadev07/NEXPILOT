@@ -433,4 +433,71 @@ public class NexPilotTests
         Assert.False(res.Ok);
         Assert.Equal("password_field", res.Error);
     }
+
+    [Fact]
+    public void ProviderCatalogIncludesAllSupportedApisAndCustom()
+    {
+        string[] expected = ["gemini", "openai", "anthropic", "openrouter", "groq", "deepseek", "ollama", "custom"];
+        foreach (var id in expected)
+        {
+            var p = AiProviderCatalog.Find(id);
+            Assert.NotNull(p);
+            Assert.True(MultiProviderAiClient.IsValidProviderBaseUrl(p.DefaultBaseUrl));
+        }
+        Assert.True(AiProviderCatalog.GetOrDefault("gemini").SupportsLiveVoice);
+        Assert.False(AiProviderCatalog.GetOrDefault("openai").SupportsLiveVoice);
+        Assert.True(AiProviderCatalog.GetOrDefault("custom").EditableBaseUrl);
+        Assert.False(AiProviderCatalog.GetOrDefault("ollama").RequiresKey);
+    }
+
+    [Theory]
+    [InlineData("https://api.openai.com/v1", true)]
+    [InlineData("https://my-gateway.example.com/v1", true)]
+    [InlineData("http://localhost:11434/v1", true)]
+    [InlineData("http://127.0.0.1:1234/v1", true)]
+    [InlineData("http://remote-server.example.com/v1", false)]
+    [InlineData("https://user:pass@api.example.com/v1", false)]
+    public void ValidatesProviderBaseUrlsSafely(string url, bool expected)
+    {
+        Assert.Equal(expected, MultiProviderAiClient.IsValidProviderBaseUrl(url));
+    }
+
+    [Fact]
+    public void BuildsEndpointsAndExtractsProviderResponses()
+    {
+        Assert.Equal("https://api.openai.com/v1/chat/completions", MultiProviderAiClient.BuildChatEndpoint("https://api.openai.com/v1/"));
+        Assert.Equal("https://api.openai.com/v1/chat/completions", MultiProviderAiClient.BuildChatEndpoint("https://api.openai.com/v1/chat/completions"));
+        Assert.Equal("https://api.anthropic.com/v1/messages", MultiProviderAiClient.BuildAnthropicEndpoint("https://api.anthropic.com/v1"));
+
+        var openAiJson = "{\"choices\":[{\"message\":{\"content\":\"OK\"}}]}";
+        Assert.Equal("OK", MultiProviderAiClient.ExtractOpenAiContent(openAiJson));
+
+        var claudeJson = "{\"content\":[{\"type\":\"text\",\"text\":\"Hello\"}]}";
+        Assert.Equal("Hello", MultiProviderAiClient.ExtractAnthropicContent(claudeJson));
+    }
+
+    [Fact]
+    public void SettingsStorePersistsMultiProviderSelectionWithoutSecrets()
+    {
+        var tmpFile = Path.Combine(Path.GetTempPath(), $"nexpilot-test-{Guid.NewGuid():N}.json");
+        try
+        {
+            var store = new SettingsStore(tmpFile, tmpFile + ".defaults");
+            var s = new NexPilotSettings
+            {
+                ActiveAiProvider = "custom",
+                ProviderModels = new(StringComparer.OrdinalIgnoreCase) { ["custom"] = "my-model" },
+                ProviderBaseUrls = new(StringComparer.OrdinalIgnoreCase) { ["custom"] = "https://example.com/v1" }
+            };
+            store.Save(s);
+            var loaded = store.Load();
+            Assert.Equal("custom", loaded.ActiveAiProvider);
+            Assert.Equal("my-model", loaded.ProviderModels["custom"]);
+            Assert.Equal("https://example.com/v1", loaded.ProviderBaseUrls["custom"]);
+        }
+        finally
+        {
+            if (File.Exists(tmpFile)) File.Delete(tmpFile);
+        }
+    }
 }

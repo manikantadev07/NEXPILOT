@@ -135,6 +135,9 @@ public sealed class NexPilotSettings
     public string? GmailOAuthClientId { get; set; }
     public string? GmailOAuthClientSecretKeyName { get; set; }
     public string? ProxyUrl { get; set; }
+    public string ActiveAiProvider { get; set; } = "gemini";
+    public Dictionary<string, string> ProviderModels { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, string> ProviderBaseUrls { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, string> AddressBook { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     [JsonIgnore]

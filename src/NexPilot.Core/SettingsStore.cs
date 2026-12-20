@@ -79,6 +79,23 @@ public sealed class SettingsStore
             target.PrivacyConsentAccepted = loaded.PrivacyConsentAccepted;
             target.GmailOAuthClientId = loaded.GmailOAuthClientId;
             if (loaded.ProxyUrl is not null) target.ProxyUrl = loaded.ProxyUrl.Trim();
+            if (!string.IsNullOrWhiteSpace(loaded.ActiveAiProvider)) target.ActiveAiProvider = loaded.ActiveAiProvider.Trim().ToLowerInvariant();
+            if (loaded.ProviderModels is not null)
+            {
+                foreach (var (k, v) in loaded.ProviderModels)
+                {
+                    if (!string.IsNullOrWhiteSpace(k) && !string.IsNullOrWhiteSpace(v))
+                        target.ProviderModels[k.Trim().ToLowerInvariant()] = v.Trim();
+                }
+            }
+            if (loaded.ProviderBaseUrls is not null)
+            {
+                foreach (var (k, v) in loaded.ProviderBaseUrls)
+                {
+                    if (!string.IsNullOrWhiteSpace(k) && !string.IsNullOrWhiteSpace(v))
+                        target.ProviderBaseUrls[k.Trim().ToLowerInvariant()] = v.Trim();
+                }
+            }
             if (loaded.AddressBook is not null)
             {
                 foreach (var (k, v) in loaded.AddressBook)
@@ -106,5 +123,8 @@ public sealed class SettingsStore
         if (string.IsNullOrWhiteSpace(s.LiveModel)) s.LiveModel = "gemini-live-1";
         if (string.IsNullOrWhiteSpace(s.TextModel)) s.TextModel = "gemini-helium";
         if (string.IsNullOrWhiteSpace(s.DefaultLanguage)) s.DefaultLanguage = "te-IN";
+        if (string.IsNullOrWhiteSpace(s.ActiveAiProvider)) s.ActiveAiProvider = "gemini";
+        else s.ActiveAiProvider = s.ActiveAiProvider.Trim().ToLowerInvariant();
+        if (AiProviderCatalog.Find(s.ActiveAiProvider) is null) s.ActiveAiProvider = "gemini";
     }
 }

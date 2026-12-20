@@ -18,6 +18,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
     private readonly OverlayWindow _overlay;
     private readonly CueWindow _cue;
     private readonly GeminiClient _gemini = new();
+    private readonly MultiProviderAiClient _multiAi = new();
     private readonly GmailApiClient _gmailApi;
     private readonly GeminiLiveSession _live = new();
     private volatile bool _alwaysListening;
@@ -136,11 +137,29 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         return _live.ConnectViaProxyAsync(auth.ProxyUrl!, auth.ProxyToken!, _settings.LiveModel, () => Dispatcher.CurrentGeneration);
     }
 
+    private (AiProviderProfile Profile, string? ApiKey, string? BaseUrl, string Model, bool Ready) GetActiveTextAiAuth()
+    {
+        var profile = AiProviderCatalog.GetOrDefault(_settings.ActiveAiProvider);
+        var model = _settings.ProviderModels.TryGetValue(profile.Id, out var m) && !string.IsNullOrWhiteSpace(m)
+            ? m
+            : (profile.Id == "gemini" ? _settings.TextModel : profile.DefaultModel);
+        var baseUrl = _settings.ProviderBaseUrls.TryGetValue(profile.Id, out var u) && !string.IsNullOrWhiteSpace(u)
+            ? u
+            : profile.DefaultBaseUrl;
+        var key = !string.IsNullOrEmpty(profile.CredentialTarget) ? _creds.Read(profile.CredentialTarget) : null;
+        bool ready = !profile.RequiresKey || !string.IsNullOrWhiteSpace(key);
+        return (profile, key, baseUrl, model, ready);
+    }
+
     private Task<VisionTargetResult> FindTargetWithAuthAsync(byte[] jpegBytes, string description, CancellationToken ct)
     {
+        var active = GetActiveTextAiAuth();
+        if (active.Profile.Kind != AiProviderKind.Gemini && active.Profile.SupportsVision && active.Ready)
+            return _multiAi.FindScreenTargetAsync(active.Profile, active.ApiKey, active.BaseUrl, active.Model, jpegBytes, description, ct);
+
         var auth = GetGeminiAuth();
         if (!auth.HasAny)
-            return Task.FromResult(new VisionTargetResult(false, false, 0, 0, "", false, "Add a Gemini API key or Proxy settings in Settings."));
+            return Task.FromResult(new VisionTargetResult(false, false, 0, 0, "", false, "Add a Gemini/OpenAI/Claude/OpenRouter key, Ollama, or Proxy in Settings."));
         if (!string.IsNullOrWhiteSpace(auth.ApiKey))
             return _gemini.FindScreenTargetAsync(auth.ApiKey, _settings.TextModel, jpegBytes, description, ct);
         return _gemini.FindScreenTargetViaProxyAsync(auth.ProxyUrl!, auth.ProxyToken!, jpegBytes, description, ct);
@@ -283,11 +302,13 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             return;
         }
 
-        // 2. Complex command / email drafting via Gemini Helium (personal key OR Vercel proxy)
-        var auth = GetGeminiAuth();
-        if (!auth.HasAny)
+        // 2. Complex command / email drafting via active AI provider (or Gemini/Proxy fallback)
+        var active = GetActiveTextAiAuth();
+        var gemAuth = GetGeminiAuth();
+        bool useMulti = active.Profile.Kind != AiProviderKind.Gemini && active.Ready;
+        if (!useMulti && !gemAuth.HasAny)
         {
-            _overlay.SetState(AssistantState.Error, "Add a Gemini API key or Proxy token in Settings for complex commands.");
+            _overlay.SetState(AssistantState.Error, $"Add an API key for {active.Profile.DisplayName} (or Gemini/Proxy/Ollama) in Settings.");
             return;
         }
 
@@ -296,9 +317,11 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             text.Contains("మెయిల్", StringComparison.OrdinalIgnoreCase) ||
             text.Contains("ఈమెయిల్", StringComparison.OrdinalIgnoreCase))
         {
-            var draft = !string.IsNullOrWhiteSpace(auth.ApiKey)
-                ? await _gemini.DraftEmailAsync(auth.ApiKey, _settings.TextModel, text, _settings.AddressBook)
-                : await _gemini.DraftEmailViaProxyAsync(auth.ProxyUrl!, auth.ProxyToken!, text, _settings.AddressBook);
+            var draft = useMulti
+                ? await _multiAi.DraftEmailAsync(active.Profile, active.ApiKey, active.BaseUrl, active.Model, text, _settings.AddressBook)
+                : !string.IsNullOrWhiteSpace(gemAuth.ApiKey)
+                    ? await _gemini.DraftEmailAsync(gemAuth.ApiKey, _settings.TextModel, text, _settings.AddressBook)
+                    : await _gemini.DraftEmailViaProxyAsync(gemAuth.ProxyUrl!, gemAuth.ProxyToken!, text, _settings.AddressBook);
             if (!draft.Ok)
             {
                 _overlay.SetState(AssistantState.Error, draft.Error ?? "Failed to draft email.");
@@ -315,9 +338,11 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             return;
         }
 
-        var reply = !string.IsNullOrWhiteSpace(auth.ApiKey)
-            ? await _gemini.GenerateTextAsync(auth.ApiKey, _settings.TextModel, text, "Be brief and helpful. Respond in the user's single language (Telugu or English) in plain spoken sentences.")
-            : await _gemini.GenerateTextViaProxyAsync(auth.ProxyUrl!, auth.ProxyToken!, text);
+        var reply = useMulti
+            ? await _multiAi.GenerateTextAsync(active.Profile, active.ApiKey, active.BaseUrl, active.Model, text, "Be brief and helpful. Respond in the user's single language (Telugu or English) in plain spoken sentences.")
+            : !string.IsNullOrWhiteSpace(gemAuth.ApiKey)
+                ? await _gemini.GenerateTextAsync(gemAuth.ApiKey, _settings.TextModel, text, "Be brief and helpful. Respond in the user's single language (Telugu or English) in plain spoken sentences.")
+                : await _gemini.GenerateTextViaProxyAsync(gemAuth.ProxyUrl!, gemAuth.ProxyToken!, text);
         if (reply.Ok)
         {
             _overlay.SetState(AssistantState.Done, reply.Text.Trim());
@@ -325,7 +350,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         }
         else
         {
-            var err = reply.Error ?? "Gemini request failed.";
+            var err = reply.Error ?? "AI request failed.";
             _overlay.SetState(AssistantState.Error, err);
             _speech.Speak(err);
         }
@@ -479,7 +504,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         }
 
         // 2. Vision fallback for named/indexed tabs if UIA cannot expose them
-        if (direction is "name" or "index" && GetGeminiAuth().HasAny)
+        if (direction is "name" or "index" && HasAnyVisionAuth())
         {
             var shot = ScreenHelper.CaptureActiveScreen();
             if (shot is not null)
@@ -514,6 +539,14 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         return ExecuteClickScreenTargetAsync(controlName, ctx, ct, "left");
     }
 
+    private bool HasAnyVisionAuth()
+    {
+        var active = GetActiveTextAiAuth();
+        if (active.Profile.Kind != AiProviderKind.Gemini && active.Profile.SupportsVision && active.Ready)
+            return true;
+        return GetGeminiAuth().HasAny;
+    }
+
     public async Task<ActionResult> ExecuteClickScreenTargetAsync(string targetDescription, ExecutionContextSnapshot ctx, CancellationToken ct, string button = "left")
     {
         ct.ThrowIfCancellationRequested();
@@ -531,9 +564,8 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             }
         }
 
-        var auth = GetGeminiAuth();
-        if (!auth.HasAny)
-            return new ActionResult(false, AssistantState.Error, $"Control '{targetDescription}' not found. Add Gemini API key or Proxy token in Settings.");
+        if (!HasAnyVisionAuth())
+            return new ActionResult(false, AssistantState.Error, $"Control '{targetDescription}' not found. Add an AI API key, Ollama, or Proxy token in Settings.");
 
         var enriched = EnrichVisionTargetDescription(targetDescription);
         var title = Win32Interop.GetWindowTitle(ctx.ActiveWindowHandle);
@@ -590,9 +622,8 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             return new ActionResult(true, AssistantState.Done, uia.Message.Replace("Found ", "Moved pointer to "));
         }
 
-        var auth = GetGeminiAuth();
-        if (!auth.HasAny)
-            return new ActionResult(false, AssistantState.Error, "Add Gemini API key or Proxy token in Settings for mouse movement.");
+        if (!HasAnyVisionAuth())
+            return new ActionResult(false, AssistantState.Error, "Add an AI API key, Ollama, or Proxy token in Settings for mouse movement.");
 
         var shot = ScreenHelper.CaptureActiveScreen();
         if (shot is null) return new ActionResult(false, AssistantState.Error, "Could not capture the screen.");
@@ -610,9 +641,8 @@ public sealed class AssistantController : IActionExecutor, IDisposable
     public async Task<ActionResult> ExecuteDragMouseBetweenTargetsAsync(string fromDescription, string toDescription, ExecutionContextSnapshot ctx, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        var auth = GetGeminiAuth();
-        if (!auth.HasAny)
-            return new ActionResult(false, AssistantState.Error, "Add Gemini API key or Proxy token in Settings for drag and drop.");
+        if (!HasAnyVisionAuth())
+            return new ActionResult(false, AssistantState.Error, "Add an AI API key, Ollama, or Proxy token in Settings for drag and drop.");
 
         var shot = ScreenHelper.CaptureActiveScreen();
         if (shot is null) return new ActionResult(false, AssistantState.Error, "Could not capture the screen.");
@@ -707,8 +737,8 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             return;
         }
 
-        // 2. Fallback: Gemini Vision locates YouTube search bar on the real screen
-        if (GetGeminiAuth().HasAny)
+        // 2. Fallback: Vision locates YouTube search bar on the real screen
+        if (HasAnyVisionAuth())
         {
             var shot = ScreenHelper.CaptureActiveScreen();
             if (shot is not null)
@@ -789,8 +819,8 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         if (!title.Contains("YouTube", StringComparison.OrdinalIgnoreCase) && _apps.TryFocusExistingWindow("YouTube"))
             await Task.Delay(350, ct);
 
-        if (!GetGeminiAuth().HasAny)
-            return new ActionResult(false, AssistantState.Error, "Add your Gemini API key or Proxy token in Settings so NexPilot can see the screen.");
+        if (!HasAnyVisionAuth())
+            return new ActionResult(false, AssistantState.Error, "Add an AI API key, Ollama, or Proxy token in Settings so NexPilot can see the screen.");
 
         if (!title.Contains("YouTube", StringComparison.OrdinalIgnoreCase) && title.Contains("Chrome", StringComparison.OrdinalIgnoreCase))
         {
@@ -950,6 +980,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         _speech.Dispose();
         _audio.Dispose();
         _gemini.Dispose();
+        _multiAi.Dispose();
         _gmailApi.Dispose();
     }
 }

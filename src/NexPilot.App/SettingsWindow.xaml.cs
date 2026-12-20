@@ -15,7 +15,9 @@ public partial class SettingsWindow : Window
     private readonly ICredentialStore _creds;
     private readonly AudioService _audio;
     private readonly GeminiClient _gemini = new();
+    private readonly MultiProviderAiClient _multiAi = new();
     private readonly GmailApiClient _gmail;
+    private bool _loadingProviderUi;
     private string? _rebindingTarget; // "voice" | "stop"
     private bool _testingMic;
 
@@ -55,13 +57,12 @@ public partial class SettingsWindow : Window
         HealthMic.Text = devices.Count > 0 ? $"Mic: Ready ({devices.Count})" : "Mic: No device";
         HealthMic.Foreground = devices.Count > 0 ? Brushes.Green : Brushes.DarkRed;
 
-        bool hasGemini = !string.IsNullOrWhiteSpace(_creds.Read(WindowsCredentialStore.GeminiTarget));
-        bool hasProxy = GeminiClient.IsValidProxyUrl(settings.ProxyUrl) && !string.IsNullOrWhiteSpace(_creds.Read(WindowsCredentialStore.ProxyTokenTarget));
-        HealthText.Text = hasGemini ? "Gemini Text: Key saved" : hasProxy ? "Gemini Text: Proxy saved" : "Gemini Text: Missing key";
-        HealthLive.Text = hasGemini ? "Live Audio: Key saved" : hasProxy ? "Live Audio: Proxy saved" : "Live Audio: Missing key";
-        HealthGmail.Text = settings.GmailMode == "api"
-            ? (_gmail.HasStoredToken ? "Gmail API: Connected" : "Gmail API: Not connected")
-            : "Gmail: Visible mode";
+        ProviderCombo.ItemsSource = AiProviderCatalog.All;
+        ProviderCombo.DisplayMemberPath = nameof(AiProviderProfile.DisplayName);
+        ProviderCombo.SelectedValuePath = nameof(AiProviderProfile.Id);
+        ProviderCombo.SelectedValue = AiProviderCatalog.GetOrDefault(settings.ActiveAiProvider).Id;
+        RefreshSelectedProviderUi();
+        RefreshHealthPills();
 
         PreviewKeyDown += SettingsWindow_PreviewKeyDown;
         Closed += (_, _) =>
@@ -69,6 +70,7 @@ public partial class SettingsWindow : Window
             if (_testingMic) { _audio.StopCapture(); _testingMic = false; }
             _audio.MicLevelChanged -= OnMicLevel;
             _gemini.Dispose();
+            _multiAi.Dispose();
             _gmail.Dispose();
         };
     }
@@ -134,32 +136,129 @@ public partial class SettingsWindow : Window
         _rebindingTarget = null;
     }
 
+    private AiProviderProfile SelectedProvider =>
+        ProviderCombo.SelectedItem as AiProviderProfile ?? AiProviderCatalog.GetOrDefault(_settings.ActiveAiProvider);
+
+    private void ProviderCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loadingProviderUi) return;
+        RefreshSelectedProviderUi();
+    }
+
+    private void RefreshSelectedProviderUi()
+    {
+        _loadingProviderUi = true;
+        try
+        {
+            var p = SelectedProvider;
+            var savedModel = _settings.ProviderModels.TryGetValue(p.Id, out var m) && !string.IsNullOrWhiteSpace(m)
+                ? m
+                : (p.Id == "gemini" ? _settings.TextModel : p.DefaultModel);
+            ProviderModelBox.Text = savedModel;
+
+            ProviderBaseUrlPanel.Visibility = p.EditableBaseUrl ? Visibility.Visible : Visibility.Collapsed;
+            var savedUrl = _settings.ProviderBaseUrls.TryGetValue(p.Id, out var u) && !string.IsNullOrWhiteSpace(u)
+                ? u
+                : p.DefaultBaseUrl;
+            ProviderBaseUrlBox.Text = savedUrl;
+
+            bool showKey = !string.IsNullOrEmpty(p.CredentialTarget);
+            ProviderKeyPanel.Visibility = showKey ? Visibility.Visible : Visibility.Collapsed;
+            ForgetKeyBtn.IsEnabled = showKey;
+            ProviderKeyLabel.Text = p.RequiresKey
+                ? $"{p.DisplayName} API Key ({p.EnvVarHint})"
+                : $"{p.DisplayName} API Key (optional)";
+            GeminiKeyBox.Clear();
+            GetKeyBtn.IsEnabled = !string.IsNullOrEmpty(p.GetKeyUrl);
+
+            var hasSavedKey = showKey && !string.IsNullOrWhiteSpace(_creds.Read(p.CredentialTarget));
+            var vision = p.SupportsVision ? "Vision ✓" : "Vision: Gemini/Proxy";
+            var live = p.SupportsLiveVoice ? "Live Voice ✓" : "Live Voice: Gemini/Proxy";
+            ProviderCapsText.Text = $"Text ✓ · Email ✓ · {vision} · {live}";
+            GeminiStatusText.Text = p.Id == "ollama"
+                ? "Local Ollama runs free on this PC (no key needed). Start Ollama and pull a model (e.g. gemma3:4b)."
+                : hasSavedKey
+                    ? $"Key already saved in Windows Credential Manager ({p.CredentialTarget})."
+                    : $"No key saved yet for {p.DisplayName}.";
+            RefreshSavedProvidersSummary();
+        }
+        finally
+        {
+            _loadingProviderUi = false;
+        }
+    }
+
+    private void RefreshSavedProvidersSummary()
+    {
+        var saved = new List<string>();
+        foreach (var p in AiProviderCatalog.All)
+        {
+            if (p.Id == "ollama") continue;
+            if (!string.IsNullOrEmpty(p.CredentialTarget) && !string.IsNullOrWhiteSpace(_creds.Read(p.CredentialTarget)))
+                saved.Add(p.DisplayName);
+        }
+        if (GeminiClient.IsValidProxyUrl(_settings.ProxyUrl) && !string.IsNullOrWhiteSpace(_creds.Read(WindowsCredentialStore.ProxyTokenTarget)))
+            saved.Add("Vercel Proxy");
+        SavedProvidersText.Text = saved.Count == 0
+            ? "Saved keys: None yet (Ollama & local commands work without a key)."
+            : $"Active: {AiProviderCatalog.GetOrDefault(_settings.ActiveAiProvider).DisplayName}  |  Saved keys: {string.Join(", ", saved)}";
+    }
+
+    private void RefreshHealthPills()
+    {
+        var active = AiProviderCatalog.GetOrDefault(_settings.ActiveAiProvider);
+        bool hasActive = active.Id == "ollama" ||
+                         (!string.IsNullOrEmpty(active.CredentialTarget) && !string.IsNullOrWhiteSpace(_creds.Read(active.CredentialTarget)));
+        bool hasGemini = !string.IsNullOrWhiteSpace(_creds.Read(WindowsCredentialStore.GeminiTarget));
+        bool hasProxy = GeminiClient.IsValidProxyUrl(_settings.ProxyUrl) && !string.IsNullOrWhiteSpace(_creds.Read(WindowsCredentialStore.ProxyTokenTarget));
+
+        HealthText.Text = hasActive ? $"AI Text: {active.DisplayName}"
+            : hasGemini ? "AI Text: Gemini saved"
+            : hasProxy ? "AI Text: Proxy saved"
+            : "AI Text: Missing key";
+        HealthLive.Text = hasGemini ? "Live Audio: Gemini saved"
+            : hasProxy ? "Live Audio: Proxy saved"
+            : "Live Audio: Needs Gemini/Proxy";
+        HealthGmail.Text = _settings.GmailMode == "api"
+            ? (_gmail.HasStoredToken ? "Gmail API: Connected" : "Gmail API: Not connected")
+            : "Gmail: Visible mode";
+        RefreshSavedProvidersSummary();
+    }
+
     private void GetApiKey_Click(object sender, RoutedEventArgs e)
     {
-        Process.Start(new ProcessStartInfo("https://aistudio.google.com/apikey") { UseShellExecute = true });
+        var url = SelectedProvider.GetKeyUrl;
+        if (!string.IsNullOrWhiteSpace(url))
+            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
     }
 
     private async void TestGemini_Click(object sender, RoutedEventArgs e)
     {
-        var key = string.IsNullOrWhiteSpace(GeminiKeyBox.Password)
-            ? _creds.Read(WindowsCredentialStore.GeminiTarget)
-            : GeminiKeyBox.Password.Trim();
-        if (string.IsNullOrWhiteSpace(key))
+        var p = SelectedProvider;
+        var model = string.IsNullOrWhiteSpace(ProviderModelBox.Text) ? p.DefaultModel : ProviderModelBox.Text.Trim();
+        var baseUrl = p.EditableBaseUrl ? ProviderBaseUrlBox.Text.Trim() : p.DefaultBaseUrl;
+        var key = !string.IsNullOrEmpty(p.CredentialTarget)
+            ? (string.IsNullOrWhiteSpace(GeminiKeyBox.Password) ? _creds.Read(p.CredentialTarget) : GeminiKeyBox.Password.Trim())
+            : null;
+
+        if (p.RequiresKey && string.IsNullOrWhiteSpace(key))
         {
-            GeminiStatusText.Text = "Enter or save a Gemini API key first.";
+            GeminiStatusText.Text = $"Enter or save a {p.DisplayName} API key first.";
             return;
         }
-        GeminiStatusText.Text = $"Testing {_settings.TextModel}...";
-        var res = await _gemini.TestTextConnectionAsync(key, _settings.TextModel);
+        GeminiStatusText.Text = $"Testing {p.DisplayName} ({model})...";
+        var res = p.Kind == AiProviderKind.Gemini
+            ? await _gemini.TestTextConnectionAsync(key!, model)
+            : await _multiAi.TestConnectionAsync(p, key, baseUrl, model);
         if (res.Ok)
         {
-            HealthText.Text = "Gemini Text: Ready";
+            HealthText.Text = $"AI Text: {p.DisplayName} Ready";
             HealthText.Foreground = Brushes.Green;
-            GeminiStatusText.Text = $"Connected to {_settings.TextModel}: {res.Text.Trim()}";
+            GeminiStatusText.Text = $"Connected to {p.DisplayName} ({model}): {res.Text.Trim()}";
         }
         else
         {
-            HealthText.Text = "Gemini Text: Failed";
+            HealthText.Text = $"AI Text: {p.DisplayName} Failed";
             HealthText.Foreground = Brushes.DarkRed;
             GeminiStatusText.Text = $"Failed: {res.Error}";
         }
@@ -167,27 +266,52 @@ public partial class SettingsWindow : Window
 
     private void SaveGemini_Click(object sender, RoutedEventArgs e)
     {
-        var key = GeminiKeyBox.Password.Trim();
-        if (string.IsNullOrEmpty(key))
+        var p = SelectedProvider;
+        var model = string.IsNullOrWhiteSpace(ProviderModelBox.Text) ? p.DefaultModel : ProviderModelBox.Text.Trim();
+        _settings.ProviderModels[p.Id] = model;
+        if (p.Id == "gemini") _settings.TextModel = model;
+
+        if (p.EditableBaseUrl)
         {
-            GeminiStatusText.Text = "Paste a key first.";
-            return;
+            var url = ProviderBaseUrlBox.Text.Trim().TrimEnd('/');
+            if (!MultiProviderAiClient.IsValidProviderBaseUrl(url))
+            {
+                GeminiStatusText.Text = "Base URL must use https:// (or http://localhost for local AI).";
+                return;
+            }
+            _settings.ProviderBaseUrls[p.Id] = url;
         }
-        _creds.Write(WindowsCredentialStore.GeminiTarget, key);
-        GeminiKeyBox.Clear();
-        HealthText.Text = "Gemini Text: Key saved";
-        HealthLive.Text = "Live Audio: Key saved";
-        GeminiStatusText.Text = "Saved securely in Windows Credential Manager (NexPilot/Gemini).";
+
+        if (!string.IsNullOrEmpty(p.CredentialTarget))
+        {
+            var key = GeminiKeyBox.Password.Trim();
+            if (!string.IsNullOrEmpty(key))
+            {
+                _creds.Write(p.CredentialTarget, key);
+                GeminiKeyBox.Clear();
+            }
+            else if (p.RequiresKey && string.IsNullOrWhiteSpace(_creds.Read(p.CredentialTarget)))
+            {
+                GeminiStatusText.Text = $"Paste a {p.DisplayName} API key first.";
+                return;
+            }
+        }
+
+        _settings.ActiveAiProvider = p.Id;
+        RefreshHealthPills();
+        GeminiStatusText.Text = string.IsNullOrEmpty(p.CredentialTarget)
+            ? $"Active provider set to {p.DisplayName} ({model})."
+            : $"Active provider set to {p.DisplayName} ({model}) — key stored securely in Windows Credential Manager ({p.CredentialTarget}).";
     }
 
     private void ForgetGemini_Click(object sender, RoutedEventArgs e)
     {
-        _creds.Delete(WindowsCredentialStore.GeminiTarget);
+        var p = SelectedProvider;
+        if (!string.IsNullOrEmpty(p.CredentialTarget))
+            _creds.Delete(p.CredentialTarget);
         GeminiKeyBox.Clear();
-        bool hasProxy = GeminiClient.IsValidProxyUrl(_settings.ProxyUrl) && !string.IsNullOrWhiteSpace(_creds.Read(WindowsCredentialStore.ProxyTokenTarget));
-        HealthText.Text = hasProxy ? "Gemini Text: Proxy saved" : "Gemini Text: Missing key";
-        HealthLive.Text = hasProxy ? "Live Audio: Proxy saved" : "Live Audio: Missing key";
-        GeminiStatusText.Text = "Gemini API key removed from Credential Manager.";
+        RefreshHealthPills();
+        GeminiStatusText.Text = $"{p.DisplayName} API key removed from Credential Manager.";
     }
 
     private void SaveProxy_Click(object sender, RoutedEventArgs e)
@@ -206,8 +330,7 @@ public partial class SettingsWindow : Window
             ProxyTokenBox.Clear();
         }
         bool hasToken = !string.IsNullOrWhiteSpace(_creds.Read(WindowsCredentialStore.ProxyTokenTarget));
-        HealthText.Text = hasToken ? "Gemini Text: Proxy saved" : HealthText.Text;
-        HealthLive.Text = hasToken ? "Live Audio: Proxy saved" : HealthLive.Text;
+        RefreshHealthPills();
         ProxyStatusText.Text = hasToken
             ? "Proxy URL saved and token stored securely in Windows Credential Manager (NexPilot/ProxyToken)."
             : "Proxy URL saved. Enter and save your proxy token too.";
@@ -245,6 +368,7 @@ public partial class SettingsWindow : Window
         _settings.ProxyUrl = "";
         _creds.Delete(WindowsCredentialStore.ProxyTokenTarget);
         ProxyTokenBox.Clear();
+        RefreshHealthPills();
         ProxyStatusText.Text = "Proxy URL and token removed.";
     }
 
@@ -313,6 +437,16 @@ public partial class SettingsWindow : Window
         _settings.GmailOAuthClientId = OAuthClientIdBox.Text.Trim();
         _settings.ProxyUrl = ProxyUrlBox.Text.Trim().TrimEnd('/');
         _settings.SelectedMicDevice = MicCombo.SelectedItem as string;
+        var sp = SelectedProvider;
+        _settings.ActiveAiProvider = sp.Id;
+        if (!string.IsNullOrWhiteSpace(ProviderModelBox.Text))
+        {
+            var m = ProviderModelBox.Text.Trim();
+            _settings.ProviderModels[sp.Id] = m;
+            if (sp.Id == "gemini") _settings.TextModel = m;
+        }
+        if (sp.EditableBaseUrl && MultiProviderAiClient.IsValidProviderBaseUrl(ProviderBaseUrlBox.Text))
+            _settings.ProviderBaseUrls[sp.Id] = ProviderBaseUrlBox.Text.Trim().TrimEnd('/');
 
         var ab = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var line in AddressBookBox.Text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
