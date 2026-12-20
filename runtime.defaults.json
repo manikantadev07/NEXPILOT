@@ -1,0 +1,20 @@
+{
+  "appName": "NexPilot",
+  "version": "1.0.0",
+  "liveModel": "gemini-live-1",
+  "textModel": "gemini-helium",
+  "voiceShortcut": "Ctrl+Alt+Space",
+  "stopShortcut": "Ctrl+Alt+F12",
+  "startWithWindows": false,
+  "showOnDesktop": true,
+  "listenOnLaunch": false,
+  "alwaysListening": true,
+  "reducedMotion": false,
+  "visualSharingEnabled": false,
+  "gmailMode": "visible",
+  "preferredBrowser": "chrome",
+  "defaultLanguage": "te-IN",
+  "idleMicTimeoutSeconds": 45,
+  "confirmationTimeoutSeconds": 60,
+  "addressBook": {}
+}

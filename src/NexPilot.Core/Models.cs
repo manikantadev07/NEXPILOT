@@ -1,0 +1,142 @@
+using System.Text.Json.Serialization;
+
+namespace NexPilot.Core;
+
+public enum AssistantState
+{
+    Ready,
+    Listening,
+    Opening,
+    Thinking,
+    Typing,
+    Scrolling,
+    WaitingConfirmation,
+    Done,
+    Interrupted,
+    Error
+}
+
+public enum CapabilityStatus
+{
+    Unknown,
+    Ready,
+    Failed,
+    Disabled,
+    MissingKey
+}
+
+public enum ActionType
+{
+    OpenApp,
+    FocusWindow,
+    OpenSite,
+    Scroll,
+    ClickNamedControl,
+    ClickScreenTarget,
+    TypeText,
+    PressKey,
+    SearchYouTube,
+    PlayYouTubeVideo,
+    DraftEmail,
+    RequestSendReview,
+    Cancel,
+    Clarify
+}
+
+public sealed record ActionProposal(
+    string CallId,
+    ActionType Type,
+    long Generation,
+    string? Target = null,
+    string? Url = null,
+    string? Text = null,
+    string? Direction = null,
+    int Amount = 3,
+    bool Continuous = false,
+    bool ClearExisting = false,
+    bool PressEnter = false,
+    string? To = null,
+    string? Subject = null,
+    string? Body = null,
+    string? Reason = null
+);
+
+public sealed record ActionResult(
+    bool Ok,
+    AssistantState State,
+    string Message,
+    string? Error = null,
+    bool NeedsConfirmation = false,
+    EmailReviewDraft? PendingDraft = null
+);
+
+public sealed record EmailReviewDraft(
+    string Id,
+    string Channel, // "visible" | "gmail_api"
+    string Account,
+    string To,
+    string Subject,
+    string Body,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset ExpiresAt,
+    string TargetWindowSignature,
+    IReadOnlyList<string> Attachments
+)
+{
+    public bool IsExpired(DateTimeOffset now) => now >= ExpiresAt;
+}
+
+public sealed record ServiceHealth(
+    CapabilityStatus LocalActions,
+    CapabilityStatus Microphone,
+    CapabilityStatus GeminiText,
+    CapabilityStatus GeminiLive,
+    CapabilityStatus Gmail,
+    string Details = ""
+);
+
+public sealed record InstalledAppEntry(
+    string Name,
+    string LaunchTarget,
+    string Source, // "StartMenu" | "AppPaths" | "Packaged"
+    string? AppUserModelId = null
+);
+
+public sealed class NexPilotSettings
+{
+    public string AppName { get; set; } = "NexPilot";
+    public string Version { get; set; } = "1.0.0";
+    public string LiveModel { get; set; } = "gemini-live-1";
+    public string TextModel { get; set; } = "gemini-helium";
+    public string VoiceShortcut { get; set; } = "Ctrl+Alt+Space";
+    public string StopShortcut { get; set; } = "Ctrl+Alt+F12";
+    public bool StartWithWindows { get; set; }
+    public bool ShowOnDesktop { get; set; } = true;
+    public bool ListenOnLaunch { get; set; }
+    public bool AlwaysListening { get; set; } = true;
+    public bool ReducedMotion { get; set; }
+    public bool VisualSharingEnabled { get; set; }
+    public string GmailMode { get; set; } = "visible"; // "visible" | "api"
+    public string PreferredBrowser { get; set; } = "chrome"; // "chrome" | "edge"
+    public string DefaultLanguage { get; set; } = "te-IN";
+    public string? SelectedMicDevice { get; set; }
+    public int IdleMicTimeoutSeconds { get; set; } = 45;
+    public int ConfirmationTimeoutSeconds { get; set; } = 60;
+    public bool PrivacyConsentAccepted { get; set; }
+    public string? GmailOAuthClientId { get; set; }
+    public string? GmailOAuthClientSecretKeyName { get; set; }
+    public Dictionary<string, string> AddressBook { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    [JsonIgnore]
+    public bool IsValidGmailMode => GmailMode is "visible" or "api";
+}
+
+public sealed class ExecutionContextSnapshot
+{
+    public long Generation { get; init; }
+    public string? ActiveWindowTitle { get; init; }
+    public string? ActiveProcessName { get; init; }
+    public IntPtr ActiveWindowHandle { get; init; }
+    public bool IsPasswordFieldFocused { get; init; }
+    public bool IsSecureOrBlockedApp { get; init; }
+}

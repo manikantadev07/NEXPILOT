@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWindowsForms>true</UseWindowsForms>
+    <AssemblyName>NexPilot-Setup</AssemblyName>
+    <ApplicationIcon>..\NexPilot.App\Assets\nexpilot.ico</ApplicationIcon>
+    <Version>1.0.0</Version>
+    <Product>NexPilot Installer</Product>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="payload\NexPilot.exe" LogicalName="NexPilot.exe" Condition="Exists('payload\NexPilot.exe')" />
+    <EmbeddedResource Include="..\NexPilot.App\Assets\nexpilot.ico" LogicalName="nexpilot.ico" />
+    <EmbeddedResource Include="..\..\runtime.defaults.json" LogicalName="runtime.defaults.json" />
+  </ItemGroup>
+</Project>

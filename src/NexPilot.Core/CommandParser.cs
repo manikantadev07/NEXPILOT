@@ -1,0 +1,311 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+
+namespace NexPilot.Core;
+
+public static partial class CommandParser
+{
+    public const int MaxTypeChars = 1000;
+    public const int MaxScrollNotches = 30;
+
+    private static readonly HashSet<string> StopPhrases = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "stop", "stop it", "stop now", "stop that", "stop stop",
+        "cancel", "cancel that", "abort", "halt", "freeze", "never mind", "nevermind",
+        "ఆగు", "ఆపు", "ఆపేయ్", "ఆపేయి", "ఆపండి", "రద్దు", "వద్దు", "చాలు", "ఆగు ఆగు", "ఆపు ఆపు"
+    };
+
+    private static readonly HashSet<string> SendConfirmPhrases = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "send now", "send it now", "yes send", "yes send now", "confirm send", "confirm",
+        "ఇప్పుడు పంపు", "పంపు", "అవును పంపు", "పంపండి", "ఇప్పుడే పంపు"
+    };
+
+    private static readonly Dictionary<string, string> KnownSites = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["gmail"] = "https://mail.google.com",
+        ["జిమెయిల్"] = "https://mail.google.com",
+        ["google mail"] = "https://mail.google.com",
+        ["youtube"] = "https://www.youtube.com",
+        ["యూట్యూబ్"] = "https://www.youtube.com",
+        ["google"] = "https://www.google.com",
+        ["గూగుల్"] = "https://www.google.com",
+        ["github"] = "https://github.com"
+    };
+
+    private static readonly Dictionary<string, string> AppAliases = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["కాలిక్యులేటర్"] = "Calculator",
+        ["క్యాల్కులేటర్"] = "Calculator",
+        ["calc"] = "Calculator",
+        ["calculator"] = "Calculator",
+        ["నోట్ ప్యాడ్"] = "Notepad",
+        ["నోట్‌ప్యాడ్"] = "Notepad",
+        ["నోట్పాడ్"] = "Notepad",
+        ["notepad"] = "Notepad",
+        ["క్రోమ్"] = "Google Chrome",
+        ["chrome"] = "Google Chrome",
+        ["google chrome"] = "Google Chrome",
+        ["ఎడ్జ్"] = "Microsoft Edge",
+        ["edge"] = "Microsoft Edge",
+        ["microsoft edge"] = "Microsoft Edge",
+        ["ఫైల్ ఎక్స్ప్లోరర్"] = "File Explorer",
+        ["ఫైల్ ఎక్స్‌ప్లోరర్"] = "File Explorer",
+        ["explorer"] = "File Explorer",
+        ["file explorer"] = "File Explorer",
+        ["పెయింట్"] = "Paint",
+        ["paint"] = "Paint",
+        ["సెట్టింగ్స్"] = "Settings",
+        ["settings"] = "Settings",
+        ["వర్డ్"] = "Word",
+        ["ఎక్సెల్"] = "Excel"
+    };
+
+    public static bool IsStopCommand(string? text)
+    {
+        var norm = NormalizePhrase(text);
+        if (string.IsNullOrEmpty(norm)) return false;
+        if (StopPhrases.Contains(norm)) return true;
+        // Handle polite prefixes/suffixes
+        norm = Regex.Replace(norm, @"^(hey|ok|okay|please|nexpilot|nex pilot|దయచేసి)\s+", "", RegexOptions.IgnoreCase);
+        norm = Regex.Replace(norm, @"\s+(please|nexpilot|nex pilot|దయచేసి)$", "", RegexOptions.IgnoreCase).Trim();
+        return StopPhrases.Contains(norm);
+    }
+
+    public static bool IsSendConfirmation(string? text)
+    {
+        var norm = NormalizePhrase(text);
+        return !string.IsNullOrEmpty(norm) && SendConfirmPhrases.Contains(norm);
+    }
+
+    public static string NormalizeAppAlias(string name)
+    {
+        var clean = name.Trim().Trim('"', '\'', '.', '!', '?');
+        return AppAliases.TryGetValue(clean, out var canonical) ? canonical : clean;
+    }
+
+    /// <summary>
+    /// Fast deterministic parser for clear local Telugu/English commands.
+    /// Returns null when the request needs Gemini (complex drafting/reasoning).
+    /// </summary>
+    public static ActionProposal? TryParseLocal(string input, long generation, string? callId = null)
+    {
+        var raw = (input ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(raw)) return null;
+        var id = callId ?? $"local-{Guid.NewGuid():N}";
+
+        if (IsStopCommand(raw))
+            return new ActionProposal(id, ActionType.Cancel, generation, Reason: "stop command");
+
+        if (IsSendConfirmation(raw))
+            return null; // Handled exclusively by the active EmailReviewDraft gate!
+
+        var lower = raw.TrimEnd('.', '!', '?').Trim();
+
+        // Scroll Telugu / English
+        if (lower.Contains("కొంచెం పైకి", StringComparison.OrdinalIgnoreCase) || Regex.IsMatch(lower, @"^scroll\s+up\s+(a\s+(little(\s+bit)?|bit))$", RegexOptions.IgnoreCase))
+            return new ActionProposal(id, ActionType.Scroll, generation, Direction: "up", Amount: 2);
+        if (lower.Contains("కొంచెం కిందకి", StringComparison.OrdinalIgnoreCase) || lower.Contains("కొంచెం క్రిందకి", StringComparison.OrdinalIgnoreCase) ||
+            Regex.IsMatch(lower, @"^scroll\s+down\s+(a\s+(little(\s+bit)?|bit))$", RegexOptions.IgnoreCase))
+            return new ActionProposal(id, ActionType.Scroll, generation, Direction: "down", Amount: 2);
+
+        if (Regex.IsMatch(lower, @"^(keep\s+scrolling|scroll\s+continuously)\s+(down|up)$", RegexOptions.IgnoreCase))
+        {
+            var dir = lower.EndsWith("up", StringComparison.OrdinalIgnoreCase) ? "up" : "down";
+            return new ActionProposal(id, ActionType.Scroll, generation, Direction: dir, Amount: 3, Continuous: true);
+        }
+
+        if (lower.Equals("పైకి స్క్రోల్ చేయి", StringComparison.OrdinalIgnoreCase) || lower.Equals("పైకి", StringComparison.OrdinalIgnoreCase) ||
+            lower.Equals("పైకి వెళ్ళు", StringComparison.OrdinalIgnoreCase) || lower.Equals("page up", StringComparison.OrdinalIgnoreCase))
+            return new ActionProposal(id, ActionType.Scroll, generation, Direction: "up", Amount: lower.Contains("page") ? 8 : 4);
+
+        if (lower.Equals("కిందకి స్క్రోల్ చేయి", StringComparison.OrdinalIgnoreCase) || lower.Equals("క్రిందకి స్క్రోల్ చేయి", StringComparison.OrdinalIgnoreCase) ||
+            lower.Equals("కిందకి", StringComparison.OrdinalIgnoreCase) || lower.Equals("page down", StringComparison.OrdinalIgnoreCase))
+            return new ActionProposal(id, ActionType.Scroll, generation, Direction: "down", Amount: lower.Contains("page") ? 8 : 4);
+
+        var scrollMatch = Regex.Match(lower, @"^scroll\s+(up|down)(?:\s+(\d{1,2}))?(?:\s+(pages?|times|lines|notches))?$", RegexOptions.IgnoreCase);
+        if (scrollMatch.Success)
+        {
+            var dir = scrollMatch.Groups[1].Value.ToLowerInvariant();
+            var num = scrollMatch.Groups[2].Success ? int.Parse(scrollMatch.Groups[2].Value, CultureInfo.InvariantCulture) : 3;
+            var isPages = scrollMatch.Groups[3].Value.StartsWith("page", StringComparison.OrdinalIgnoreCase);
+            var amount = Math.Clamp(isPages ? num * 8 : num, 1, MaxScrollNotches);
+            return new ActionProposal(id, ActionType.Scroll, generation, Direction: dir, Amount: amount);
+        }
+
+        // Compose / open Gmail draft request shortcut
+        if (Regex.IsMatch(lower, @"^(compose|new|write)\s+(an?\s+)?email$", RegexOptions.IgnoreCase) ||
+            lower.Equals("ఈమెయిల్ రాయి", StringComparison.OrdinalIgnoreCase) ||
+            lower.Equals("మెయిల్ రాయి", StringComparison.OrdinalIgnoreCase))
+            return new ActionProposal(id, ActionType.DraftEmail, generation, To: "", Subject: "", Body: "");
+
+        // YouTube search / change search (Telugu & English)
+        var ytSearch = TryParseYouTubeSearch(id, lower, generation);
+        if (ytSearch is not null) return ytSearch;
+
+        // Play video on screen / YouTube (Telugu & English)
+        var ytPlay = TryParsePlayVideo(id, lower, generation);
+        if (ytPlay is not null) return ytPlay;
+
+        // Press Enter / safe key shortcuts
+        if (Regex.IsMatch(lower, @"^(?:press\s+)?enter$", RegexOptions.IgnoreCase) ||
+            lower.Equals("ఎంటర్", StringComparison.OrdinalIgnoreCase) ||
+            lower.Equals("ఎంటర్ నొక్కు", StringComparison.OrdinalIgnoreCase))
+            return new ActionProposal(id, ActionType.PressKey, generation, Target: "enter");
+
+        // Replace / change text visibly (Ctrl+A + Backspace + Type)
+        var replaceMatch = Regex.Match(raw, @"^(?:change\s+(?:the\s+)?text\s+to|replace\s+(?:text\s+)?with|clear\s+and\s+type|టెక్స్ట్\s*మార్చు)\s+(.+)$", RegexOptions.IgnoreCase | RegexOptions.Singleline);
+        if (replaceMatch.Success)
+        {
+            var rText = Unquote(replaceMatch.Groups[1].Value.Trim());
+            return new ActionProposal(id, ActionType.TypeText, generation, Text: rText, ClearExisting: true);
+        }
+
+        // Type / dictate explicit text (preserves Telugu combining characters & punctuation)
+        var typeMatch = Regex.Match(raw, @"^(?:type|టైప్\s*చేయి|టైప్)\s+(.+)$", RegexOptions.IgnoreCase | RegexOptions.Singleline);
+        if (typeMatch.Success)
+        {
+            var text = Unquote(typeMatch.Groups[1].Value.Trim());
+            return new ActionProposal(id, ActionType.TypeText, generation, Text: text);
+        }
+
+        // Click target on screen (vision-assisted when UIA cannot find it)
+        var screenClickMatch = Regex.Match(lower, @"^(?:click|tap)\s+(.+?)\s+on\s+(?:the\s+)?screen$", RegexOptions.IgnoreCase);
+        if (screenClickMatch.Success)
+            return new ActionProposal(id, ActionType.ClickScreenTarget, generation, Target: screenClickMatch.Groups[1].Value.Trim().Trim('"'));
+
+        var teScreenClick = Regex.Match(lower, @"^స్క్రీన్\s*మీద\s+(.+?)\s+(?:క్లిక్\s*చేయి|క్లిక్|నొక్కు)$", RegexOptions.IgnoreCase);
+        if (teScreenClick.Success)
+            return new ActionProposal(id, ActionType.ClickScreenTarget, generation, Target: teScreenClick.Groups[1].Value.Trim().Trim('"'));
+
+        // Click named button/control
+        var clickMatch = Regex.Match(lower, @"^(?:click|press|క్లిక్\s*చేయి|క్లిక్)\s+(?:the\s+)?(.+?)(?:\s+button)?$", RegexOptions.IgnoreCase);
+        if (clickMatch.Success)
+        {
+            var target = clickMatch.Groups[1].Value.Trim().Trim('"');
+            return new ActionProposal(id, ActionType.ClickNamedControl, generation, Target: target);
+        }
+
+        // Telugu "<app> ఓపెన్ చేయి" / "<app> తెరువు"
+        var teOpen = Regex.Match(lower, @"^(.+?)\s+(?:ఓపెన్\s*చేయి|ఓపెన్\s*చేయండి|ఓపెన్|తెరువు|తెరవండి)$", RegexOptions.IgnoreCase);
+        if (teOpen.Success)
+        {
+            return ResolveOpenTarget(id, teOpen.Groups[1].Value.Trim(), generation);
+        }
+
+        // English "open <app or site>"
+        var enOpen = Regex.Match(lower, @"^(?:please\s+)?open\s+(?:the\s+)?(.+)$", RegexOptions.IgnoreCase);
+        if (enOpen.Success)
+        {
+            return ResolveOpenTarget(id, enOpen.Groups[1].Value.Trim(), generation);
+        }
+
+        return null;
+    }
+
+    private static string Unquote(string value)
+    {
+        if (value.Length >= 2 && value.StartsWith('"') && value.EndsWith('"'))
+            return value[1..^1];
+        return value;
+    }
+
+    private static ActionProposal? TryParseYouTubeSearch(string id, string lower, long generation)
+    {
+        // English: "search youtube for X", "search X on youtube", "change search to X", "search for X"
+        var m1 = Regex.Match(lower, @"^search\s+youtube\s+for\s+(.+)$", RegexOptions.IgnoreCase);
+        if (m1.Success) return new ActionProposal(id, ActionType.SearchYouTube, generation, Text: Unquote(m1.Groups[1].Value.Trim()), ClearExisting: true, PressEnter: true);
+
+        var m2 = Regex.Match(lower, @"^search\s+(?:for\s+)?(.+?)\s+(?:on|in)\s+youtube$", RegexOptions.IgnoreCase);
+        if (m2.Success) return new ActionProposal(id, ActionType.SearchYouTube, generation, Text: Unquote(m2.Groups[1].Value.Trim()), ClearExisting: true, PressEnter: true);
+
+        var m3 = Regex.Match(lower, @"^(?:change|update|replace)\s+(?:the\s+)?search(?:\s+text)?\s+(?:to|with)\s+(.+)$", RegexOptions.IgnoreCase);
+        if (m3.Success) return new ActionProposal(id, ActionType.SearchYouTube, generation, Text: Unquote(m3.Groups[1].Value.Trim()), ClearExisting: true, PressEnter: true);
+
+        var m4 = Regex.Match(lower, @"^youtube\s+(?:lo|లో)\s+(.+?)\s+(?:search\s*chey[iy]?|type\s*chey[iy]?|సెర్చ్\s*చేయి|సెర్చ్|టైప్\s*చేయి)$", RegexOptions.IgnoreCase);
+        if (m4.Success) return new ActionProposal(id, ActionType.SearchYouTube, generation, Text: Unquote(m4.Groups[1].Value.Trim()), ClearExisting: true, PressEnter: true);
+
+        var m5 = Regex.Match(lower, @"^యూట్యూబ్[\u200c\u200d]?(?:లో)?\s+(.+?)\s+(?:సెర్చ్\s*చేయి|సెర్చ్\s*చేయండి|సెర్చ్|టైప్\s*చేయి|వెతుకు)$", RegexOptions.IgnoreCase);
+        if (m5.Success) return new ActionProposal(id, ActionType.SearchYouTube, generation, Text: Unquote(m5.Groups[1].Value.Trim()), ClearExisting: true, PressEnter: true);
+
+        var m6 = Regex.Match(lower, @"^సెర్చ్\s*(?:బార్\s*లో)?\s+(.+?)\s+(?:టైప్\s*చేయి|సెర్చ్\s*చేయి|మార్చు|పెట్టు)$", RegexOptions.IgnoreCase);
+        if (m6.Success) return new ActionProposal(id, ActionType.SearchYouTube, generation, Text: Unquote(m6.Groups[1].Value.Trim()), ClearExisting: true, PressEnter: true);
+
+        return null;
+    }
+
+    private static ActionProposal? TryParsePlayVideo(string id, string lower, long generation)
+    {
+        if (Regex.IsMatch(lower, @"^play\s+(?:the\s+)?(?:first|top|1st)\s+video$", RegexOptions.IgnoreCase) ||
+            lower.Equals("మొదటి వీడియో ప్లే చేయి", StringComparison.OrdinalIgnoreCase) ||
+            lower.Equals("వీడియో ప్లే చేయి", StringComparison.OrdinalIgnoreCase) ||
+            lower.Equals("play video", StringComparison.OrdinalIgnoreCase) ||
+            lower.Equals("play the video", StringComparison.OrdinalIgnoreCase))
+            return new ActionProposal(id, ActionType.PlayYouTubeVideo, generation, Target: "the first video result on screen");
+
+        var p1 = Regex.Match(lower, @"^play\s+(?:the\s+)?video\s+(.+)$", RegexOptions.IgnoreCase);
+        if (p1.Success) return new ActionProposal(id, ActionType.PlayYouTubeVideo, generation, Target: Unquote(p1.Groups[1].Value.Trim()));
+
+        var p2 = Regex.Match(lower, @"^play\s+(.+?)\s+(?:on\s+youtube|video)$", RegexOptions.IgnoreCase);
+        if (p2.Success) return new ActionProposal(id, ActionType.PlayYouTubeVideo, generation, Target: Unquote(p2.Groups[1].Value.Trim()));
+
+        var p3 = Regex.Match(lower, @"^(.+?)\s+(?:వీడియో\s*ప్లే\s*చేయి|వీడియో\s*పెట్టు|ప్లే\s*చేయి)$", RegexOptions.IgnoreCase);
+        if (p3.Success) return new ActionProposal(id, ActionType.PlayYouTubeVideo, generation, Target: Unquote(p3.Groups[1].Value.Trim()));
+
+        return null;
+    }
+
+    /// <summary>
+    /// Normalizes common spoken email forms (e.g. "v krishna 9299 at gmail dot com" -> "vkrishna9299@gmail.com").
+    /// Always shown in the review card for explicit user verification before sending!
+    /// </summary>
+    public static string NormalizeSpokenEmail(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return "";
+        var s = raw.Trim().ToLowerInvariant();
+        if (s.Contains('@') && !s.Contains(' ')) return s.TrimEnd('.', ',', ';');
+
+        s = Regex.Replace(s, @"\s+(?:at\s+the\s+rate\s+of|at\s+the\s+rate|at|యాట్)\s+", "@", RegexOptions.IgnoreCase);
+        s = Regex.Replace(s, @"\s+(?:dot|డాట్)\s+", ".", RegexOptions.IgnoreCase);
+        s = Regex.Replace(s, @"\b(gmail|yahoo|outlook|hotmail)\s+com\b", "$1.com", RegexOptions.IgnoreCase);
+        s = Regex.Replace(s, @"\s+", "");
+        s = s.TrimEnd('.', ',', ';');
+        // Handle bare "vkrishna9299gmail.com"
+        s = Regex.Replace(s, @"^([a-z0-9._-]+)(gmail\.com|yahoo\.com|outlook\.com|hotmail\.com)$", "$1@$2", RegexOptions.IgnoreCase);
+        if (Regex.IsMatch(s, @"^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$", RegexOptions.IgnoreCase))
+            return s;
+        return raw.Trim();
+    }
+
+    private static ActionProposal ResolveOpenTarget(string id, string target, long generation)
+    {
+        var clean = target.Trim().Trim('"', '\'');
+        if (KnownSites.TryGetValue(clean, out var siteUrl))
+            return new ActionProposal(id, ActionType.OpenSite, generation, Target: clean, Url: siteUrl);
+
+        if (Uri.TryCreate(clean, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps)
+            return new ActionProposal(id, ActionType.OpenSite, generation, Target: uri.Host, Url: uri.ToString());
+
+        // Bare domain check like "example.com"
+        if (Regex.IsMatch(clean, @"^[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)+(/.*)?$") && !clean.Contains(' '))
+        {
+            var https = "https://" + clean;
+            if (Uri.TryCreate(https, UriKind.Absolute, out var domainUri) && domainUri.Scheme == Uri.UriSchemeHttps)
+                return new ActionProposal(id, ActionType.OpenSite, generation, Target: domainUri.Host, Url: domainUri.ToString());
+        }
+
+        return new ActionProposal(id, ActionType.OpenApp, generation, Target: NormalizeAppAlias(clean));
+    }
+
+    private static string NormalizePhrase(string? s)
+    {
+        if (string.IsNullOrWhiteSpace(s)) return string.Empty;
+        var trimmed = s.Trim();
+        // Keep Unicode letters/marks (crucial for Telugu combining characters!), numbers, spaces
+        var chars = trimmed.Where(ch =>
+            char.IsLetterOrDigit(ch) ||
+            char.GetUnicodeCategory(ch) is UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark ||
+            char.IsWhiteSpace(ch)).ToArray();
+        return Regex.Replace(new string(chars), @"\s+", " ").Trim().ToLowerInvariant();
+    }
+}

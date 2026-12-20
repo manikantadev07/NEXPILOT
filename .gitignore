@@ -1,0 +1,29 @@
+# Build outputs & published binaries (upload releases via GitHub Releases, not git!)
+bin/
+obj/
+artifacts/
+src/NexPilot.Installer/payload/
+publish/
+out/
+
+# User settings, secrets, and keys (NEVER commit secrets!)
+settings.json
+*.env
+.env*
+*.key
+*.pem
+*.pfx
+*.snk
+*.token
+secrets.json
+
+# IDE / OS / Temp files
+.vs/
+.vscode/
+*.user
+*.suo
+*.log
+*.tmp
+verify_shots/
+Thumbs.db
+desktop.ini

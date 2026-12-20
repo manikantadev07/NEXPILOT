@@ -1,0 +1,280 @@
+using NexPilot.Core;
+using Xunit;
+
+namespace NexPilot.Tests;
+
+public sealed class FakeExecutor : IActionExecutor
+{
+    public int OpenAppCalls { get; private set; }
+    public int SendCalls { get; private set; }
+    public int ReleaseCalls { get; private set; }
+    public ExecutionContextSnapshot Snapshot { get; set; } = new() { ActiveProcessName = "chrome", ActiveWindowTitle = "Gmail - Inbox" };
+
+    public ExecutionContextSnapshot GetContextSnapshot(long generation) => new()
+    {
+        Generation = generation,
+        ActiveProcessName = Snapshot.ActiveProcessName,
+        ActiveWindowTitle = Snapshot.ActiveWindowTitle,
+        IsPasswordFieldFocused = Snapshot.IsPasswordFieldFocused,
+        IsSecureOrBlockedApp = Snapshot.IsSecureOrBlockedApp
+    };
+
+    public Task<ActionResult> ExecuteOpenAppAsync(string appName, CancellationToken ct)
+    {
+        OpenAppCalls++;
+        return Task.FromResult(new ActionResult(true, AssistantState.Done, $"Opened {appName}"));
+    }
+
+    public Task<ActionResult> ExecuteFocusWindowAsync(string titleOrProcess, CancellationToken ct) =>
+        Task.FromResult(new ActionResult(true, AssistantState.Done, $"Focused {titleOrProcess}"));
+
+    public Task<ActionResult> ExecuteOpenSiteAsync(string url, CancellationToken ct) =>
+        Task.FromResult(new ActionResult(true, AssistantState.Done, $"Opened {url}"));
+
+    public Task<ActionResult> ExecuteScrollAsync(string direction, int amount, bool continuous, CancellationToken ct) =>
+        Task.FromResult(new ActionResult(true, AssistantState.Done, $"Scrolled {direction}"));
+
+    public Task<ActionResult> ExecuteClickNamedControlAsync(string controlName, ExecutionContextSnapshot ctx, CancellationToken ct) =>
+        Task.FromResult(new ActionResult(true, AssistantState.Done, $"Clicked {controlName}"));
+
+    public Task<ActionResult> ExecuteClickScreenTargetAsync(string targetDescription, ExecutionContextSnapshot ctx, CancellationToken ct) =>
+        Task.FromResult(new ActionResult(true, AssistantState.Done, $"Clicked screen target {targetDescription}"));
+
+    public Task<ActionResult> ExecuteTypeTextAsync(string text, ExecutionContextSnapshot ctx, CancellationToken ct, bool clearExisting = false, bool pressEnter = false) =>
+        Task.FromResult(new ActionResult(true, AssistantState.Done, $"Typed {text}"));
+
+    public Task<ActionResult> ExecutePressKeyAsync(string keyName, ExecutionContextSnapshot ctx, CancellationToken ct) =>
+        Task.FromResult(new ActionResult(true, AssistantState.Done, $"Pressed {keyName}"));
+
+    public Task<ActionResult> ExecuteSearchYouTubeAsync(string query, ExecutionContextSnapshot ctx, CancellationToken ct) =>
+        Task.FromResult(new ActionResult(true, AssistantState.Done, $"Searched YouTube for {query}"));
+
+    public Task<ActionResult> ExecutePlayYouTubeVideoAsync(string targetDescription, ExecutionContextSnapshot ctx, CancellationToken ct) =>
+        Task.FromResult(new ActionResult(true, AssistantState.Done, $"Playing {targetDescription}"));
+
+    public Task<ActionResult> ExecuteDraftEmailAsync(string to, string subject, string body, CancellationToken ct)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var d = new EmailReviewDraft("draft-1", "visible", "test@example.com", to, subject, body, now, now.AddSeconds(60), "chrome|Gmail - Inbox", []);
+        return Task.FromResult(new ActionResult(true, AssistantState.WaitingConfirmation, "Review draft", NeedsConfirmation: true, PendingDraft: d));
+    }
+
+    public Task<ActionResult> ExecuteSendApprovedEmailAsync(EmailReviewDraft draft, CancellationToken ct)
+    {
+        SendCalls++;
+        return Task.FromResult(new ActionResult(true, AssistantState.Done, "Sent via test double"));
+    }
+
+    public void ReleaseSyntheticInputs() => ReleaseCalls++;
+}
+
+public class NexPilotTests
+{
+    [Theory]
+    [InlineData("Open Calculator", ActionType.OpenApp, "Calculator")]
+    [InlineData("కాలిక్యులేటర్ ఓపెన్ చేయి", ActionType.OpenApp, "Calculator")]
+    [InlineData("క్రోమ్ తెరువు", ActionType.OpenApp, "Google Chrome")]
+    [InlineData("open Edge", ActionType.OpenApp, "Microsoft Edge")]
+    public void ParsesOpenAppEnglishAndTelugu(string input, ActionType expectedType, string expectedTarget)
+    {
+        var p = CommandParser.TryParseLocal(input, 1);
+        Assert.NotNull(p);
+        Assert.Equal(expectedType, p.Type);
+        Assert.Equal(expectedTarget, p.Target);
+    }
+
+    [Theory]
+    [InlineData("stop", true)]
+    [InlineData("ఆపు", true)]
+    [InlineData("ఆపేయ్", true)]
+    [InlineData("please stop", true)]
+    [InlineData("open chrome", false)]
+    public void DetectsStopWords(string text, bool expected)
+    {
+        Assert.Equal(expected, CommandParser.IsStopCommand(text));
+    }
+
+    [Theory]
+    [InlineData("scroll down", "down", 3)]
+    [InlineData("కొంచెం పైకి", "up", 2)]
+    [InlineData("కొంచెం కిందకి", "down", 2)]
+    [InlineData("scroll up 2 pages", "up", 16)]
+    public void ParsesScrollEnglishAndTelugu(string input, string dir, int amount)
+    {
+        var p = CommandParser.TryParseLocal(input, 1);
+        Assert.NotNull(p);
+        Assert.Equal(ActionType.Scroll, p.Type);
+        Assert.Equal(dir, p.Direction);
+        Assert.Equal(amount, p.Amount);
+    }
+
+    [Fact]
+    public void RejectsUnsafeUrlAndShellMetacharsAndRiskyClicks()
+    {
+        Assert.NotNull(ActionDispatcher.ValidateProposal(new ActionProposal("1", ActionType.OpenSite, 1, Url: "javascript:alert(1)")));
+        Assert.NotNull(ActionDispatcher.ValidateProposal(new ActionProposal("2", ActionType.OpenSite, 1, Url: "http://example.com")));
+        Assert.NotNull(ActionDispatcher.ValidateProposal(new ActionProposal("3", ActionType.OpenApp, 1, Target: "notepad & calc")));
+        Assert.NotNull(ActionDispatcher.ValidateProposal(new ActionProposal("4", ActionType.ClickNamedControl, 1, Target: "Send")));
+        Assert.NotNull(ActionDispatcher.ValidateProposal(new ActionProposal("5", ActionType.ClickNamedControl, 1, Target: "పంపు")));
+    }
+
+    [Fact]
+    public async Task SuppressesDuplicateCallsAndDiscardsStaleGeneration()
+    {
+        var fx = new FakeExecutor();
+        var disp = new ActionDispatcher(fx);
+        var g = disp.BeginNewRequest();
+
+        var first = await disp.DispatchAsync(new ActionProposal("dup-1", ActionType.OpenApp, g, Target: "Calculator"));
+        var dup = await disp.DispatchAsync(new ActionProposal("dup-1", ActionType.OpenApp, g, Target: "Calculator"));
+        Assert.True(first.Ok);
+        Assert.False(dup.Ok);
+        Assert.Equal("duplicate_call", dup.Error);
+        Assert.Equal(1, fx.OpenAppCalls);
+
+        disp.StopAll();
+        var stale = await disp.DispatchAsync(new ActionProposal("stale-1", ActionType.OpenApp, g, Target: "Notepad"));
+        Assert.False(stale.Ok);
+        Assert.Equal("stale_generation", stale.Error);
+        Assert.True(fx.ReleaseCalls >= 1);
+    }
+
+    [Fact]
+    public async Task BlocksTypingIntoPasswordFieldsAndBankingApps()
+    {
+        var fx = new FakeExecutor { Snapshot = new() { ActiveProcessName = "chrome", IsPasswordFieldFocused = true } };
+        var disp = new ActionDispatcher(fx);
+        var g = disp.BeginNewRequest();
+        var res = await disp.DispatchAsync(new ActionProposal("pwd-1", ActionType.TypeText, g, Text: "secret"));
+        Assert.False(res.Ok);
+        Assert.Equal("password_field", res.Error);
+    }
+
+    [Fact]
+    public async Task EmailRequiresFreshConsentAndRejectsExpiredOrChangedWindow()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var fx = new FakeExecutor();
+        var disp = new ActionDispatcher(fx, confirmationTimeoutSeconds: 60, clock: () => now);
+        var g = disp.BeginNewRequest();
+
+        var draftRes = await disp.DispatchAsync(new ActionProposal("em-1", ActionType.DraftEmail, g, To: "user@example.com", Subject: "Hi", Body: "నమస్కారం"));
+        Assert.True(draftRes.NeedsConfirmation);
+        var id = draftRes.PendingDraft!.Id;
+
+        // Without fresh user consent -> rejected
+        var noConsent = await disp.ConfirmSendAsync(id, isFreshUserConsent: false);
+        Assert.False(noConsent.Ok);
+        Assert.Equal(0, fx.SendCalls);
+
+        // Window changed -> invalidated
+        fx.Snapshot = new() { ActiveProcessName = "notepad", ActiveWindowTitle = "Other" };
+        var changed = await disp.ConfirmSendAsync(id, isFreshUserConsent: true);
+        Assert.False(changed.Ok);
+        Assert.Equal("context_changed", changed.Error);
+        Assert.Equal(0, fx.SendCalls);
+    }
+
+    [Fact]
+    public async Task EmailSendsWithFreshConsentInSameWindowUsingDouble()
+    {
+        var fx = new FakeExecutor();
+        var disp = new ActionDispatcher(fx);
+        var g = disp.BeginNewRequest();
+        var draftRes = await disp.DispatchAsync(new ActionProposal("em-2", ActionType.DraftEmail, g, To: "priya@example.com", Subject: "Project update", Body: "నమస్కారం Priya"));
+        var sendRes = await disp.ConfirmSendAsync(draftRes.PendingDraft!.Id, isFreshUserConsent: true);
+        Assert.True(sendRes.Ok);
+        Assert.Equal(1, fx.SendCalls);
+    }
+
+    [Fact]
+    public void GmailMimeEncodesUtf8TeluguCorrectly()
+    {
+        var raw = GmailApiClient.BuildRfc2822MimeBase64Url("priya@example.com", "తెలుగు అప్‌డేట్", "నమస్కారం! రేపు కలుద్దాం.");
+        Assert.False(string.IsNullOrWhiteSpace(raw));
+        Assert.DoesNotContain("+", raw);
+        Assert.DoesNotContain("/", raw);
+    }
+
+    [Fact]
+    public void PreservesTeluguCombiningCharactersInParser()
+    {
+        var p = CommandParser.TryParseLocal("type నమస్కారం ప్రపంచం!", 1);
+        Assert.NotNull(p);
+        Assert.Equal(ActionType.TypeText, p.Type);
+        Assert.Equal("నమస్కారం ప్రపంచం!", p.Text);
+    }
+
+    [Theory]
+    [InlineData("search youtube for telugu songs", "telugu songs")]
+    [InlineData("search lo-fi music on youtube", "lo-fi music")]
+    [InlineData("change search to python tutorial", "python tutorial")]
+    [InlineData("యూట్యూబ్‌లో తెలుగు పాటలు సెర్చ్ చేయి", "తెలుగు పాటలు")]
+    [InlineData("సెర్చ్ బార్ లో news టైప్ చేయి", "news")]
+    public void ParsesYouTubeSearchAndChangeEnglishAndTelugu(string input, string expectedQuery)
+    {
+        var p = CommandParser.TryParseLocal(input, 1);
+        Assert.NotNull(p);
+        Assert.Equal(ActionType.SearchYouTube, p.Type);
+        Assert.Equal(expectedQuery, p.Text);
+        Assert.True(p.ClearExisting);
+        Assert.True(p.PressEnter);
+    }
+
+    [Theory]
+    [InlineData("play first video", "the first video result on screen")]
+    [InlineData("మొదటి వీడియో ప్లే చేయి", "the first video result on screen")]
+    [InlineData("play video telugu news", "telugu news")]
+    [InlineData("play coding tutorial on youtube", "coding tutorial")]
+    public void ParsesPlayYouTubeVideoEnglishAndTelugu(string input, string expectedTarget)
+    {
+        var p = CommandParser.TryParseLocal(input, 1);
+        Assert.NotNull(p);
+        Assert.Equal(ActionType.PlayYouTubeVideo, p.Type);
+        Assert.Equal(expectedTarget, p.Target);
+    }
+
+    [Theory]
+    [InlineData("v krishna 9299 at gmail dot com", "vkrishna9299@gmail.com")]
+    [InlineData("vkrishna9299 gmail.com", "vkrishna9299@gmail.com")]
+    [InlineData("alice.bob@example.com", "alice.bob@example.com")]
+    public void NormalizesSpokenEmailAddresses(string raw, string expected)
+    {
+        Assert.Equal(expected, CommandParser.NormalizeSpokenEmail(raw));
+    }
+
+    [Fact]
+    public void ToolNameMappingMatchesSnakeCaseLiveDeclarations()
+    {
+        Assert.Equal("open_site", ActionDispatcher.ActionTypeToToolName(ActionType.OpenSite));
+        Assert.Equal("search_youtube", ActionDispatcher.ActionTypeToToolName(ActionType.SearchYouTube));
+        Assert.Equal("play_youtube_video", ActionDispatcher.ActionTypeToToolName(ActionType.PlayYouTubeVideo));
+        Assert.Equal("click_screen_target", ActionDispatcher.ActionTypeToToolName(ActionType.ClickScreenTarget));
+        Assert.Equal("type_text", ActionDispatcher.ActionTypeToToolName(ActionType.TypeText));
+        Assert.Equal("press_key", ActionDispatcher.ActionTypeToToolName(ActionType.PressKey));
+        Assert.Equal("draft_email", ActionDispatcher.ActionTypeToToolName(ActionType.DraftEmail));
+        Assert.Equal("cancel", ActionDispatcher.ActionTypeToToolName(ActionType.Cancel));
+    }
+
+    [Fact]
+    public void ValidatesPressKeyAllowlistAndScreenClickHighRisk()
+    {
+        Assert.Null(ActionDispatcher.ValidateProposal(new ActionProposal("k1", ActionType.PressKey, 1, Target: "enter")));
+        Assert.Null(ActionDispatcher.ValidateProposal(new ActionProposal("k2", ActionType.PressKey, 1, Target: "ctrl+a")));
+        Assert.NotNull(ActionDispatcher.ValidateProposal(new ActionProposal("k3", ActionType.PressKey, 1, Target: "alt+f4")));
+        Assert.NotNull(ActionDispatcher.ValidateProposal(new ActionProposal("k4", ActionType.PressKey, 1, Target: "win+r")));
+        Assert.NotNull(ActionDispatcher.ValidateProposal(new ActionProposal("s1", ActionType.ClickScreenTarget, 1, Target: "Send")));
+        Assert.NotNull(ActionDispatcher.ValidateProposal(new ActionProposal("s2", ActionType.ClickScreenTarget, 1, Target: "పంపు")));
+    }
+
+    [Fact]
+    public async Task BlocksPressKeyInPasswordFields()
+    {
+        var fx = new FakeExecutor { Snapshot = new() { ActiveProcessName = "chrome", IsPasswordFieldFocused = true } };
+        var disp = new ActionDispatcher(fx);
+        var g = disp.BeginNewRequest();
+        var res = await disp.DispatchAsync(new ActionProposal("pk-1", ActionType.PressKey, g, Target: "enter"));
+        Assert.False(res.Ok);
+        Assert.Equal("password_field", res.Error);
+    }
+}

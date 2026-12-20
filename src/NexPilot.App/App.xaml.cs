@@ -1,0 +1,276 @@
+using System.IO;
+using System.Threading;
+using System.Windows;
+using System.Windows.Interop;
+using NexPilot.Core;
+
+namespace NexPilot.App;
+
+public partial class App : System.Windows.Application
+{
+    private const int HotkeyVoiceId = 1001;
+    private const int HotkeyStopId = 1002;
+    private const string MutexName = @"Local\NexPilot.SingleInstance";
+    private const string ShowEventName = @"Local\NexPilot.ShowExisting";
+
+    private Mutex? _mutex;
+    private EventWaitHandle? _showEvent;
+    private RegisteredWaitHandle? _showWait;
+    private SettingsStore _settingsStore = null!;
+    private NexPilotSettings _settings = null!;
+    private WindowsCredentialStore _creds = null!;
+    private AudioService _audio = null!;
+    private OverlayWindow _overlay = null!;
+    private CueWindow _cue = null!;
+    private AssistantController _controller = null!;
+    private SettingsWindow? _settingsWindow;
+    private System.Windows.Forms.NotifyIcon? _tray;
+    private HwndSource? _hotkeySource;
+
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+
+        if (e.Args.Length == 2 && e.Args[0] == "--verify-render")
+        {
+            VerifyRenderStates(e.Args[1]);
+            Shutdown(0);
+            return;
+        }
+
+        _mutex = new Mutex(true, MutexName, out bool createdNew);
+        if (!createdNew)
+        {
+            // Restore the existing instance instead of launching a duplicate.
+            try
+            {
+                using var evt = EventWaitHandle.OpenExisting(ShowEventName);
+                evt.Set();
+            }
+            catch { }
+            Shutdown();
+            return;
+        }
+
+        _showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
+        _showWait = ThreadPool.RegisterWaitForSingleObject(_showEvent, (_, _) =>
+        {
+            Dispatcher.BeginInvoke(() => _overlay?.ShowAndFocusInput());
+        }, null, -1, false);
+
+        _settingsStore = new SettingsStore();
+        _settings = _settingsStore.Load();
+        _creds = new WindowsCredentialStore();
+        _audio = new AudioService();
+        _overlay = new OverlayWindow();
+        _overlay.SetReducedMotion(_settings.ReducedMotion);
+        _cue = new CueWindow();
+        _controller = new AssistantController(_settings, _creds, _audio, _overlay, _cue);
+
+        _overlay.CommandSubmitted += async cmd => await _controller.HandleTextCommandAsync(cmd);
+        _overlay.MicClicked += async () => await _controller.ToggleVoiceAsync();
+        _overlay.StopClicked += () => _controller.StopAll("Stopped");
+        _overlay.ConfirmSendClicked += async id => await _controller.Dispatcher.ConfirmSendAsync(id, isFreshUserConsent: true);
+        _overlay.CancelDraftClicked += () => _controller.Dispatcher.InvalidatePendingDraft("Email draft cancelled");
+
+        SetupTrayIcon();
+        _overlay.Show();
+        RegisterHotkeys();
+
+        // Friendly non-blocking voice greeting on launch (local Windows TTS, zero network)
+        _ = Task.Run(() => SpeakGreetingOffline("Hi, tell me what do you want."));
+
+        // Explicit opt-in only: listen on launch ONLY if user enabled it in Settings.
+        if (_settings.ListenOnLaunch)
+            _ = _controller.ToggleVoiceAsync();
+    }
+
+    private static void SpeakGreetingOffline(string text)
+    {
+        try
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo("powershell",
+                "-NoProfile -WindowStyle Hidden -Command \"Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.Speak($env:NEXPILOT_GREET)\"")
+            {
+                CreateNoWindow = true,
+                UseShellExecute = false
+            };
+            psi.Environment["NEXPILOT_GREET"] = text;
+            System.Diagnostics.Process.Start(psi);
+        }
+        catch { }
+    }
+
+    private void SetupTrayIcon()
+    {
+        var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "nexpilot.ico");
+        System.Drawing.Icon trayIcon = File.Exists(iconPath)
+            ? new System.Drawing.Icon(iconPath)
+            : System.Drawing.SystemIcons.Application;
+
+        var menu = new System.Windows.Forms.ContextMenuStrip();
+        menu.Items.Add("Show NexPilot", null, (_, _) => Dispatcher.Invoke(() => _overlay.ShowAndFocusInput()));
+        menu.Items.Add("Settings", null, (_, _) => Dispatcher.Invoke(() => OpenSettings(false)));
+        menu.Items.Add("Setup & Diagnostics", null, (_, _) => Dispatcher.Invoke(() => OpenSettings(true)));
+        menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
+        menu.Items.Add("Quit", null, (_, _) => Dispatcher.Invoke(Shutdown));
+
+        _tray = new System.Windows.Forms.NotifyIcon
+        {
+            Icon = trayIcon,
+            Text = "NexPilot",
+            ContextMenuStrip = menu,
+            Visible = true
+        };
+        _tray.DoubleClick += (_, _) => Dispatcher.Invoke(() => _overlay.ShowAndFocusInput());
+    }
+
+    private void OpenSettings(bool openSetup)
+    {
+        if (_settingsWindow is not null && _settingsWindow.IsVisible)
+        {
+            if (openSetup) _settingsWindow.OpenSetupSection();
+            _settingsWindow.Activate();
+            return;
+        }
+        _settingsWindow = new SettingsWindow(_settings, _creds, _audio);
+        if (openSetup) _settingsWindow.OpenSetupSection();
+        _settingsWindow.SettingsSaved += updated =>
+        {
+            _settings = updated;
+            _settingsStore.Save(_settings);
+            _overlay.SetReducedMotion(_settings.ReducedMotion);
+            var exe = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "NexPilot.exe");
+            var ico = Path.Combine(AppContext.BaseDirectory, "Assets", "nexpilot.ico");
+            try { Win32Interop.SetStartWithWindows(_settings.StartWithWindows, exe); } catch { }
+            try { Win32Interop.SetDesktopShortcut(_settings.ShowOnDesktop, exe, ico); } catch { }
+            UnregisterHotkeys();
+            RegisterHotkeys();
+        };
+        _settingsWindow.Closed += (_, _) => _settingsWindow = null;
+        _settingsWindow.Show();
+    }
+
+    private void RegisterHotkeys()
+    {
+        var hwnd = new WindowInteropHelper(_overlay).EnsureHandle();
+        if (_hotkeySource is null)
+        {
+            _hotkeySource = HwndSource.FromHwnd(hwnd);
+            _hotkeySource?.AddHook(WndProc);
+        }
+        if (Win32Interop.TryParseHotkey(_settings.VoiceShortcut, out var vMod, out var vVk))
+            Win32Interop.RegisterHotKey(hwnd, HotkeyVoiceId, vMod, vVk);
+        if (Win32Interop.TryParseHotkey(_settings.StopShortcut, out var sMod, out var sVk))
+            Win32Interop.RegisterHotKey(hwnd, HotkeyStopId, sMod, sVk);
+    }
+
+    private void UnregisterHotkeys()
+    {
+        if (_overlay is null) return;
+        var hwnd = new WindowInteropHelper(_overlay).Handle;
+        if (hwnd == IntPtr.Zero) return;
+        Win32Interop.UnregisterHotKey(hwnd, HotkeyVoiceId);
+        Win32Interop.UnregisterHotKey(hwnd, HotkeyStopId);
+    }
+
+    private static void VerifyRenderStates(string outDir)
+    {
+        Directory.CreateDirectory(outDir);
+        var ov = new OverlayWindow();
+        ov.Show();
+        ov.UpdateLayout();
+
+        void SaveWindowPng(Window w, string file)
+        {
+            w.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Render);
+            int width = Math.Max(1, (int)Math.Ceiling(w.ActualWidth));
+            int height = Math.Max(1, (int)Math.Ceiling(w.ActualHeight));
+            var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap(width, height, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+            var dv = new System.Windows.Media.DrawingVisual();
+            using (var dc = dv.RenderOpen())
+            {
+                dc.DrawRectangle(
+                    new System.Windows.Media.LinearGradientBrush(
+                        System.Windows.Media.Color.FromRgb(142, 198, 250),
+                        System.Windows.Media.Color.FromRgb(234, 244, 255),
+                        90),
+                    null,
+                    new Rect(0, 0, width, height));
+                var vb = new System.Windows.Media.VisualBrush(w)
+                {
+                    Stretch = System.Windows.Media.Stretch.None,
+                    AlignmentX = System.Windows.Media.AlignmentX.Left,
+                    AlignmentY = System.Windows.Media.AlignmentY.Top
+                };
+                dc.DrawRectangle(vb, null, new Rect(0, 0, width, height));
+            }
+            rtb.Render(dv);
+            var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+            enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(rtb));
+            using var fs = File.Create(Path.Combine(outDir, file));
+            enc.Save(fs);
+        }
+
+        ov.SetReducedMotion(true);
+        ov.SetState(AssistantState.Ready, "");
+        ov.UpdateLayout();
+        SaveWindowPng(ov, "01-Ready-rendered.png");
+
+        ov.SetState(AssistantState.Listening, "Listening");
+        ov.SetMicLevel(0.55f);
+        ov.UpdateLayout();
+        // Force one wave tick
+        var tickMethod = typeof(OverlayWindow).GetMethod("WaveTimer_Tick", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        tickMethod?.Invoke(ov, [null, EventArgs.Empty]);
+        ov.UpdateLayout();
+        SaveWindowPng(ov, "02-Listening-rendered.png");
+
+        ov.SetState(AssistantState.Typing, "Typing");
+        ov.UpdateLayout();
+        SaveWindowPng(ov, "03-Typing-rendered.png");
+        ov.Close();
+
+        var sw = new SettingsWindow(new NexPilotSettings(), new WindowsCredentialStore(), new AudioService());
+        sw.Show();
+        sw.UpdateLayout();
+        SaveWindowPng(sw, "04-Settings-rendered.png");
+        sw.Close();
+    }
+
+    private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg == Win32Interop.WM_HOTKEY)
+        {
+            int id = wParam.ToInt32();
+            if (id == HotkeyVoiceId)
+            {
+                handled = true;
+                _overlay.Show();
+                _ = _controller.ToggleVoiceAsync();
+            }
+            else if (id == HotkeyStopId)
+            {
+                handled = true;
+                _controller.StopAll("Global stop hotkey");
+            }
+        }
+        return IntPtr.Zero;
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        UnregisterHotkeys();
+        _hotkeySource?.RemoveHook(WndProc);
+        _controller?.Dispose();
+        if (_tray is not null)
+        {
+            _tray.Visible = false;
+            _tray.Dispose();
+        }
+        _showWait?.Unregister(null);
+        _showEvent?.Dispose();
+        _mutex?.Dispose();
+        base.OnExit(e);
+    }
+}
