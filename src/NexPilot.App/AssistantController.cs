@@ -14,6 +14,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
     private readonly ICredentialStore _creds;
     private readonly AppDiscovery _apps = new();
     private readonly AudioService _audio;
+    private readonly OfflineSpeechService _speech;
     private readonly OverlayWindow _overlay;
     private readonly CueWindow _cue;
     private readonly GeminiClient _gemini = new();
@@ -21,6 +22,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
     private readonly GeminiLiveSession _live = new();
     private volatile bool _alwaysListening;
     private volatile bool _userStopped;
+    private DateTimeOffset _lastLiveAudioUtc = DateTimeOffset.MinValue;
     private int _reconnectAttempts;
     private readonly object _reconnectGate = new();
     private bool _reconnecting;
@@ -31,18 +33,20 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         NexPilotSettings settings,
         ICredentialStore creds,
         AudioService audio,
+        OfflineSpeechService speech,
         OverlayWindow overlay,
         CueWindow cue)
     {
         _settings = settings;
         _creds = creds;
         _audio = audio;
+        _speech = speech;
         _overlay = overlay;
         _cue = cue;
         _gmailApi = new GmailApiClient(creds);
         Dispatcher = new ActionDispatcher(this, settings.ConfirmationTimeoutSeconds);
 
-        Dispatcher.StateChanged += (st, msg) => _overlay.SetState(st, msg);
+        Dispatcher.StateChanged += OnDispatcherStateChanged;
         Dispatcher.PendingDraftChanged += draft => _overlay.ShowDraftReview(draft);
 
         _audio.MicLevelChanged += lv => _overlay.SetMicLevel(lv);
@@ -53,10 +57,15 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             _overlay.SetAlwaysListening(false);
             StopAll(err);
             _overlay.SetState(AssistantState.Error, err);
+            _speech.Speak(err);
         };
 
         _live.InputTranscriptReceived += OnLiveInputTranscript;
-        _live.AudioOutputReceived += pcm => _audio.EnqueuePlaybackPcm24k(pcm);
+        _live.AudioOutputReceived += pcm =>
+        {
+            _lastLiveAudioUtc = DateTimeOffset.UtcNow;
+            _audio.EnqueuePlaybackPcm24k(pcm);
+        };
         _live.ToolCallReceived += async prop =>
         {
             var res = await Dispatcher.DispatchAsync(prop);
@@ -67,8 +76,23 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         _live.ErrorOccurred += err =>
         {
             if (!_alwaysListening || _userStopped)
+            {
                 _overlay.SetState(AssistantState.Error, err);
+                _speech.Speak(err);
+            }
         };
+    }
+
+    private void OnDispatcherStateChanged(AssistantState st, string msg)
+    {
+        _overlay.SetState(st, msg);
+        // Voice-only output: speak errors and completed results whenever Live audio isn't actively replying
+        bool liveSpeakingRecently = (DateTimeOffset.UtcNow - _lastLiveAudioUtc).TotalSeconds < 2.2;
+        if (!string.IsNullOrWhiteSpace(msg) && st is AssistantState.Error or AssistantState.Done or AssistantState.WaitingConfirmation)
+        {
+            if (st == AssistantState.Error || !liveSpeakingRecently)
+                _speech.Speak(msg);
+        }
     }
 
     public void StopAll(string reason = "Stopped")
@@ -79,6 +103,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         _overlay.SetAlwaysListening(false);
         _audio.StopCapture();
         _audio.StopPlayback();
+        _speech.Stop();
         _cue.HideAll();
         _ = _live.DisposeAsync();
         Dispatcher.StopAll(reason);
@@ -96,7 +121,9 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         if (string.IsNullOrWhiteSpace(apiKey))
         {
             _overlay.SetAlwaysListening(false);
-            _overlay.SetState(AssistantState.Error, "Add your Gemini API key in Settings for real-time voice.");
+            const string msg = "Add your Gemini API key in Settings for real-time voice.";
+            _overlay.SetState(AssistantState.Error, msg);
+            _speech.Speak(msg);
             return;
         }
 
@@ -104,7 +131,9 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         if (!micOk)
         {
             _overlay.SetAlwaysListening(false);
-            _overlay.SetState(AssistantState.Error, micErr ?? "Microphone unavailable.");
+            var msg = micErr ?? "Microphone unavailable.";
+            _overlay.SetState(AssistantState.Error, msg);
+            _speech.Speak(msg);
             return;
         }
 
@@ -121,7 +150,9 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             _alwaysListening = false;
             _overlay.SetAlwaysListening(false);
             _audio.StopCapture();
-            _overlay.SetState(AssistantState.Error, liveErr ?? "Gemini Live unavailable.");
+            var msg = liveErr ?? "Gemini Live unavailable.";
+            _overlay.SetState(AssistantState.Error, msg);
+            _speech.Speak(msg);
             return;
         }
 
@@ -245,11 +276,18 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             return;
         }
 
-        var reply = await _gemini.GenerateTextAsync(apiKey, _settings.TextModel, text, "Be brief and helpful. Respond in the user's language (Telugu or English).");
+        var reply = await _gemini.GenerateTextAsync(apiKey, _settings.TextModel, text, "Be brief and helpful. Respond in the user's language (Telugu or English) in plain spoken sentences.");
         if (reply.Ok)
+        {
             _overlay.SetState(AssistantState.Done, reply.Text.Trim());
+            _speech.Speak(reply.Text.Trim());
+        }
         else
-            _overlay.SetState(AssistantState.Error, reply.Error ?? "Gemini request failed.");
+        {
+            var err = reply.Error ?? "Gemini request failed.";
+            _overlay.SetState(AssistantState.Error, err);
+            _speech.Speak(err);
+        }
     }
 
     private void OnAudioChunkCaptured(byte[] pcm)
@@ -392,6 +430,26 @@ public sealed class AssistantController : IActionExecutor, IDisposable
 
     public async Task<ActionResult> ExecuteTypeTextAsync(string text, ExecutionContextSnapshot ctx, CancellationToken ct, bool clearExisting = false, bool pressEnter = false)
     {
+        // Auto-click & focus YouTube's search bar if user didn't click it manually first!
+        var title = Win32Interop.GetWindowTitle(ctx.ActiveWindowHandle);
+        if (!UiAutomationHelper.IsEditableElementFocused())
+        {
+            if (title.Contains("YouTube", StringComparison.OrdinalIgnoreCase))
+            {
+                await FocusYouTubeSearchBarAsync(ctx.ActiveWindowHandle, ct);
+            }
+            else if (title.Contains("Chrome", StringComparison.OrdinalIgnoreCase) || title.Contains("Edge", StringComparison.OrdinalIgnoreCase))
+            {
+                var found = UiAutomationHelper.FindAndFocusEditByName(ctx.ActiveWindowHandle, "Search", "Type a message", "Message");
+                if (found.Ok && found.Bounds is not null)
+                    _cue.ShowHighlightAndRipple(found.Bounds.Value);
+            }
+            await Task.Delay(180, ct);
+        }
+
+        if (UiAutomationHelper.IsPasswordElementFocused())
+            return new ActionResult(false, AssistantState.Error, "Refused: password field is focused.");
+
         var caretBounds = UiAutomationHelper.GetFocusedCaretOrElementBounds();
         if (caretBounds is not null) _cue.ShowPointerAt(caretBounds);
         try
@@ -403,6 +461,39 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         {
             _cue.HideAll();
         }
+    }
+
+    private async Task FocusYouTubeSearchBarAsync(IntPtr hwnd, CancellationToken ct)
+    {
+        // 1. Focus YouTube's search bar via UIA (skips Chrome address bar & tab search!)
+        var focused = UiAutomationHelper.FindAndFocusEditByName(hwnd, "Search");
+        if (focused.Ok && focused.Bounds is not null)
+        {
+            _cue.ShowHighlightAndRipple(focused.Bounds.Value);
+            return;
+        }
+
+        // 2. Fallback: Gemini Vision locates YouTube search bar on the real screen
+        var apiKey = _creds.Read(WindowsCredentialStore.GeminiTarget);
+        if (!string.IsNullOrWhiteSpace(apiKey))
+        {
+            var shot = ScreenHelper.CaptureActiveScreen();
+            if (shot is not null)
+            {
+                var v = await _gemini.FindScreenTargetAsync(apiKey, _settings.TextModel, shot.JpegBytes, "the YouTube search box input field at the top of the page", ct);
+                if (v.Ok && v.Found)
+                {
+                    int px = shot.ScreenBounds.Left + (int)Math.Round(v.XNorm * shot.ScreenBounds.Width);
+                    int py = shot.ScreenBounds.Top + (int)Math.Round(v.YNorm * shot.ScreenBounds.Height);
+                    _cue.ShowHighlightAndRipple(new Rect(px - 60, py - 18, 120, 36));
+                    Win32Interop.ClickAtScreenPoint(px, py);
+                    return;
+                }
+            }
+        }
+
+        // 3. Offline instant shortcut: VK_OEM_2 ('/') focuses YouTube's search bar in Chromium
+        Win32Interop.SendKeyName("slash");
     }
 
     public Task<ActionResult> ExecutePressKeyAsync(string keyName, ExecutionContextSnapshot ctx, CancellationToken ct)
@@ -442,41 +533,8 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             }
         }
 
-        // 1. Focus YouTube's search bar via UIA (skips Chrome address bar!)
-        var focused = UiAutomationHelper.FindAndFocusEditByName(hwnd, "Search");
-        if (focused.Ok && focused.Bounds is not null)
-        {
-            _cue.ShowHighlightAndRipple(focused.Bounds.Value);
-        }
-        else
-        {
-            // 2. Fallback: Gemini Vision locates YouTube search bar on the real screen
-            bool visionFocused = false;
-            var apiKey = _creds.Read(WindowsCredentialStore.GeminiTarget);
-            if (!string.IsNullOrWhiteSpace(apiKey))
-            {
-                var shot = ScreenHelper.CaptureActiveScreen();
-                if (shot is not null)
-                {
-                    var v = await _gemini.FindScreenTargetAsync(apiKey, _settings.TextModel, shot.JpegBytes, "the YouTube search box input field at the top of the page", ct);
-                    if (v.Ok && v.Found)
-                    {
-                        int px = shot.ScreenBounds.Left + (int)Math.Round(v.XNorm * shot.ScreenBounds.Width);
-                        int py = shot.ScreenBounds.Top + (int)Math.Round(v.YNorm * shot.ScreenBounds.Height);
-                        _cue.ShowHighlightAndRipple(new Rect(px - 60, py - 18, 120, 36));
-                        Win32Interop.ClickAtScreenPoint(px, py);
-                        visionFocused = true;
-                    }
-                }
-            }
-            // 3. Offline instant shortcut: YouTube's built-in '/' focuses the search bar
-            if (!visionFocused)
-            {
-                Win32Interop.SendKeyName("slash");
-            }
-        }
-
-        await Task.Delay(200, ct);
+        await FocusYouTubeSearchBarAsync(hwnd, ct);
+        await Task.Delay(220, ct);
         if (UiAutomationHelper.IsPasswordElementFocused())
             return new ActionResult(false, AssistantState.Error, "Refused: password field is focused.");
 
@@ -502,7 +560,29 @@ public sealed class AssistantController : IActionExecutor, IDisposable
 
         var apiKey = _creds.Read(WindowsCredentialStore.GeminiTarget);
         if (string.IsNullOrWhiteSpace(apiKey))
-            return new ActionResult(false, AssistantState.Error, "Add your Gemini API key in Settings so NexPilot can see the YouTube screen.");
+            return new ActionResult(false, AssistantState.Error, "Add your Gemini API key in Settings so NexPilot can see the screen.");
+
+        if (!title.Contains("YouTube", StringComparison.OrdinalIgnoreCase) && title.Contains("Chrome", StringComparison.OrdinalIgnoreCase))
+        {
+            // Could be Chrome's "Who's using Chrome?" picker — let Vision still try if asked, or speak helpful guidance
+            var shotCheck = ScreenHelper.CaptureActiveScreen();
+            if (shotCheck is not null)
+            {
+                var vCheck = await _gemini.FindScreenTargetAsync(apiKey, _settings.TextModel, shotCheck.JpegBytes,
+                    $"YouTube video thumbnail or title matching: {targetDescription}. If this is the 'Who's using Chrome?' profile picker, set found=false and label='chrome_profile_picker'.", ct);
+                if (vCheck.Ok && !vCheck.Found && vCheck.Label.Contains("profile_picker", StringComparison.OrdinalIgnoreCase))
+                    return new ActionResult(false, AssistantState.Error, "Please pick your Chrome profile first, then ask me to play the video.");
+                if (vCheck.Ok && vCheck.Found && !vCheck.IsHighRisk)
+                {
+                    int px0 = shotCheck.ScreenBounds.Left + (int)Math.Round(vCheck.XNorm * shotCheck.ScreenBounds.Width);
+                    int py0 = shotCheck.ScreenBounds.Top + (int)Math.Round(vCheck.YNorm * shotCheck.ScreenBounds.Height);
+                    _cue.ShowHighlightAndRipple(new Rect(px0 - 80, py0 - 45, 160, 90));
+                    await Task.Delay(140, ct);
+                    Win32Interop.ClickAtScreenPoint(px0, py0);
+                    return new ActionResult(true, AssistantState.Done, $"Playing {(string.IsNullOrWhiteSpace(vCheck.Label) ? targetDescription : vCheck.Label)}.");
+                }
+            }
+        }
 
         var shot = ScreenHelper.CaptureActiveScreen();
         if (shot is null)
@@ -642,6 +722,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
     public void Dispose()
     {
         _ = _live.DisposeAsync();
+        _speech.Dispose();
         _audio.Dispose();
         _gemini.Dispose();
         _gmailApi.Dispose();

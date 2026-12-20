@@ -28,7 +28,7 @@
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <!-- ── Cloudy white-to-azure Orb (72×72 @ top=21, same asset in all states) ── -->
+        <!-- ── Cloudy white-to-azure Orb (72×72 @ top=21, Orb-ONLY floating UI with breathing/listening animation) ── -->
         <Grid Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" Width="136" Height="136" Margin="-32">
             <!-- Two delicate cyan listening rings (02-Listening.png) -->
             <Ellipse x:Name="OuterRing" Width="116" Height="116" Stroke="#6638BDF8" StrokeThickness="1.6"
@@ -40,16 +40,29 @@
                 <Ellipse.RenderTransform><ScaleTransform x:Name="InnerRingScale" ScaleX="0.90" ScaleY="0.90"/></Ellipse.RenderTransform>
             </Ellipse>
 
-            <!-- Actual Orb Button (click to toggle voice) -->
+            <!-- Actual Orb Button (left-click: toggle listening, right-click: menu) -->
             <Button x:Name="OrbButton" Width="72" Height="72" Cursor="Hand" Click="OrbButton_Click"
-                    Background="Transparent" BorderThickness="0" ToolTip="NexPilot (Ctrl+Alt+Space)">
+                    RenderTransformOrigin="0.5,0.5"
+                    Background="Transparent" BorderThickness="0" ToolTip="NexPilot (Click to listen, Right-click for menu)">
+                <Button.RenderTransform>
+                    <ScaleTransform x:Name="OrbScale" ScaleX="1.0" ScaleY="1.0"/>
+                </Button.RenderTransform>
+                <Button.ContextMenu>
+                    <ContextMenu>
+                        <MenuItem Header="Start / Stop Listening" Click="CtxToggleVoice_Click"/>
+                        <MenuItem Header="Type command" Click="CtxShowTyping_Click"/>
+                        <MenuItem Header="Settings" Click="CtxSettings_Click"/>
+                        <Separator/>
+                        <MenuItem Header="Quit" Click="CtxQuit_Click"/>
+                    </ContextMenu>
+                </Button.ContextMenu>
                 <Button.Template>
                     <ControlTemplate TargetType="Button">
                         <Grid Width="72" Height="72" Effect="{StaticResource OrbShadow}">
                             <Image Source="pack://application:,,,/Assets/nexpilot-orb.png"
                                    RenderOptions.BitmapScalingMode="HighQuality"
                                    Stretch="Uniform"/>
-                            <!-- Subtle state ring tint for error/done/waiting -->
+                            <!-- Subtle state ring tint (coral on error, blue while working) -->
                             <Ellipse x:Name="OrbAccentRing" Stroke="Transparent" StrokeThickness="2.5" Margin="1"/>
                         </Grid>
                     </ControlTemplate>
@@ -57,16 +70,16 @@
             </Button>
         </Grid>
 
-        <!-- ── State Panels centered below the Orb (y≈109–113) ── -->
+        <!-- ── On-demand panels (ALL collapsed by default for clean Orb-only voice assistant!) ── -->
         <StackPanel Grid.Row="3" HorizontalAlignment="Center">
 
-            <!-- 01-Ready: 708×70 frosted white translucent capsule (y=113) -->
+            <!-- Optional typing bar (ONLY shown when user clicks Right-click Orb -> Type command) -->
             <Border x:Name="ReadyBar" Width="708" Height="70" Margin="0,4,0,0"
                     CornerRadius="35"
                     Background="#E8F8FAFC"
                     BorderBrush="#CCFFFFFF" BorderThickness="1.2"
                     Effect="{StaticResource CapsuleShadow}"
-                    Visibility="Visible">
+                    Visibility="Collapsed">
                 <Grid Margin="26,0,22,0">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto"/>

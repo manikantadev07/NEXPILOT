@@ -21,6 +21,24 @@ public static class UiAutomationHelper
         }
     }
 
+    public static bool IsEditableElementFocused()
+    {
+        try
+        {
+            var el = AutomationElement.FocusedElement;
+            if (el is null || el.Current.IsPassword || !el.Current.IsEnabled) return false;
+            var ct = el.Current.ControlType;
+            if (ct == ControlType.Edit || ct == ControlType.ComboBox) return true;
+            if (el.TryGetCurrentPattern(ValuePattern.Pattern, out var vObj) && vObj is ValuePattern vp && !vp.Current.IsReadOnly)
+                return true;
+            return false;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     public static Rect? GetFocusedCaretOrElementBounds()
     {
         try
@@ -140,9 +158,11 @@ public static class UiAutomationHelper
                         if (el.Current.IsPassword) continue;
                         var nm = el.Current.Name ?? "";
                         if (!nm.Contains(frag, StringComparison.OrdinalIgnoreCase)) continue;
-                        // Avoid matching Chrome's address bar when searching for YouTube's "Search" box
+                        // Avoid matching Chrome's address bar or tab-search popup when searching for YouTube's "Search" box
                         if (frag.Equals("Search", StringComparison.OrdinalIgnoreCase) &&
-                            nm.Contains("address and search bar", StringComparison.OrdinalIgnoreCase))
+                            (nm.Contains("address and search bar", StringComparison.OrdinalIgnoreCase) ||
+                             nm.Contains("search tabs", StringComparison.OrdinalIgnoreCase) ||
+                             nm.Contains("tab search", StringComparison.OrdinalIgnoreCase)))
                             continue;
 
                         var r = el.Current.BoundingRectangle;

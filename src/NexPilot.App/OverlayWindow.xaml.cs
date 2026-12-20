@@ -26,6 +26,8 @@ public partial class OverlayWindow : Window
     public event Action? MicClicked;
     public event Action? StopClicked;
     public event Action? HideRequested;
+    public event Action? SettingsRequested;
+    public event Action? QuitRequested;
     public event Action<string>? ConfirmSendClicked;
     public event Action? CancelDraftClicked;
 
@@ -109,7 +111,12 @@ public partial class OverlayWindow : Window
         Show();
         Activate();
         _keepTypingBarOpen = true;
-        SetState(AssistantState.Ready, _alwaysListening ? "Voice still listening — type here or Esc to hide" : "");
+        ReadyBar.BeginAnimation(OpacityProperty, null);
+        ReadyBar.Opacity = 1;
+        ReadyBar.Visibility = Visibility.Visible;
+        ListeningPill.Visibility = Visibility.Collapsed;
+        StatusPill.Visibility = Visibility.Collapsed;
+        NotePill.Visibility = Visibility.Collapsed;
         Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
         {
             CommandBox.Focus();
@@ -160,15 +167,16 @@ public partial class OverlayWindow : Window
             _state = state;
             _autoResetTimer.Stop();
 
-            bool showReady = state == AssistantState.Ready || (_keepTypingBarOpen && state == AssistantState.Listening);
-            bool showListening = state == AssistantState.Listening && !_keepTypingBarOpen;
-            bool showPill = !showReady && !showListening;
+            // Orb-ONLY voice-first UI: never show text output pills/status bars unless the user
+            // explicitly opened the typing bar (or an Email Review confirmation card is pending).
+            CrossFade(ReadyBar, _keepTypingBarOpen);
+            ListeningPill.Visibility = Visibility.Collapsed;
+            StatusPill.Visibility = Visibility.Collapsed;
+            NotePill.Visibility = Visibility.Collapsed;
 
-            CrossFade(ReadyBar, showReady);
-            CrossFade(ListeningPill, showListening);
-            CrossFade(StatusPill, showPill);
-
-            if (state == AssistantState.Listening || _alwaysListening && state is AssistantState.Done or AssistantState.Thinking or AssistantState.Opening or AssistantState.Typing or AssistantState.Scrolling)
+            bool animateOrb = state is AssistantState.Listening or AssistantState.Opening or AssistantState.Thinking or AssistantState.Typing or AssistantState.Scrolling or AssistantState.Error
+                              || (_alwaysListening && state == AssistantState.Done);
+            if (animateOrb)
             {
                 _waveTimer.Start();
             }
@@ -177,46 +185,32 @@ public partial class OverlayWindow : Window
                 _waveTimer.Stop();
                 OuterRing.Opacity = 0;
                 InnerRing.Opacity = 0;
+                OrbScale.ScaleX = OrbScale.ScaleY = 1.0;
+                OuterRing.Stroke = new SolidColorBrush(Color.FromArgb(0x66, 0x38, 0xBD, 0xF8));
+                InnerRing.Stroke = new SolidColorBrush(Color.FromArgb(0xAA, 0x38, 0xBD, 0xF8));
+                InnerRing.Fill = new SolidColorBrush(Color.FromArgb(0x1E, 0x7D, 0xD3, 0xFC));
             }
 
-            if (showPill)
+            if (state == AssistantState.Error)
             {
-                StatusText.Text = state switch
-                {
-                    AssistantState.Opening => string.IsNullOrWhiteSpace(message) ? "Opening" : message,
-                    AssistantState.Thinking => "Thinking",
-                    AssistantState.Typing => "Typing",
-                    AssistantState.Scrolling => "Scrolling",
-                    AssistantState.WaitingConfirmation => "Waiting for confirmation",
-                    AssistantState.Done => "Done",
-                    AssistantState.Interrupted => "Interrupted",
-                    AssistantState.Error => "Error",
-                    _ => message
-                };
+                // Brief soft coral ring cue on error (details are spoken aloud, never dumped as text)
+                OuterRing.Stroke = new SolidColorBrush(Color.FromArgb(0x99, 0xEF, 0x44, 0x44));
+                InnerRing.Stroke = new SolidColorBrush(Color.FromArgb(0xCC, 0xF8, 0x71, 0x71));
+                InnerRing.Fill = new SolidColorBrush(Color.FromArgb(0x22, 0xEF, 0x44, 0x44));
+            }
+            else
+            {
+                OuterRing.Stroke = new SolidColorBrush(Color.FromArgb(0x66, 0x38, 0xBD, 0xF8));
+                InnerRing.Stroke = new SolidColorBrush(Color.FromArgb(0xAA, 0x38, 0xBD, 0xF8));
+                InnerRing.Fill = new SolidColorBrush(Color.FromArgb(0x1E, 0x7D, 0xD3, 0xFC));
             }
 
             if (state != AssistantState.WaitingConfirmation)
                 ReviewCard.Visibility = Visibility.Collapsed;
 
-            bool showNote = !string.IsNullOrWhiteSpace(message) && state is AssistantState.Ready or AssistantState.Done or AssistantState.Interrupted or AssistantState.Error or AssistantState.Thinking or AssistantState.Scrolling;
-            if (showNote && !(state == AssistantState.Ready && message == ""))
-            {
-                NoteText.Text = message;
-                NoteText.Foreground = state == AssistantState.Error
-                    ? new SolidColorBrush(Color.FromRgb(185, 28, 28))
-                    : state == AssistantState.Done
-                        ? new SolidColorBrush(Color.FromRgb(21, 128, 61))
-                        : new SolidColorBrush(Color.FromRgb(51, 65, 85));
-                NotePill.Visibility = Visibility.Visible;
-            }
-            else
-            {
-                NotePill.Visibility = Visibility.Collapsed;
-            }
-
             if (state is AssistantState.Done or AssistantState.Interrupted or AssistantState.Error)
             {
-                _autoResetTimer.Interval = state == AssistantState.Error ? TimeSpan.FromSeconds(5.0) : TimeSpan.FromSeconds(2.2);
+                _autoResetTimer.Interval = state == AssistantState.Error ? TimeSpan.FromSeconds(2.6) : TimeSpan.FromSeconds(1.8);
                 _autoResetTimer.Start();
             }
         });
@@ -265,24 +259,34 @@ public partial class OverlayWindow : Window
 
     private void WaveTimer_Tick(object? sender, EventArgs e)
     {
-        _wavePhase += 0.25;
+        _wavePhase += 0.16;
         float lv = _micLevel;
+        double breathe = Math.Sin(_wavePhase) * 0.5 + 0.5; // 0..1 smooth wave
 
-        // Concentric cyan rings driven by REAL mic level (02-Listening.png)
-        InnerRing.Opacity = _reducedMotion ? 0.55 : 0.45 + lv * 0.45;
-        OuterRing.Opacity = _reducedMotion ? 0.30 : 0.20 + lv * 0.40;
-        double s1 = _reducedMotion ? 1.0 : 0.92 + lv * 0.24;
-        double s2 = _reducedMotion ? 1.0 : 0.90 + lv * 0.38;
+        if (_reducedMotion)
+        {
+            OrbScale.ScaleX = OrbScale.ScaleY = 1.0;
+            InnerRing.Opacity = 0.55;
+            OuterRing.Opacity = 0.28;
+            return;
+        }
+
+        // Real breathing/pulsing Orb animation (shrinks & grows gently, boosted by live mic volume!)
+        double orbTargetScale = _state switch
+        {
+            AssistantState.Listening => 0.94 + breathe * 0.08 + lv * 0.16,
+            AssistantState.Error => 0.96 + breathe * 0.08,
+            _ => 0.96 + breathe * 0.09 // Working / Thinking / Typing / Scrolling
+        };
+        OrbScale.ScaleX = OrbScale.ScaleY = Math.Clamp(orbTargetScale, 0.92, 1.18);
+
+        // Two delicate concentric cyan rings synced with the Orb pulse
+        InnerRing.Opacity = _state == AssistantState.Listening ? 0.38 + breathe * 0.18 + lv * 0.38 : 0.42 + breathe * 0.22;
+        OuterRing.Opacity = _state == AssistantState.Listening ? 0.16 + breathe * 0.14 + lv * 0.34 : 0.18 + breathe * 0.16;
+        double s1 = 0.92 + breathe * 0.10 + lv * 0.24;
+        double s2 = 0.90 + breathe * 0.16 + lv * 0.38;
         InnerRingScale.ScaleX = InnerRingScale.ScaleY = s1;
         OuterRingScale.ScaleX = OuterRingScale.ScaleY = s2;
-
-        // 5 blue waveform bars driven by measured mic level
-        double baseAmp = 4 + lv * 14;
-        Wave1.Height = Math.Clamp(baseAmp * (0.45 + 0.35 * Math.Abs(Math.Sin(_wavePhase))), 4, 18);
-        Wave2.Height = Math.Clamp(baseAmp * (0.75 + 0.30 * Math.Abs(Math.Sin(_wavePhase + 0.9))), 5, 19);
-        Wave3.Height = Math.Clamp(baseAmp * (0.95 + 0.25 * Math.Abs(Math.Sin(_wavePhase + 1.8))), 6, 20);
-        Wave4.Height = Math.Clamp(baseAmp * (0.70 + 0.32 * Math.Abs(Math.Sin(_wavePhase + 2.6))), 5, 19);
-        Wave5.Height = Math.Clamp(baseAmp * (0.40 + 0.36 * Math.Abs(Math.Sin(_wavePhase + 3.4))), 4, 18);
     }
 
     private void CommandBox_TextChanged(object sender, TextChangedEventArgs e)
@@ -344,11 +348,26 @@ public partial class OverlayWindow : Window
     }
     private void StopButton_Click(object sender, RoutedEventArgs e) => StopClicked?.Invoke();
 
+    private void CtxToggleVoice_Click(object sender, RoutedEventArgs e)
+    {
+        _keepTypingBarOpen = false;
+        MicClicked?.Invoke();
+    }
+
+    private void CtxShowTyping_Click(object sender, RoutedEventArgs e) => ShowAndFocusInput();
+    private void CtxSettings_Click(object sender, RoutedEventArgs e) => SettingsRequested?.Invoke();
+    private void CtxQuit_Click(object sender, RoutedEventArgs e) => QuitRequested?.Invoke();
+
     private void CloseButton_Click(object sender, RoutedEventArgs e)
     {
-        StopClicked?.Invoke();
-        HideAndRestoreFocus();
-        HideRequested?.Invoke();
+        _keepTypingBarOpen = false;
+        CrossFade(ReadyBar, false);
+        Win32Interop.SetNonActivating(this, true);
+        if (_previousForegroundWindow != IntPtr.Zero)
+        {
+            Win32Interop.SetForegroundWindow(_previousForegroundWindow);
+            _previousForegroundWindow = IntPtr.Zero;
+        }
     }
 
     private void SendDraft_Click(object sender, RoutedEventArgs e)

@@ -231,17 +231,41 @@ public static partial class CommandParser
         var m6 = Regex.Match(lower, @"^సెర్చ్\s*(?:బార్\s*లో)?\s+(.+?)\s+(?:టైప్\s*చేయి|సెర్చ్\s*చేయి|మార్చు|పెట్టు)$", RegexOptions.IgnoreCase);
         if (m6.Success) return new ActionProposal(id, ActionType.SearchYouTube, generation, Text: Unquote(m6.Groups[1].Value.Trim()), ClearExisting: true, PressEnter: true);
 
+        var m7 = Regex.Match(lower, @"^(?:type|search)\s+(.+?)\s+(?:in|into|on)\s+(?:the\s+)?(?:youtube\s+)?search(?:\s+bar|\s+box)?$", RegexOptions.IgnoreCase);
+        if (m7.Success) return new ActionProposal(id, ActionType.SearchYouTube, generation, Text: Unquote(m7.Groups[1].Value.Trim()), ClearExisting: true, PressEnter: true);
+
         return null;
     }
 
     private static ActionProposal? TryParsePlayVideo(string id, string lower, long generation)
     {
-        if (Regex.IsMatch(lower, @"^play\s+(?:the\s+)?(?:first|top|1st)\s+video$", RegexOptions.IgnoreCase) ||
-            lower.Equals("మొదటి వీడియో ప్లే చేయి", StringComparison.OrdinalIgnoreCase) ||
-            lower.Equals("వీడియో ప్లే చేయి", StringComparison.OrdinalIgnoreCase) ||
+        // Ordinals in English & Telugu ("play first video", "play 5th video", "ఐదో వీడియో ప్లే చేయి", "ఫిఫ్త్ వీడియో ప్లే చేయి")
+        var ordMap = new (string Pattern, string Label)[]
+        {
+            (@"\b(first|1st|one)\b|మొదటి|ఫస్ట్", "the 1st video result on screen (reading left-to-right, top-to-bottom)"),
+            (@"\b(second|2nd|two)\b|రెండో|రెండవ|సెకండ్", "the 2nd video result on screen (reading left-to-right, top-to-bottom)"),
+            (@"\b(third|3rd|three)\b|మూడో|మూడవ|థర్డ్", "the 3rd video result on screen (reading left-to-right, top-to-bottom)"),
+            (@"\b(fourth|4th|four)\b|నాలుగో|నాలుగవ|ఫోర్త్", "the 4th video result on screen (reading left-to-right, top-to-bottom)"),
+            (@"\b(fifth|5th|five)\b|ఐదో|ఐదవ|ఫిఫ్త్", "the 5th video result on screen (reading left-to-right, top-to-bottom)"),
+            (@"\b(sixth|6th|six)\b|ఆరో|ఆరవ|సిక్స్త్", "the 6th video result on screen (reading left-to-right, top-to-bottom)")
+        };
+
+        if (lower.Contains("video", StringComparison.OrdinalIgnoreCase) || lower.Contains("వీడియో", StringComparison.OrdinalIgnoreCase))
+        {
+            if (lower.Contains("play", StringComparison.OrdinalIgnoreCase) || lower.Contains("ప్లే", StringComparison.OrdinalIgnoreCase))
+            {
+                foreach (var (pat, label) in ordMap)
+                {
+                    if (Regex.IsMatch(lower, pat, RegexOptions.IgnoreCase))
+                        return new ActionProposal(id, ActionType.PlayYouTubeVideo, generation, Target: label);
+                }
+            }
+        }
+
+        if (lower.Equals("వీడియో ప్లే చేయి", StringComparison.OrdinalIgnoreCase) ||
             lower.Equals("play video", StringComparison.OrdinalIgnoreCase) ||
             lower.Equals("play the video", StringComparison.OrdinalIgnoreCase))
-            return new ActionProposal(id, ActionType.PlayYouTubeVideo, generation, Target: "the first video result on screen");
+            return new ActionProposal(id, ActionType.PlayYouTubeVideo, generation, Target: "the 1st video result on screen (reading left-to-right, top-to-bottom)");
 
         var p1 = Regex.Match(lower, @"^play\s+(?:the\s+)?video\s+(.+)$", RegexOptions.IgnoreCase);
         if (p1.Success) return new ActionProposal(id, ActionType.PlayYouTubeVideo, generation, Target: Unquote(p1.Groups[1].Value.Trim()));

@@ -36,19 +36,32 @@ public sealed class GeminiClient : IDisposable
         string model,
         string userPrompt,
         string? systemInstruction = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? responseMimeType = null,
+        object? responseSchema = null,
+        int maxOutputTokens = 1024)
     {
         if (string.IsNullOrWhiteSpace(apiKey))
             return new GeminiTextResult(false, "", "Gemini API key is not configured.");
 
         var url = $"https://generativelanguage.googleapis.com/v1beta/models/{Uri.EscapeDataString(model)}:generateContent?key={Uri.EscapeDataString(apiKey.Trim())}";
+        var genConfig = new Dictionary<string, object>
+        {
+            ["maxOutputTokens"] = maxOutputTokens,
+            ["temperature"] = responseMimeType == "application/json" ? 0.0 : 0.2
+        };
+        if (!string.IsNullOrWhiteSpace(responseMimeType))
+            genConfig["responseMimeType"] = responseMimeType;
+        if (responseSchema is not null)
+            genConfig["responseSchema"] = responseSchema;
+
         var payload = new Dictionary<string, object>
         {
             ["contents"] = new[]
             {
                 new { role = "user", parts = new[] { new { text = userPrompt } } }
             },
-            ["generationConfig"] = new { maxOutputTokens = 512, temperature = 0.2 }
+            ["generationConfig"] = genConfig
         };
         if (!string.IsNullOrWhiteSpace(systemInstruction))
         {
@@ -66,6 +79,8 @@ public sealed class GeminiClient : IDisposable
                 return new GeminiTextResult(false, "", safeErr, (int)resp.StatusCode);
             }
             var text = ExtractCandidateText(body);
+            if (string.IsNullOrWhiteSpace(text))
+                return new GeminiTextResult(false, "", "Gemini returned an empty response.", (int)resp.StatusCode);
             return new GeminiTextResult(true, text, HttpStatus: (int)resp.StatusCode);
         }
         catch (TaskCanceledException)
@@ -98,18 +113,33 @@ public sealed class GeminiClient : IDisposable
             If the user speaks in Telugu and asks for an English email, write clean natural English in subject and body.
             If the user dictates a spoken email address (e.g. "v krishna 9299 at gmail dot com" or "v krishna 9299 gmail"), normalize it into the exact address in "to" ONLY if unambiguous; if uncertain or missing and not in the address book, leave "to" empty "". Never invent unrelated addresses.
             """;
-        var res = await GenerateTextAsync(apiKey, model, $"Address book: {contacts}\nInstruction: {instruction}", sys, ct);
+        var emailSchema = new
+        {
+            type = "OBJECT",
+            properties = new
+            {
+                to = new { type = "STRING" },
+                subject = new { type = "STRING" },
+                body = new { type = "STRING" }
+            },
+            required = new[] { "to", "subject", "body" }
+        };
+        var res = await GenerateTextAsync(
+            apiKey,
+            model,
+            $"Address book: {contacts}\nInstruction: {instruction}",
+            sys,
+            ct,
+            responseMimeType: "application/json",
+            responseSchema: emailSchema,
+            maxOutputTokens: 1024);
         if (!res.Ok) return (false, "", "", "", res.Error);
 
         try
         {
-            var json = res.Text.Trim();
-            if (json.StartsWith("```"))
-            {
-                var firstNl = json.IndexOf('\n');
-                var lastFence = json.LastIndexOf("```", StringComparison.Ordinal);
-                if (firstNl > 0 && lastFence > firstNl) json = json[(firstNl + 1)..lastFence].Trim();
-            }
+            var json = ExtractJsonObject(res.Text);
+            if (string.IsNullOrWhiteSpace(json))
+                return (false, "", "", "", "Could not draft email right now.");
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
             return (
@@ -128,8 +158,8 @@ public sealed class GeminiClient : IDisposable
 
     /// <summary>
     /// Multimodal screen understanding via gemini-helium: locates a requested UI target
-    /// (e.g., YouTube search box, first video thumbnail/title, Gmail Compose/Subject/Body)
-    /// and returns normalized coordinates (0.0..1.0) on the screenshot.
+    /// (e.g., YouTube search box, 1st/5th video thumbnail/title, Gmail Compose/Subject/Body)
+    /// using Gemini's native 0..1000 coordinate grid, returning normalized 0.0..1.0 coordinates.
     /// </summary>
     public async Task<VisionTargetResult> FindScreenTargetAsync(
         string apiKey,
@@ -146,14 +176,28 @@ public sealed class GeminiClient : IDisposable
         var url = $"https://generativelanguage.googleapis.com/v1beta/models/{Uri.EscapeDataString(model)}:generateContent?key={Uri.EscapeDataString(apiKey.Trim())}";
         var sys = """
             You inspect a Windows desktop screenshot for NexPilot and locate the exact UI target requested by the user.
-            Return ONLY valid JSON with keys:
+            Count video cards in reading order (left-to-right, top-to-bottom) when asked for "first video", "2nd video", "5th video", etc.
+            Return ONLY JSON with:
               "found": boolean,
-              "x": number between 0.0 and 1.0 (horizontal center of target),
-              "y": number between 0.0 and 1.0 (vertical center of target),
-              "label": short string naming what you found,
+              "x": integer 0..1000 (horizontal center of target, where 0=left edge and 1000=right edge),
+              "y": integer 0..1000 (vertical center of target, where 0=top edge and 1000=bottom edge),
+              "label": short plain name of what you found,
               "isHighRisk": boolean (true ONLY for Send email, Pay, Purchase, Delete permanently, or password input fields)
-            Ignore ads if the user asked for a video result. If not clearly visible, set "found": false.
+            Ignore ads if the user asked for a video result. If not clearly visible, set "found": false and x=0, y=0.
             """;
+        var schema = new
+        {
+            type = "OBJECT",
+            properties = new
+            {
+                found = new { type = "BOOLEAN" },
+                x = new { type = "INTEGER" },
+                y = new { type = "INTEGER" },
+                label = new { type = "STRING" },
+                isHighRisk = new { type = "BOOLEAN" }
+            },
+            required = new[] { "found", "x", "y", "label", "isHighRisk" }
+        };
         var payload = new Dictionary<string, object>
         {
             ["system_instruction"] = new { parts = new[] { new { text = sys } } },
@@ -169,7 +213,13 @@ public sealed class GeminiClient : IDisposable
                     }
                 }
             },
-            ["generationConfig"] = new { maxOutputTokens = 256, temperature = 0.0 }
+            ["generationConfig"] = new Dictionary<string, object>
+            {
+                ["maxOutputTokens"] = 1024,
+                ["temperature"] = 0.0,
+                ["responseMimeType"] = "application/json",
+                ["responseSchema"] = schema
+            }
         };
 
         try
@@ -182,25 +232,26 @@ public sealed class GeminiClient : IDisposable
                 var safeErr = ExtractApiError(body) ?? $"HTTP {(int)resp.StatusCode} {resp.ReasonPhrase}";
                 return new VisionTargetResult(false, false, 0, 0, "", false, safeErr);
             }
-            var text = ExtractCandidateText(body).Trim();
-            if (text.StartsWith("```"))
-            {
-                var firstNl = text.IndexOf('\n');
-                var lastFence = text.LastIndexOf("```", StringComparison.Ordinal);
-                if (firstNl > 0 && lastFence > firstNl) text = text[(firstNl + 1)..lastFence].Trim();
-            }
-            using var doc = JsonDocument.Parse(text);
+            var rawText = ExtractCandidateText(body);
+            var json = ExtractJsonObject(rawText);
+            if (string.IsNullOrWhiteSpace(json))
+                return new VisionTargetResult(false, false, 0, 0, "", false, "I could not read that target on the screen. Please try again.");
+
+            using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
             bool found = root.TryGetProperty("found", out var f) && f.ValueKind == JsonValueKind.True;
-            double x = root.TryGetProperty("x", out var xe) && xe.TryGetDouble(out var xv) ? Math.Clamp(xv, 0.0, 1.0) : 0.0;
-            double y = root.TryGetProperty("y", out var ye) && ye.TryGetDouble(out var yv) ? Math.Clamp(yv, 0.0, 1.0) : 0.0;
+            double rawX = root.TryGetProperty("x", out var xe) && xe.TryGetDouble(out var xv) ? xv : 0.0;
+            double rawY = root.TryGetProperty("y", out var ye) && ye.TryGetDouble(out var yv) ? yv : 0.0;
+            // Support both 0..1000 (preferred) and accidental 0.0..1.0 outputs cleanly
+            double x = rawX > 1.0 ? Math.Clamp(rawX / 1000.0, 0.0, 1.0) : Math.Clamp(rawX, 0.0, 1.0);
+            double y = rawY > 1.0 ? Math.Clamp(rawY / 1000.0, 0.0, 1.0) : Math.Clamp(rawY, 0.0, 1.0);
             string label = root.TryGetProperty("label", out var le) ? le.GetString() ?? "" : "";
             bool risky = root.TryGetProperty("isHighRisk", out var re) && re.ValueKind == JsonValueKind.True;
             return new VisionTargetResult(true, found, x, y, label, risky);
         }
         catch (TaskCanceledException)
         {
-            return new VisionTargetResult(false, false, 0, 0, "", false, "Vision request timed out.");
+            return new VisionTargetResult(false, false, 0, 0, "", false, "Screen vision timed out.");
         }
         catch (Exception ex)
         {
@@ -208,15 +259,36 @@ public sealed class GeminiClient : IDisposable
         }
     }
 
+    public static string ExtractJsonObject(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return "";
+        var text = raw.Trim();
+        if (text.StartsWith("```"))
+        {
+            var firstNl = text.IndexOf('\n');
+            var lastFence = text.LastIndexOf("```", StringComparison.Ordinal);
+            if (firstNl > 0 && lastFence > firstNl) text = text[(firstNl + 1)..lastFence].Trim();
+        }
+        int start = text.IndexOf('{');
+        int end = text.LastIndexOf('}');
+        if (start >= 0 && end > start)
+            return text[start..(end + 1)];
+        return "";
+    }
+
     private static string ExtractCandidateText(string body)
     {
         using var doc = JsonDocument.Parse(body);
         if (!doc.RootElement.TryGetProperty("candidates", out var cands) || cands.GetArrayLength() == 0)
             return "";
-        var parts = cands[0].GetProperty("content").GetProperty("parts");
+        if (!cands[0].TryGetProperty("content", out var content) || !content.TryGetProperty("parts", out var parts))
+            return "";
         var sb = new StringBuilder();
         foreach (var part in parts.EnumerateArray())
         {
+            // Skip hidden reasoning/thought parts so JSON parsing always sees the actual answer!
+            if (part.TryGetProperty("thought", out var th) && th.ValueKind == JsonValueKind.True)
+                continue;
             if (part.TryGetProperty("text", out var t))
                 sb.Append(t.GetString());
         }

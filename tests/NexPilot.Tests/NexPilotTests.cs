@@ -222,16 +222,38 @@ public class NexPilotTests
     }
 
     [Theory]
-    [InlineData("play first video", "the first video result on screen")]
-    [InlineData("మొదటి వీడియో ప్లే చేయి", "the first video result on screen")]
+    [InlineData("play first video", "1st")]
+    [InlineData("మొదటి వీడియో ప్లే చేయి", "1st")]
+    [InlineData("play 5th video", "5th")]
+    [InlineData("ఐదో వీడియో ప్లే చేయి", "5th")]
+    [InlineData("రెండో వీడియో ప్లే చేయి", "2nd")]
     [InlineData("play video telugu news", "telugu news")]
     [InlineData("play coding tutorial on youtube", "coding tutorial")]
-    public void ParsesPlayYouTubeVideoEnglishAndTelugu(string input, string expectedTarget)
+    public void ParsesPlayYouTubeVideoEnglishAndTelugu(string input, string expectedSubstring)
     {
         var p = CommandParser.TryParseLocal(input, 1);
         Assert.NotNull(p);
         Assert.Equal(ActionType.PlayYouTubeVideo, p.Type);
-        Assert.Equal(expectedTarget, p.Target);
+        Assert.Contains(expectedSubstring, p.Target ?? "", StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void ParsesTypeInSearchBarAsSearchYouTube()
+    {
+        var p = CommandParser.TryParseLocal("type python tutorial in search bar", 1);
+        Assert.NotNull(p);
+        Assert.Equal(ActionType.SearchYouTube, p.Type);
+        Assert.Equal("python tutorial", p.Text);
+    }
+
+    [Theory]
+    [InlineData("", "")]
+    [InlineData("   ", "")]
+    [InlineData("```json\n{\"found\":true,\"x\":500,\"y\":400}\n```", "{\"found\":true,\"x\":500,\"y\":400}")]
+    [InlineData("Here is the answer: {\"found\":false,\"x\":0,\"y\":0} done", "{\"found\":false,\"x\":0,\"y\":0}")]
+    public void ExtractJsonObjectHandlesEmptyAndWrappedResponses(string raw, string expected)
+    {
+        Assert.Equal(expected, GeminiClient.ExtractJsonObject(raw));
     }
 
     [Theory]

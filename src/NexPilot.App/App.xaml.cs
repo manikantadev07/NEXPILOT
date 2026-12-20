@@ -20,6 +20,7 @@ public partial class App : System.Windows.Application
     private NexPilotSettings _settings = null!;
     private WindowsCredentialStore _creds = null!;
     private AudioService _audio = null!;
+    private OfflineSpeechService _speech = null!;
     private OverlayWindow _overlay = null!;
     private CueWindow _cue = null!;
     private AssistantController _controller = null!;
@@ -62,14 +63,17 @@ public partial class App : System.Windows.Application
         _settings = _settingsStore.Load();
         _creds = new WindowsCredentialStore();
         _audio = new AudioService();
+        _speech = new OfflineSpeechService();
         _overlay = new OverlayWindow();
         _overlay.SetReducedMotion(_settings.ReducedMotion);
         _cue = new CueWindow();
-        _controller = new AssistantController(_settings, _creds, _audio, _overlay, _cue);
+        _controller = new AssistantController(_settings, _creds, _audio, _speech, _overlay, _cue);
 
         _overlay.CommandSubmitted += async cmd => await _controller.HandleTextCommandAsync(cmd);
         _overlay.MicClicked += async () => await _controller.ToggleVoiceAsync();
         _overlay.StopClicked += () => _controller.StopAll("Stopped");
+        _overlay.SettingsRequested += () => OpenSettings(false);
+        _overlay.QuitRequested += Shutdown;
         _overlay.ConfirmSendClicked += async id => await _controller.Dispatcher.ConfirmSendAsync(id, isFreshUserConsent: true);
         _overlay.CancelDraftClicked += () => _controller.Dispatcher.InvalidatePendingDraft("Email draft cancelled");
 
@@ -77,8 +81,8 @@ public partial class App : System.Windows.Application
         _overlay.Show();
         RegisterHotkeys();
 
-        // Friendly non-blocking voice greeting on launch (local Windows TTS, zero network)
-        _ = Task.Run(() => SpeakGreetingOffline("Hi, tell me what do you want."));
+        // Friendly non-blocking voice greeting on launch (persistent offline Windows TTS)
+        _speech.Speak("Hi, tell me what do you want.");
 
         // Explicit opt-in only: listen on launch ONLY if user enabled it in Settings.
         if (_settings.ListenOnLaunch)

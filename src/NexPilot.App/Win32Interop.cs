@@ -262,7 +262,8 @@ public static class Win32Interop
             case "ctrl+l": SendChord(0x11, 0x4C); return true;
             case "ctrl+f": SendChord(0x11, 0x46); return true;
             case "slash":
-                SendInput(2, [KeyUnicode('/', false), KeyUnicode('/', true)], Marshal.SizeOf<INPUT>());
+                // VK_OEM_2 triggers YouTube's '/' search shortcut reliably in Chromium
+                SendVk(0xBF);
                 return true;
             default:
                 return false;

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using NAudio.Wave;
 
 namespace NexPilot.App;
@@ -11,6 +12,7 @@ public sealed record MicDeviceInfo(int DeviceNumber, string Name);
 /// </summary>
 public sealed class AudioService : IDisposable
 {
+    private readonly object _playLock = new();
     private WaveInEvent? _waveIn;
     private WaveOutEvent? _waveOut;
     private BufferedWaveProvider? _playBuffer;
@@ -90,27 +92,41 @@ public sealed class AudioService : IDisposable
     public void EnqueuePlaybackPcm24k(byte[] pcm24kMono)
     {
         if (_disposed || pcm24kMono.Length == 0) return;
-        try
+        lock (_playLock)
         {
-            if (_waveOut is null || _playBuffer is null)
+            if (_disposed) return;
+            try
             {
-                _playBuffer = new BufferedWaveProvider(new WaveFormat(24000, 16, 1))
+                if (_waveOut is null || _playBuffer is null)
                 {
-                    DiscardOnBufferOverflow = true
-                };
-                _waveOut = new WaveOutEvent();
-                _waveOut.Init(_playBuffer);
-                _waveOut.Play();
+                    _playBuffer = new BufferedWaveProvider(new WaveFormat(24000, 16, 1))
+                    {
+                        DiscardOnBufferOverflow = true,
+                        BufferDuration = TimeSpan.FromSeconds(15)
+                    };
+                    _waveOut = new WaveOutEvent { DesiredLatency = 120 };
+                    _waveOut.Init(_playBuffer);
+                }
+                _playBuffer.AddSamples(pcm24kMono, 0, pcm24kMono.Length);
+                if (_waveOut.PlaybackState != PlaybackState.Playing)
+                    _waveOut.Play();
             }
-            _playBuffer.AddSamples(pcm24kMono, 0, pcm24kMono.Length);
+            catch
+            {
+                try { _waveOut?.Dispose(); } catch { }
+                _waveOut = null;
+                _playBuffer = null;
+            }
         }
-        catch { }
     }
 
     public void StopPlayback()
     {
-        try { _waveOut?.Stop(); } catch { }
-        try { _playBuffer?.ClearBuffer(); } catch { }
+        lock (_playLock)
+        {
+            try { _waveOut?.Stop(); } catch { }
+            try { _playBuffer?.ClearBuffer(); } catch { }
+        }
     }
 
     private void OnDataAvailable(object? sender, WaveInEventArgs e)
@@ -145,7 +161,89 @@ public sealed class AudioService : IDisposable
         _disposed = true;
         StopCapture();
         StopPlayback();
-        _waveOut?.Dispose();
-        _waveOut = null;
+        lock (_playLock)
+        {
+            _waveOut?.Dispose();
+            _waveOut = null;
+        }
+    }
+}
+
+/// <summary>
+/// Persistent low-latency offline Windows TTS queue (System.Speech via hidden PowerShell worker).
+/// Keeps voice-only replies instant with zero network dependency and zero overlapping speech.
+/// </summary>
+public sealed class OfflineSpeechService : IDisposable
+{
+    private readonly object _lock = new();
+    private Process? _proc;
+    private bool _disposed;
+
+    public void Speak(string text)
+    {
+        if (_disposed || string.IsNullOrWhiteSpace(text)) return;
+        var clean = text.Replace("\r", " ").Replace("\n", " ").Trim();
+        if (clean.Length > 320) clean = clean[..320];
+
+        lock (_lock)
+        {
+            if (_disposed) return;
+            try
+            {
+                EnsureWorkerLocked();
+                _proc?.StandardInput.WriteLine(clean);
+                _proc?.StandardInput.Flush();
+            }
+            catch
+            {
+                ResetWorkerLocked();
+            }
+        }
+    }
+
+    public void Stop()
+    {
+        lock (_lock)
+        {
+            ResetWorkerLocked();
+        }
+    }
+
+    private void EnsureWorkerLocked()
+    {
+        if (_proc is { HasExited: false }) return;
+        ResetWorkerLocked();
+        var script =
+            "Add-Type -AssemblyName System.Speech; " +
+            "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; " +
+            "$s.Volume = 100; $s.Rate = 0; " +
+            "while ($null -ne ($line = [Console]::In.ReadLine())) { " +
+            "if ($line.Length -gt 0) { $s.Speak($line) } }";
+        var psi = new ProcessStartInfo("powershell", $"-NoProfile -WindowStyle Hidden -Command \"{script}\"")
+        {
+            CreateNoWindow = true,
+            UseShellExecute = false,
+            RedirectStandardInput = true,
+            StandardInputEncoding = System.Text.Encoding.UTF8
+        };
+        _proc = Process.Start(psi);
+    }
+
+    private void ResetWorkerLocked()
+    {
+        try
+        {
+            if (_proc is { HasExited: false })
+                _proc.Kill(entireProcessTree: true);
+        }
+        catch { }
+        try { _proc?.Dispose(); } catch { }
+        _proc = null;
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        lock (_lock) ResetWorkerLocked();
     }
 }
