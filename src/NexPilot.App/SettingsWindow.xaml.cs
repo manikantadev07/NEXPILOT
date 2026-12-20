@@ -39,6 +39,7 @@ public partial class SettingsWindow : Window
         GmailVisible.IsChecked = settings.GmailMode != "api";
         GmailApi.IsChecked = settings.GmailMode == "api";
         OAuthClientIdBox.Text = settings.GmailOAuthClientId ?? "";
+        ProxyUrlBox.Text = string.IsNullOrWhiteSpace(settings.ProxyUrl) ? "https://nexpilot-proxy.vercel.app" : settings.ProxyUrl;
         AddressBookBox.Text = string.Join(Environment.NewLine, settings.AddressBook.Select(kv => $"{kv.Key} = {kv.Value}"));
 
         RenderKeycaps(VoiceKeycaps, settings.VoiceShortcut);
@@ -55,8 +56,9 @@ public partial class SettingsWindow : Window
         HealthMic.Foreground = devices.Count > 0 ? Brushes.Green : Brushes.DarkRed;
 
         bool hasGemini = !string.IsNullOrWhiteSpace(_creds.Read(WindowsCredentialStore.GeminiTarget));
-        HealthText.Text = hasGemini ? "Gemini Text: Key saved" : "Gemini Text: Missing key";
-        HealthLive.Text = hasGemini ? "Live Audio: Key saved" : "Live Audio: Missing key";
+        bool hasProxy = GeminiClient.IsValidProxyUrl(settings.ProxyUrl) && !string.IsNullOrWhiteSpace(_creds.Read(WindowsCredentialStore.ProxyTokenTarget));
+        HealthText.Text = hasGemini ? "Gemini Text: Key saved" : hasProxy ? "Gemini Text: Proxy saved" : "Gemini Text: Missing key";
+        HealthLive.Text = hasGemini ? "Live Audio: Key saved" : hasProxy ? "Live Audio: Proxy saved" : "Live Audio: Missing key";
         HealthGmail.Text = settings.GmailMode == "api"
             ? (_gmail.HasStoredToken ? "Gmail API: Connected" : "Gmail API: Not connected")
             : "Gmail: Visible mode";
@@ -182,9 +184,68 @@ public partial class SettingsWindow : Window
     {
         _creds.Delete(WindowsCredentialStore.GeminiTarget);
         GeminiKeyBox.Clear();
-        HealthText.Text = "Gemini Text: Missing key";
-        HealthLive.Text = "Live Audio: Missing key";
+        bool hasProxy = GeminiClient.IsValidProxyUrl(_settings.ProxyUrl) && !string.IsNullOrWhiteSpace(_creds.Read(WindowsCredentialStore.ProxyTokenTarget));
+        HealthText.Text = hasProxy ? "Gemini Text: Proxy saved" : "Gemini Text: Missing key";
+        HealthLive.Text = hasProxy ? "Live Audio: Proxy saved" : "Live Audio: Missing key";
         GeminiStatusText.Text = "Gemini API key removed from Credential Manager.";
+    }
+
+    private void SaveProxy_Click(object sender, RoutedEventArgs e)
+    {
+        var url = ProxyUrlBox.Text.Trim().TrimEnd('/');
+        var tok = ProxyTokenBox.Password.Trim();
+        if (!GeminiClient.IsValidProxyUrl(url))
+        {
+            ProxyStatusText.Text = "Enter a valid https:// proxy URL first.";
+            return;
+        }
+        _settings.ProxyUrl = url;
+        if (!string.IsNullOrEmpty(tok))
+        {
+            _creds.Write(WindowsCredentialStore.ProxyTokenTarget, tok);
+            ProxyTokenBox.Clear();
+        }
+        bool hasToken = !string.IsNullOrWhiteSpace(_creds.Read(WindowsCredentialStore.ProxyTokenTarget));
+        HealthText.Text = hasToken ? "Gemini Text: Proxy saved" : HealthText.Text;
+        HealthLive.Text = hasToken ? "Live Audio: Proxy saved" : HealthLive.Text;
+        ProxyStatusText.Text = hasToken
+            ? "Proxy URL saved and token stored securely in Windows Credential Manager (NexPilot/ProxyToken)."
+            : "Proxy URL saved. Enter and save your proxy token too.";
+    }
+
+    private async void TestProxy_Click(object sender, RoutedEventArgs e)
+    {
+        var url = ProxyUrlBox.Text.Trim().TrimEnd('/');
+        var tok = string.IsNullOrWhiteSpace(ProxyTokenBox.Password)
+            ? _creds.Read(WindowsCredentialStore.ProxyTokenTarget)
+            : ProxyTokenBox.Password.Trim();
+        if (!GeminiClient.IsValidProxyUrl(url) || string.IsNullOrWhiteSpace(tok))
+        {
+            ProxyStatusText.Text = "Enter proxy URL and token first.";
+            return;
+        }
+        ProxyStatusText.Text = "Testing proxy connection...";
+        var res = await _gemini.TestProxyHealthAsync(url, tok);
+        if (res.Ok)
+        {
+            HealthText.Text = "Gemini Text: Proxy Ready";
+            HealthText.Foreground = Brushes.Green;
+            ProxyStatusText.Text = $"Connected via proxy: {res.Text.Trim()}";
+        }
+        else
+        {
+            HealthText.Text = "Gemini Text: Proxy Failed";
+            HealthText.Foreground = Brushes.DarkRed;
+            ProxyStatusText.Text = $"Failed: {res.Error}";
+        }
+    }
+
+    private void ForgetProxy_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.ProxyUrl = "";
+        _creds.Delete(WindowsCredentialStore.ProxyTokenTarget);
+        ProxyTokenBox.Clear();
+        ProxyStatusText.Text = "Proxy URL and token removed.";
     }
 
     private void TestMic_Click(object sender, RoutedEventArgs e)
@@ -250,6 +311,7 @@ public partial class SettingsWindow : Window
         _settings.PreferredBrowser = BrowserEdge.IsChecked == true ? "edge" : "chrome";
         _settings.GmailMode = GmailApi.IsChecked == true ? "api" : "visible";
         _settings.GmailOAuthClientId = OAuthClientIdBox.Text.Trim();
+        _settings.ProxyUrl = ProxyUrlBox.Text.Trim().TrimEnd('/');
         _settings.SelectedMicDevice = MicCombo.SelectedItem as string;
 
         var ab = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);

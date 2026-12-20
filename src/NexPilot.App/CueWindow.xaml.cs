@@ -29,6 +29,30 @@ public partial class CueWindow : Window
         Win32Interop.ApplyOverlayWindowStyles(this, clickThrough: true, nonActivating: true);
     }
 
+    private Rect ToDips(Rect physicalBounds)
+    {
+        try
+        {
+            var src = PresentationSource.FromVisual(this);
+            if (src?.CompositionTarget is not null)
+            {
+                var m = src.CompositionTarget.TransformFromDevice;
+                var tl = m.Transform(new System.Windows.Point(physicalBounds.Left, physicalBounds.Top));
+                var br = m.Transform(new System.Windows.Point(physicalBounds.Right, physicalBounds.Bottom));
+                return new Rect(tl, br);
+            }
+            var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(this);
+            if (dpi.DpiScaleX > 0 && dpi.DpiScaleY > 0)
+                return new Rect(
+                    physicalBounds.Left / dpi.DpiScaleX,
+                    physicalBounds.Top / dpi.DpiScaleY,
+                    physicalBounds.Width / dpi.DpiScaleX,
+                    physicalBounds.Height / dpi.DpiScaleY);
+        }
+        catch { }
+        return physicalBounds;
+    }
+
     public void ShowPointerAt(Rect? targetBounds)
     {
         Dispatcher.Invoke(() =>
@@ -38,7 +62,7 @@ public partial class CueWindow : Window
                 HideAll();
                 return;
             }
-            var r = targetBounds.Value;
+            var r = ToDips(targetBounds.Value);
             // Position near the target/caret bottom-right without covering text
             Width = 54;
             Height = 54;
@@ -58,11 +82,12 @@ public partial class CueWindow : Window
     {
         Dispatcher.Invoke(() =>
         {
+            var r = ToDips(targetBounds);
             double pad = 8;
-            Width = Math.Max(48, targetBounds.Width + pad * 2);
-            Height = Math.Max(48, targetBounds.Height + pad * 2);
-            Left = Math.Max(0, targetBounds.Left - pad);
-            Top = Math.Max(0, targetBounds.Top - pad);
+            Width = Math.Max(48, r.Width + pad * 2);
+            Height = Math.Max(48, r.Height + pad * 2);
+            Left = Math.Max(0, r.Left - pad);
+            Top = Math.Max(0, r.Top - pad);
             PointerCue.Visibility = Visibility.Collapsed;
             TargetOutline.Margin = new Thickness(pad - 2);
             TargetOutline.Visibility = Visibility.Visible;

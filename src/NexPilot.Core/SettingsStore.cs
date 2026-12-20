@@ -78,6 +78,7 @@ public sealed class SettingsStore
             target.ConfirmationTimeoutSeconds = loaded.ConfirmationTimeoutSeconds;
             target.PrivacyConsentAccepted = loaded.PrivacyConsentAccepted;
             target.GmailOAuthClientId = loaded.GmailOAuthClientId;
+            if (loaded.ProxyUrl is not null) target.ProxyUrl = loaded.ProxyUrl.Trim();
             if (loaded.AddressBook is not null)
             {
                 foreach (var (k, v) in loaded.AddressBook)

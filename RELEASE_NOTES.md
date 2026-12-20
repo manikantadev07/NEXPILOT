@@ -10,14 +10,14 @@
 ## Download
 
 - **Installer:** [NexPilot-Setup.exe](https://github.com/manikantadev07/NexPilot/releases/latest/download/NexPilot-Setup.exe)
-- **File Size:** `290,420,908` bytes (`276.97 MiB` / `290.42 MB`)
+- **File Size:** `127,911,990` bytes (`121.99 MiB` / `127.91 MB`, compressed self-contained single-file)
 - **Code Signature:** `NotSigned` (unsigned personal release)
 - **SHA-256 Checksum (`NexPilot-Setup.exe`):**
   ```
-  D8507B8A85917E78C31DEC775883B3218B19E4B91A7DFB42F4D600F5844DE90B
+  A818354C8D99953CD29015F23FDBDFD021616E4E6E1F0D7618C15DB33E139DC7
   ```
 
-*(The embedded standalone app `NexPilot.exe` is `174,123,374` bytes, SHA-256: `73DEAA9983AF5B7450905EF67E1CF4AF7DEE846BBAA3A1B28C658528BACE19BF`.)*
+*(The embedded standalone app `NexPilot.exe` is `76,058,557` bytes, SHA-256: `7DB719DD5548EA80A329E9081C01D47E802AE29AE54133C6B00A4691722FB5E1`.)*
 
 Verify your download in PowerShell before running:
 
@@ -58,4 +58,12 @@ Get-FileHash "$env:USERPROFILE\Downloads\NexPilot-Setup.exe" -Algorithm SHA256
 - **Full Mouse Arrow & Editing Keyboard Controls:** Smooth pointer movement (`move_mouse`), drag-and-drop (`drag_mouse`), left/double/right click (`click_screen_target`, `double_click_target`, `right_click_target`), and expanded safe editor shortcuts (`ctrl+b`, `ctrl+k`, `ctrl+z`, `ctrl+y`, `ctrl+shift+z`, `ctrl+s`, `f1–f12`, single letters/digits, `alt+tab`) for step-by-step control of apps like VN, Adobe Premiere Pro, CapCut, and browsers.
 - **Brightness, Battery % & Media Folders:** Real laptop display brightness via Windows WMI (`brightness up`, `brightness down`, `set brightness 60`, `బ్రైట్‌నెస్ పెంచు`, `బ్రైట్నెస్ తగ్గించు`), instant battery/charge readout (`battery percentage`, `చార్జ్ ఎంత ఉంది`), and quick folder shortcuts (`Pictures`, `Videos`, `Downloads`, `Documents`).
 - **Expanded Creative App Support:** Instant open aliases for **Canva** (`canva.com`), **Photopea** (`photopea.com`), **Adobe Photoshop**, **VN**, **Adobe Premiere Pro**, **CapCut**, **DaVinci Resolve**, **Blender**, and **Unity Hub** (plus smooth mouse gliding, drag-and-drop, left/double/right click, and safe editor shortcuts).
-- **Verification:** `60/60` unit tests pass (`dotnet test`) and all three projects (`NexPilot.Core`, `NexPilot.App`, `NexPilot.Installer`) publish with **0 warnings and 0 errors** for `win-x64`. End-to-end live voice/vision checks depend on each user's microphone, display driver (for WMI brightness), Chrome profile state, and Gemini API key.
+- **Optional Secure Proxy Mode (`nexpilot-proxy`):** Users can either enter their own Gemini API key (BYOK) **or** configure a **Proxy URL** + **Proxy Token** (stored in Windows Credential Manager under `NexPilot/ProxyToken`) so the master `GEMINI_API_KEY` stays safely server-side. Supports live voice via short-lived ephemeral tokens (`BidiGenerateContentConstrained`), vision, email drafting, and text Q&A.
+- **Microsoft Store Alias:** Added `Open Microsoft Store` / `మైక్రోసాఫ్ట్ స్టోర్ ఓపెన్ చేయి` (`ms-windows-store:`) — free app `Get` / `Install` buttons can be clicked by user request, while paid purchases / payment / UAC prompts remain protected for manual confirmation.
+- **Smooth Visible Mouse Glide, Button Clicking & Browser Tab Switching (v7):**
+  - Replaced silent UIA `InvokePattern` / teleporting clicks with smooth ease-out cubic Windows mouse cursor movement (`~200ms`, real `MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK` events + `55ms` hover settle) so Chromium, YouTube, Unity, Unreal Engine, and editors receive genuine hover & click events.
+  - Fixed DPI coordinate conversion in `CueWindow` (physical pixels → WPF DIPs) so the blue highlight outline & click ripple land accurately on 125%/150% Windows displays.
+  - Upgraded UIA button ranking to prefer interactive controls and prevent collisions (`Like` skips `Dislike`/`Unlike`; `Subscribe` skips `Subscribed`/`Subscriptions`), and routed all `click_named_control` commands through ranked UIA → sharper `1280px` (`q=82`) Vision fallback → one-shot scroll-and-retry for YouTube below-the-fold buttons (`Like`, `Dislike`, `Subscribe`, `Share`, `Skip Ad`, `Fullscreen`).
+  - Added `switch_tab` (`next`, `prev`, `1..9`, or tab name in English & Telugu) so the mouse arrow smoothly moves to Chrome/Edge tabs and clicks them (with Vision & `ctrl+tab` / `ctrl+shift+tab` / `ctrl+1..9` fallbacks).
+  - Added FIFO sequential `_toolQueue` so multi-step Gemini Live tool chains execute strictly in order with zero cursor/keyboard races, plus `Unreal Engine` (`ue5`, `అన్రియల్ ఇంజిన్`) alias and expanded safe 3D/editor shortcuts (`ctrl+d`, `ctrl+g`, `ctrl+r`, `ctrl+space`, `shift+a`, `shift+d`, `alt+a`, `alt+enter`, `ctrl+shift+s`, `ctrl+shift+t`).
+- **Verification:** `75/75` unit tests pass (`dotnet test`) and all three projects (`NexPilot.Core`, `NexPilot.App`, `NexPilot.Installer`) publish with **0 warnings and 0 errors** for `win-x64`. End-to-end live voice/vision checks depend on each user's microphone, display driver (for WMI brightness), Chrome profile state, and Gemini API key / proxy configuration.

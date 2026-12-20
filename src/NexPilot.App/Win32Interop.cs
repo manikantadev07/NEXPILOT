@@ -25,12 +25,19 @@ public static class Win32Interop
 
     private const uint INPUT_MOUSE = 0;
     private const uint INPUT_KEYBOARD = 1;
+    private const uint MOUSEEVENTF_MOVE = 0x0001;
     private const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
     private const uint MOUSEEVENTF_LEFTUP = 0x0004;
     private const uint MOUSEEVENTF_RIGHTDOWN = 0x0008;
     private const uint MOUSEEVENTF_RIGHTUP = 0x0010;
     private const uint MOUSEEVENTF_WHEEL = 0x0800;
     private const uint MOUSEEVENTF_HWHEEL = 0x1000;
+    private const uint MOUSEEVENTF_VIRTUALDESK = 0x4000;
+    private const uint MOUSEEVENTF_ABSOLUTE = 0x8000;
+    private const int SM_XVIRTUALSCREEN = 76;
+    private const int SM_YVIRTUALSCREEN = 77;
+    private const int SM_CXVIRTUALSCREEN = 78;
+    private const int SM_CYVIRTUALSCREEN = 79;
     private const int SW_RESTORE = 9;
     private const uint KEYEVENTF_KEYUP = 0x0002;
     private const uint KEYEVENTF_UNICODE = 0x0004;
@@ -182,6 +189,9 @@ public static class Win32Interop
     [DllImport("user32.dll")]
     public static extern bool SetCursorPos(int X, int Y);
 
+    [DllImport("user32.dll")]
+    private static extern int GetSystemMetrics(int nIndex);
+
     [DllImport("user32.dll", SetLastError = true)]
     private static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
 
@@ -284,9 +294,35 @@ public static class Win32Interop
         SendInput(1, [inp], Marshal.SizeOf<INPUT>());
     }
 
+    public static void SendMouseMoveAbsolute(int screenX, int screenY)
+    {
+        int vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
+        int vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        int vw = Math.Max(1, GetSystemMetrics(SM_CXVIRTUALSCREEN));
+        int vh = Math.Max(1, GetSystemMetrics(SM_CYVIRTUALSCREEN));
+        int dx = (int)Math.Clamp(Math.Round((screenX - vx) * 65535.0 / Math.Max(1, vw - 1)), 0, 65535);
+        int dy = (int)Math.Clamp(Math.Round((screenY - vy) * 65535.0 / Math.Max(1, vh - 1)), 0, 65535);
+        var inp = new INPUT
+        {
+            type = INPUT_MOUSE,
+            u = new InputUnion
+            {
+                mi = new MOUSEINPUT
+                {
+                    dx = dx,
+                    dy = dy,
+                    dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
+                    dwExtraInfo = OurTag
+                }
+            }
+        };
+        SendInput(1, [inp], Marshal.SizeOf<INPUT>());
+        SetCursorPos(screenX, screenY);
+    }
+
     public static void ClickAtScreenPoint(int screenX, int screenY, string button = "left")
     {
-        SetCursorPos(screenX, screenY);
+        SendMouseMoveAbsolute(screenX, screenY);
         if (button == "right")
         {
             SendInput(2, [
@@ -303,27 +339,44 @@ public static class Win32Interop
             SendInput(2, [down, up], Marshal.SizeOf<INPUT>());
     }
 
-    public static async Task MoveMouseSmoothAsync(int targetX, int targetY, CancellationToken ct, int steps = 8)
+    /// <summary>
+    /// Smoothly glides the real Windows mouse arrow using ease-out cubic interpolation
+    /// and dispatches real MOUSEEVENTF_MOVE events so Chromium/YouTube/Unity/Unreal
+    /// fire hover states and wake hidden controls.
+    /// </summary>
+    public static async Task MoveMouseSmoothAsync(int targetX, int targetY, CancellationToken ct, int steps = 18, int stepDelayMs = 11)
     {
         if (!GetCursorPos(out var start))
         {
-            SetCursorPos(targetX, targetY);
+            SendMouseMoveAbsolute(targetX, targetY);
             return;
         }
-        for (int i = 1; i <= steps; i++)
+        int dx = targetX - start.X;
+        int dy = targetY - start.Y;
+        if (Math.Abs(dx) < 3 && Math.Abs(dy) < 3)
+        {
+            SendMouseMoveAbsolute(targetX, targetY);
+            return;
+        }
+        int safeSteps = Math.Clamp(steps, 4, 40);
+        for (int i = 1; i <= safeSteps; i++)
         {
             ct.ThrowIfCancellationRequested();
-            double t = (double)i / steps;
-            SetCursorPos((int)Math.Round(start.X + (targetX - start.X) * t),
-                         (int)Math.Round(start.Y + (targetY - start.Y) * t));
-            await Task.Delay(8, ct);
+            double t = (double)i / safeSteps;
+            // Smooth ease-out cubic curve (fast start, gentle accurate landing)
+            double eased = 1.0 - Math.Pow(1.0 - t, 3.0);
+            int cx = (int)Math.Round(start.X + dx * eased);
+            int cy = (int)Math.Round(start.Y + dy * eased);
+            SendMouseMoveAbsolute(cx, cy);
+            if (stepDelayMs > 0)
+                await Task.Delay(stepDelayMs, ct);
         }
     }
 
-    public static async Task DragMouseSmoothAsync(int startX, int startY, int endX, int endY, CancellationToken ct, int steps = 12)
+    public static async Task DragMouseSmoothAsync(int startX, int startY, int endX, int endY, CancellationToken ct, int steps = 18)
     {
-        SetCursorPos(startX, startY);
-        await Task.Delay(25, ct);
+        await MoveMouseSmoothAsync(startX, startY, ct, steps: 12, stepDelayMs: 9);
+        await Task.Delay(35, ct);
         SendInput(1, [new INPUT { type = INPUT_MOUSE, u = new InputUnion { mi = new MOUSEINPUT { dwFlags = MOUSEEVENTF_LEFTDOWN, dwExtraInfo = OurTag } } }], Marshal.SizeOf<INPUT>());
         try
         {
@@ -331,9 +384,10 @@ public static class Win32Interop
             {
                 ct.ThrowIfCancellationRequested();
                 double t = (double)i / steps;
-                SetCursorPos((int)Math.Round(startX + (endX - startX) * t),
-                             (int)Math.Round(startY + (endY - startY) * t));
-                await Task.Delay(12, ct);
+                double eased = 1.0 - Math.Pow(1.0 - t, 3.0);
+                SendMouseMoveAbsolute((int)Math.Round(startX + (endX - startX) * eased),
+                                      (int)Math.Round(startY + (endY - startY) * eased));
+                await Task.Delay(10, ct);
             }
         }
         finally
@@ -405,14 +459,17 @@ public static class Win32Interop
             case "ctrl+a": SendChord(0x11, 0x41); return true;
             case "ctrl+b": SendChord(0x11, 0x42); return true;
             case "ctrl+c": SendChord(0x11, 0x43); return true;
+            case "ctrl+d": SendChord(0x11, 0x44); return true;
             case "ctrl+e": SendChord(0x11, 0x45); return true;
             case "ctrl+f": SendChord(0x11, 0x46); return true;
+            case "ctrl+g": SendChord(0x11, 0x47); return true;
             case "ctrl+i": SendChord(0x11, 0x49); return true;
             case "ctrl+k": SendChord(0x11, 0x4B); return true;
             case "ctrl+l": SendChord(0x11, 0x4C); return true;
             case "ctrl+n": SendChord(0x11, 0x4E); return true;
             case "ctrl+o": SendChord(0x11, 0x4F); return true;
             case "ctrl+p": SendChord(0x11, 0x50); return true;
+            case "ctrl+r": SendChord(0x11, 0x52); return true;
             case "ctrl+s": SendChord(0x11, 0x53); return true;
             case "ctrl+t": SendChord(0x11, 0x54); return true;
             case "ctrl+u": SendChord(0x11, 0x55); return true;
@@ -422,9 +479,27 @@ public static class Win32Interop
             case "ctrl+y": SendChord(0x11, 0x59); return true;
             case "ctrl+z": SendChord(0x11, 0x5A); return true;
             case "ctrl+shift+z": SendChord(0x11, 0x5A, withShift: true); return true;
+            case "ctrl+shift+s": SendChord(0x11, 0x53, withShift: true); return true;
+            case "ctrl+shift+t": SendChord(0x11, 0x54, withShift: true); return true;
+            case "ctrl+tab": SendChord(0x11, 0x09); return true;
+            case "ctrl+shift+tab": SendChord(0x11, 0x09, withShift: true); return true;
+            case "ctrl+space": SendChord(0x11, 0x20); return true;
             case "ctrl+plus": SendChord(0x11, 0xBB); return true;
             case "ctrl+minus": SendChord(0x11, 0xBD); return true;
             case "ctrl+0": SendChord(0x11, 0x30); return true;
+            case "ctrl+1": SendChord(0x11, 0x31); return true;
+            case "ctrl+2": SendChord(0x11, 0x32); return true;
+            case "ctrl+3": SendChord(0x11, 0x33); return true;
+            case "ctrl+4": SendChord(0x11, 0x34); return true;
+            case "ctrl+5": SendChord(0x11, 0x35); return true;
+            case "ctrl+6": SendChord(0x11, 0x36); return true;
+            case "ctrl+7": SendChord(0x11, 0x37); return true;
+            case "ctrl+8": SendChord(0x11, 0x38); return true;
+            case "ctrl+9": SendChord(0x11, 0x39); return true;
+            case "shift+a": SendChord(0x10, 0x41); return true;
+            case "shift+d": SendChord(0x10, 0x44); return true;
+            case "alt+a": SendChord(0x12, 0x41); return true;
+            case "alt+enter": SendChord(0x12, 0x0D); return true;
             case "alt+tab": SendChord(0x12, 0x09); return true;
             case "alt+left": SendChord(0x12, 0x25); return true;
             case "alt+right": SendChord(0x12, 0x27); return true;

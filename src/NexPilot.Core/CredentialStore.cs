@@ -18,6 +18,7 @@ public interface ICredentialStore
 public sealed class WindowsCredentialStore : ICredentialStore
 {
     public const string GeminiTarget = "NexPilot/Gemini";
+    public const string ProxyTokenTarget = "NexPilot/ProxyToken";
     public const string GmailTokenTarget = "NexPilot/GmailOAuth";
     public const string GmailClientSecretTarget = "NexPilot/GmailClientSecret";
 

@@ -20,7 +20,8 @@ public sealed class AppDiscovery
         ("Pictures", Environment.GetFolderPath(Environment.SpecialFolder.MyPictures)),
         ("Videos", Environment.GetFolderPath(Environment.SpecialFolder.MyVideos)),
         ("Downloads", System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads")),
-        ("Documents", Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments))
+        ("Documents", Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments)),
+        ("Microsoft Store", "ms-windows-store:")
     ];
 
     public IReadOnlyList<InstalledAppEntry> GetInstalledApps(bool forceRefresh = false)
@@ -99,6 +100,8 @@ public sealed class AppDiscovery
             return apps.FirstOrDefault(a => a.Name.Equals("chrome", StringComparison.OrdinalIgnoreCase) || a.Name.Contains("Chrome", StringComparison.OrdinalIgnoreCase));
         if (canonical.Equals("Microsoft Edge", StringComparison.OrdinalIgnoreCase))
             return apps.FirstOrDefault(a => a.Name.Equals("msedge", StringComparison.OrdinalIgnoreCase) || a.Name.Contains("Edge", StringComparison.OrdinalIgnoreCase));
+        if (canonical.Equals("Unreal Engine", StringComparison.OrdinalIgnoreCase))
+            return apps.FirstOrDefault(a => a.Name.Contains("Unreal", StringComparison.OrdinalIgnoreCase) || a.Name.Contains("Epic Games", StringComparison.OrdinalIgnoreCase));
 
         return apps.FirstOrDefault(a => a.Name.Contains(canonical, StringComparison.OrdinalIgnoreCase));
     }

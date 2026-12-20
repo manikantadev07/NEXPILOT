@@ -141,6 +141,17 @@
                         </StackPanel>
                         <TextBlock x:Name="GeminiStatusText" FontSize="11" Foreground="#475569" TextWrapping="Wrap" Margin="0,0,0,10"/>
 
+                        <!-- Optional Proxy Server (no personal Gemini key needed!) -->
+                        <TextBlock Text="Proxy Server (optional — hide master key on Vercel)" FontSize="12" FontWeight="SemiBold" Foreground="#0F172A"/>
+                        <TextBox x:Name="ProxyUrlBox" Height="28" Padding="6,3" Margin="0,4,0,4" ToolTip="https://nexpilot-proxy.vercel.app"/>
+                        <PasswordBox x:Name="ProxyTokenBox" Height="30" Padding="6,3" Margin="0,0,0,6" ToolTip="NEXPILOT_PROXY_TOKEN (stored in Windows Credential Manager)"/>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                            <Button Content="Save proxy" Padding="10,5" Margin="0,0,6,0" Click="SaveProxy_Click" Cursor="Hand"/>
+                            <Button Content="Test proxy" Padding="10,5" Margin="0,0,6,0" Click="TestProxy_Click" Cursor="Hand"/>
+                            <Button Content="Forget proxy" Padding="10,5" Click="ForgetProxy_Click" Cursor="Hand"/>
+                        </StackPanel>
+                        <TextBlock x:Name="ProxyStatusText" FontSize="11" Foreground="#475569" TextWrapping="Wrap" Margin="0,0,0,10"/>
+
                         <!-- Microphone Setup -->
                         <TextBlock Text="Microphone &amp; Voice Test" FontSize="12" FontWeight="SemiBold" Foreground="#0F172A"/>
                         <ComboBox x:Name="MicCombo" Height="30" Margin="0,4,0,6"/>

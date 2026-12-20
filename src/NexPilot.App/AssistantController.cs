@@ -25,6 +25,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
     private DateTimeOffset _lastLiveAudioUtc = DateTimeOffset.MinValue;
     private int _reconnectAttempts;
     private readonly object _reconnectGate = new();
+    private readonly SemaphoreSlim _toolQueue = new(1, 1);
     private bool _reconnecting;
 
     public ActionDispatcher Dispatcher { get; }
@@ -69,9 +70,17 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         };
         _live.ToolCallReceived += async prop =>
         {
-            var res = await Dispatcher.DispatchAsync(prop);
-            var toolName = ActionDispatcher.ActionTypeToToolName(prop.Type);
-            await _live.SendToolResponseAsync(prop.CallId, toolName, res.Ok, res.Message);
+            await _toolQueue.WaitAsync();
+            try
+            {
+                var res = await Dispatcher.DispatchAsync(prop);
+                var toolName = ActionDispatcher.ActionTypeToToolName(prop.Type);
+                await _live.SendToolResponseAsync(prop.CallId, toolName, res.Ok, res.Message);
+            }
+            finally
+            {
+                _toolQueue.Release();
+            }
         };
         _live.ConnectionClosed += OnLiveConnectionClosed;
         _live.ErrorOccurred += err =>
@@ -108,6 +117,35 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         Dispatcher.StopAll(reason);
     }
 
+    private (string? ApiKey, string? ProxyUrl, string? ProxyToken, bool HasAny) GetGeminiAuth()
+    {
+        var apiKey = _creds.Read(WindowsCredentialStore.GeminiTarget);
+        if (!string.IsNullOrWhiteSpace(apiKey))
+            return (apiKey, null, null, true);
+        var proxyUrl = _settings.ProxyUrl?.Trim().TrimEnd('/');
+        var proxyToken = _creds.Read(WindowsCredentialStore.ProxyTokenTarget);
+        if (GeminiClient.IsValidProxyUrl(proxyUrl) && !string.IsNullOrWhiteSpace(proxyToken))
+            return (null, proxyUrl, proxyToken, true);
+        return (null, null, null, false);
+    }
+
+    private Task<(bool Ok, string? Error)> ConnectLiveWithAuthAsync((string? ApiKey, string? ProxyUrl, string? ProxyToken, bool HasAny) auth)
+    {
+        if (!string.IsNullOrWhiteSpace(auth.ApiKey))
+            return _live.ConnectAsync(auth.ApiKey, _settings.LiveModel, () => Dispatcher.CurrentGeneration);
+        return _live.ConnectViaProxyAsync(auth.ProxyUrl!, auth.ProxyToken!, _settings.LiveModel, () => Dispatcher.CurrentGeneration);
+    }
+
+    private Task<VisionTargetResult> FindTargetWithAuthAsync(byte[] jpegBytes, string description, CancellationToken ct)
+    {
+        var auth = GetGeminiAuth();
+        if (!auth.HasAny)
+            return Task.FromResult(new VisionTargetResult(false, false, 0, 0, "", false, "Add a Gemini API key or Proxy settings in Settings."));
+        if (!string.IsNullOrWhiteSpace(auth.ApiKey))
+            return _gemini.FindScreenTargetAsync(auth.ApiKey, _settings.TextModel, jpegBytes, description, ct);
+        return _gemini.FindScreenTargetViaProxyAsync(auth.ProxyUrl!, auth.ProxyToken!, jpegBytes, description, ct);
+    }
+
     public async Task ToggleVoiceAsync()
     {
         if (_audio.IsCapturing && _alwaysListening)
@@ -116,11 +154,11 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             return;
         }
 
-        var apiKey = _creds.Read(WindowsCredentialStore.GeminiTarget);
-        if (string.IsNullOrWhiteSpace(apiKey))
+        var auth = GetGeminiAuth();
+        if (!auth.HasAny)
         {
             _overlay.SetAlwaysListening(false);
-            const string msg = "Add your Gemini API key in Settings for real-time voice.";
+            const string msg = "Add your Gemini API key or Proxy token in Settings for real-time voice.";
             _overlay.SetState(AssistantState.Error, msg);
             _speech.Speak(msg);
             return;
@@ -143,7 +181,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
 
         Dispatcher.BeginNewRequest();
         _overlay.SetState(AssistantState.Thinking, "Connecting voice...");
-        var (liveOk, liveErr) = await _live.ConnectAsync(apiKey, _settings.LiveModel, () => Dispatcher.CurrentGeneration);
+        var (liveOk, liveErr) = await ConnectLiveWithAuthAsync(auth);
         if (!liveOk)
         {
             _alwaysListening = false;
@@ -181,18 +219,18 @@ public sealed class AssistantController : IActionExecutor, IDisposable
                     await Task.Delay(wait);
                     if (_userStopped || !_alwaysListening || !_audio.IsCapturing) return;
 
-                    var apiKey = _creds.Read(WindowsCredentialStore.GeminiTarget);
-                    if (string.IsNullOrWhiteSpace(apiKey))
+                    var auth = GetGeminiAuth();
+                    if (!auth.HasAny)
                     {
                         _alwaysListening = false;
                         _overlay.SetAlwaysListening(false);
                         _audio.StopCapture();
-                        _overlay.SetState(AssistantState.Error, "Gemini API key missing.");
+                        _overlay.SetState(AssistantState.Error, "Gemini API key or Proxy token missing.");
                         return;
                     }
 
                     // Keep mic open and stay visibly in Listening while refreshing the session silently
-                    var (ok, _) = await _live.ConnectAsync(apiKey, _settings.LiveModel, () => Dispatcher.CurrentGeneration);
+                    var (ok, _) = await ConnectLiveWithAuthAsync(auth);
                     if (ok)
                     {
                         _reconnectAttempts = 0;
@@ -245,11 +283,11 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             return;
         }
 
-        // 2. Complex command / email drafting via Gemini Helium (requires user key)
-        var apiKey = _creds.Read(WindowsCredentialStore.GeminiTarget);
-        if (string.IsNullOrWhiteSpace(apiKey))
+        // 2. Complex command / email drafting via Gemini Helium (personal key OR Vercel proxy)
+        var auth = GetGeminiAuth();
+        if (!auth.HasAny)
         {
-            _overlay.SetState(AssistantState.Error, "Add a Gemini API key in Settings for complex commands & email drafting.");
+            _overlay.SetState(AssistantState.Error, "Add a Gemini API key or Proxy token in Settings for complex commands.");
             return;
         }
 
@@ -258,7 +296,9 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             text.Contains("మెయిల్", StringComparison.OrdinalIgnoreCase) ||
             text.Contains("ఈమెయిల్", StringComparison.OrdinalIgnoreCase))
         {
-            var draft = await _gemini.DraftEmailAsync(apiKey, _settings.TextModel, text, _settings.AddressBook);
+            var draft = !string.IsNullOrWhiteSpace(auth.ApiKey)
+                ? await _gemini.DraftEmailAsync(auth.ApiKey, _settings.TextModel, text, _settings.AddressBook)
+                : await _gemini.DraftEmailViaProxyAsync(auth.ProxyUrl!, auth.ProxyToken!, text, _settings.AddressBook);
             if (!draft.Ok)
             {
                 _overlay.SetState(AssistantState.Error, draft.Error ?? "Failed to draft email.");
@@ -275,7 +315,9 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             return;
         }
 
-        var reply = await _gemini.GenerateTextAsync(apiKey, _settings.TextModel, text, "Be brief and helpful. Respond in the user's language (Telugu or English) in plain spoken sentences.");
+        var reply = !string.IsNullOrWhiteSpace(auth.ApiKey)
+            ? await _gemini.GenerateTextAsync(auth.ApiKey, _settings.TextModel, text, "Be brief and helpful. Respond in the user's single language (Telugu or English) in plain spoken sentences.")
+            : await _gemini.GenerateTextViaProxyAsync(auth.ProxyUrl!, auth.ProxyToken!, text);
         if (reply.Ok)
         {
             _overlay.SetState(AssistantState.Done, reply.Text.Trim());
@@ -384,68 +426,183 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         return new ActionResult(true, AssistantState.Done, $"Scrolled {direction}.");
     }
 
-    public Task<ActionResult> ExecuteClickNamedControlAsync(string controlName, ExecutionContextSnapshot ctx, CancellationToken ct)
+    private async Task MoveHoverAndClickAsync(int px, int py, Rect highlightRect, string button, CancellationToken ct, int steps = 18)
+    {
+        await Win32Interop.MoveMouseSmoothAsync(px, py, ct, steps: steps, stepDelayMs: 11);
+        _cue.ShowHighlightAndRipple(highlightRect);
+        await Task.Delay(55, ct);
+        Win32Interop.ClickAtScreenPoint(px, py, button);
+    }
+
+    private static string EnrichVisionTargetDescription(string raw)
+    {
+        var t = raw.Trim();
+        var lower = t.ToLowerInvariant();
+        if (lower is "like" or "youtube like button" || lower.Contains("like button"))
+            return "the YouTube thumbs-up Like button directly below the video player on the action bar (NOT the Dislike button, NOT comments)";
+        if (lower is "dislike" or "youtube dislike button" || lower.Contains("dislike button"))
+            return "the YouTube thumbs-down Dislike button directly below the video player next to Like";
+        if (lower is "subscribe" or "youtube subscribe button" || lower.Contains("subscribe button"))
+            return "the Subscribe button directly below the YouTube video title next to the channel name (NOT the left sidebar Subscriptions link and NOT already Subscribed)";
+        if (lower is "share" or "youtube share button" || lower.Contains("share button"))
+            return "the YouTube Share button directly below the video player on the action bar";
+        if (lower.Contains("skip ad"))
+            return "the Skip Ad or Skip button near the bottom-right corner of the YouTube video player";
+        if (lower.Contains("full screen") || lower.Contains("fullscreen"))
+            return "the Full screen button at the bottom-right corner of the video player controls";
+        return t;
+    }
+
+    public async Task<ActionResult> ExecuteSwitchTabAsync(string direction, string? tabName, int index, ExecutionContextSnapshot ctx, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        var res = UiAutomationHelper.ClickNamedControl(ctx.ActiveWindowHandle, controlName);
-        if (res.Bounds is not null) _cue.ShowHighlightAndRipple(res.Bounds.Value);
-        return Task.FromResult(new ActionResult(res.Ok, res.Ok ? AssistantState.Done : AssistantState.Error, res.Message));
+        IntPtr hwnd = ctx.ActiveWindowHandle;
+        string title = Win32Interop.GetWindowTitle(hwnd);
+        if (!title.Contains("Chrome", StringComparison.OrdinalIgnoreCase) && !title.Contains("Edge", StringComparison.OrdinalIgnoreCase))
+        {
+            if (_apps.TryFocusExistingWindow("Google Chrome") || _apps.TryFocusExistingWindow("Microsoft Edge"))
+            {
+                await Task.Delay(120, ct);
+                hwnd = Win32Interop.GetForegroundWindow();
+            }
+        }
+
+        // 1. UI Automation finds the exact tab in the top tab strip -> glide mouse arrow smoothly & click!
+        var tab = UiAutomationHelper.FindBrowserTabBounds(hwnd, direction, tabName, index);
+        if (tab.Ok && tab.Bounds is not null)
+        {
+            var r = tab.Bounds.Value;
+            int px = (int)Math.Round(r.Left + r.Width / 2.0);
+            int py = (int)Math.Round(r.Top + r.Height / 2.0);
+            await MoveHoverAndClickAsync(px, py, r, "left", ct);
+            return new ActionResult(true, AssistantState.Done, tab.Message);
+        }
+
+        // 2. Vision fallback for named/indexed tabs if UIA cannot expose them
+        if (direction is "name" or "index" && GetGeminiAuth().HasAny)
+        {
+            var shot = ScreenHelper.CaptureActiveScreen();
+            if (shot is not null)
+            {
+                string desc = direction == "name"
+                    ? $"the browser tab in the very top tab strip matching '{tabName}' (NOT bookmarks or page links)"
+                    : $"the {index}th browser tab from the left in the very top tab strip";
+                var v = await FindTargetWithAuthAsync(shot.JpegBytes, desc, ct);
+                if (v.Ok && v.Found && !v.IsHighRisk)
+                {
+                    int px = shot.ScreenBounds.Left + (int)Math.Round(v.XNorm * shot.ScreenBounds.Width);
+                    int py = shot.ScreenBounds.Top + (int)Math.Round(v.YNorm * shot.ScreenBounds.Height);
+                    await MoveHoverAndClickAsync(px, py, new Rect(px - 50, py - 16, 100, 32), "left", ct);
+                    return new ActionResult(true, AssistantState.Done, $"Switched to {(string.IsNullOrWhiteSpace(v.Label) ? tabName ?? $"tab {index}" : v.Label)}.");
+                }
+            }
+        }
+
+        // 3. Instant keyboard fallback for next/prev/1..9
+        if (direction == "next" && Win32Interop.SendKeyName("ctrl+tab"))
+            return new ActionResult(true, AssistantState.Done, "Switched to next tab.");
+        if (direction == "prev" && Win32Interop.SendKeyName("ctrl+shift+tab"))
+            return new ActionResult(true, AssistantState.Done, "Switched to previous tab.");
+        if (direction == "index" && index is >= 1 and <= 9 && Win32Interop.SendKeyName($"ctrl+{index}"))
+            return new ActionResult(true, AssistantState.Done, $"Switched to tab {index}.");
+
+        return new ActionResult(false, AssistantState.Error, tab.Message);
+    }
+
+    public Task<ActionResult> ExecuteClickNamedControlAsync(string controlName, ExecutionContextSnapshot ctx, CancellationToken ct)
+    {
+        return ExecuteClickScreenTargetAsync(controlName, ctx, ct, "left");
     }
 
     public async Task<ActionResult> ExecuteClickScreenTargetAsync(string targetDescription, ExecutionContextSnapshot ctx, CancellationToken ct, string button = "left")
     {
         ct.ThrowIfCancellationRequested();
+        // 1. Ranked UI Automation lookup -> glide the real mouse arrow smoothly, hover, and click physically!
         if (button == "left")
         {
-            var uia = UiAutomationHelper.ClickNamedControl(ctx.ActiveWindowHandle, targetDescription);
-            if (uia.Ok)
+            var uia = UiAutomationHelper.FindNamedControlBounds(ctx.ActiveWindowHandle, targetDescription);
+            if (uia.Ok && uia.Bounds is not null)
             {
-                if (uia.Bounds is not null) _cue.ShowHighlightAndRipple(uia.Bounds.Value);
-                return new ActionResult(true, AssistantState.Done, uia.Message);
+                var r = uia.Bounds.Value;
+                int ux = (int)Math.Round(r.Left + r.Width / 2.0);
+                int uy = (int)Math.Round(r.Top + r.Height / 2.0);
+                await MoveHoverAndClickAsync(ux, uy, r, "left", ct);
+                return new ActionResult(true, AssistantState.Done, uia.Message.Replace("Found ", "Clicked "));
             }
         }
 
-        var apiKey = _creds.Read(WindowsCredentialStore.GeminiTarget);
-        if (string.IsNullOrWhiteSpace(apiKey))
-            return new ActionResult(false, AssistantState.Error, $"Control '{targetDescription}' not found. Add Gemini API key for screen vision.");
+        var auth = GetGeminiAuth();
+        if (!auth.HasAny)
+            return new ActionResult(false, AssistantState.Error, $"Control '{targetDescription}' not found. Add Gemini API key or Proxy token in Settings.");
 
-        var shot = ScreenHelper.CaptureActiveScreen();
-        if (shot is null)
-            return new ActionResult(false, AssistantState.Error, "Could not capture the screen.");
+        var enriched = EnrichVisionTargetDescription(targetDescription);
+        var title = Win32Interop.GetWindowTitle(ctx.ActiveWindowHandle);
+        bool isYouTubeAction = title.Contains("YouTube", StringComparison.OrdinalIgnoreCase) &&
+            (targetDescription.Contains("like", StringComparison.OrdinalIgnoreCase) ||
+             targetDescription.Contains("subscribe", StringComparison.OrdinalIgnoreCase) ||
+             targetDescription.Contains("share", StringComparison.OrdinalIgnoreCase) ||
+             targetDescription.Contains("comment", StringComparison.OrdinalIgnoreCase));
 
-        var vision = await _gemini.FindScreenTargetAsync(apiKey, _settings.TextModel, shot.JpegBytes, targetDescription, ct);
-        if (!vision.Ok)
-            return new ActionResult(false, AssistantState.Error, vision.Error ?? "Screen vision lookup failed.");
-        if (!vision.Found)
-            return new ActionResult(false, AssistantState.Error, $"Could not find '{targetDescription}' on screen.");
-        if (vision.IsHighRisk)
-            return new ActionResult(false, AssistantState.Error, $"Refused: '{vision.Label}' requires confirmation.");
+        for (int attempt = 0; attempt < (isYouTubeAction ? 2 : 1); attempt++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var shot = ScreenHelper.CaptureActiveScreen();
+            if (shot is null)
+                return new ActionResult(false, AssistantState.Error, "Could not capture the screen.");
 
-        int px = shot.ScreenBounds.Left + (int)Math.Round(vision.XNorm * shot.ScreenBounds.Width);
-        int py = shot.ScreenBounds.Top + (int)Math.Round(vision.YNorm * shot.ScreenBounds.Height);
-        await Win32Interop.MoveMouseSmoothAsync(px, py, ct, steps: 6);
-        _cue.ShowHighlightAndRipple(new Rect(px - 28, py - 22, 56, 44));
-        Win32Interop.ClickAtScreenPoint(px, py, button);
-        var verb = button switch { "double" => "Double-clicked", "right" => "Right-clicked", _ => "Clicked" };
-        return new ActionResult(true, AssistantState.Done, $"{verb} {(string.IsNullOrWhiteSpace(vision.Label) ? targetDescription : vision.Label)}.");
+            var vision = await FindTargetWithAuthAsync(shot.JpegBytes, enriched, ct);
+            if (!vision.Ok)
+                return new ActionResult(false, AssistantState.Error, vision.Error ?? "Screen vision lookup failed.");
+            if (vision.Found)
+            {
+                if (vision.IsHighRisk)
+                    return new ActionResult(false, AssistantState.Error, $"Refused: '{vision.Label}' requires confirmation.");
+
+                int px = shot.ScreenBounds.Left + (int)Math.Round(vision.XNorm * shot.ScreenBounds.Width);
+                int py = shot.ScreenBounds.Top + (int)Math.Round(vision.YNorm * shot.ScreenBounds.Height);
+                await MoveHoverAndClickAsync(px, py, new Rect(px - 28, py - 22, 56, 44), button, ct);
+                var verb = button switch { "double" => "Double-clicked", "right" => "Right-clicked", _ => "Clicked" };
+                return new ActionResult(true, AssistantState.Done, $"{verb} {(string.IsNullOrWhiteSpace(vision.Label) ? targetDescription : vision.Label)}.");
+            }
+
+            if (attempt == 0 && isYouTubeAction)
+            {
+                // Scroll slightly down once to reveal YouTube Like/Subscribe/Share below the video player
+                Win32Interop.SendScroll("down", 3);
+                await Task.Delay(250, ct);
+            }
+        }
+
+        return new ActionResult(false, AssistantState.Error, $"Could not find '{targetDescription}' on screen.");
     }
 
     public async Task<ActionResult> ExecuteMoveMouseToTargetAsync(string targetDescription, ExecutionContextSnapshot ctx, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        var apiKey = _creds.Read(WindowsCredentialStore.GeminiTarget);
-        if (string.IsNullOrWhiteSpace(apiKey))
-            return new ActionResult(false, AssistantState.Error, "Add Gemini API key for screen vision mouse movement.");
+        var uia = UiAutomationHelper.FindNamedControlBounds(ctx.ActiveWindowHandle, targetDescription);
+        if (uia.Ok && uia.Bounds is not null)
+        {
+            var r = uia.Bounds.Value;
+            int ux = (int)Math.Round(r.Left + r.Width / 2.0);
+            int uy = (int)Math.Round(r.Top + r.Height / 2.0);
+            await Win32Interop.MoveMouseSmoothAsync(ux, uy, ct, steps: 18, stepDelayMs: 11);
+            _cue.ShowPointerAt(r);
+            return new ActionResult(true, AssistantState.Done, uia.Message.Replace("Found ", "Moved pointer to "));
+        }
+
+        var auth = GetGeminiAuth();
+        if (!auth.HasAny)
+            return new ActionResult(false, AssistantState.Error, "Add Gemini API key or Proxy token in Settings for mouse movement.");
 
         var shot = ScreenHelper.CaptureActiveScreen();
         if (shot is null) return new ActionResult(false, AssistantState.Error, "Could not capture the screen.");
-        var vision = await _gemini.FindScreenTargetAsync(apiKey, _settings.TextModel, shot.JpegBytes, targetDescription, ct);
+        var vision = await FindTargetWithAuthAsync(shot.JpegBytes, EnrichVisionTargetDescription(targetDescription), ct);
         if (!vision.Ok || !vision.Found)
             return new ActionResult(false, AssistantState.Error, $"Could not find '{targetDescription}' on screen.");
 
         int px = shot.ScreenBounds.Left + (int)Math.Round(vision.XNorm * shot.ScreenBounds.Width);
         int py = shot.ScreenBounds.Top + (int)Math.Round(vision.YNorm * shot.ScreenBounds.Height);
-        await Win32Interop.MoveMouseSmoothAsync(px, py, ct, steps: 8);
+        await Win32Interop.MoveMouseSmoothAsync(px, py, ct, steps: 18, stepDelayMs: 11);
         _cue.ShowPointerAt(new Rect(px - 10, py - 10, 20, 20));
         return new ActionResult(true, AssistantState.Done, $"Moved pointer to {(string.IsNullOrWhiteSpace(vision.Label) ? targetDescription : vision.Label)}.");
     }
@@ -453,15 +610,15 @@ public sealed class AssistantController : IActionExecutor, IDisposable
     public async Task<ActionResult> ExecuteDragMouseBetweenTargetsAsync(string fromDescription, string toDescription, ExecutionContextSnapshot ctx, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        var apiKey = _creds.Read(WindowsCredentialStore.GeminiTarget);
-        if (string.IsNullOrWhiteSpace(apiKey))
-            return new ActionResult(false, AssistantState.Error, "Add Gemini API key for screen vision drag and drop.");
+        var auth = GetGeminiAuth();
+        if (!auth.HasAny)
+            return new ActionResult(false, AssistantState.Error, "Add Gemini API key or Proxy token in Settings for drag and drop.");
 
         var shot = ScreenHelper.CaptureActiveScreen();
         if (shot is null) return new ActionResult(false, AssistantState.Error, "Could not capture the screen.");
 
-        var startTask = _gemini.FindScreenTargetAsync(apiKey, _settings.TextModel, shot.JpegBytes, fromDescription, ct);
-        var endTask = _gemini.FindScreenTargetAsync(apiKey, _settings.TextModel, shot.JpegBytes, toDescription, ct);
+        var startTask = FindTargetWithAuthAsync(shot.JpegBytes, fromDescription, ct);
+        var endTask = FindTargetWithAuthAsync(shot.JpegBytes, toDescription, ct);
         await Task.WhenAll(startTask, endTask);
 
         var start = startTask.Result;
@@ -551,19 +708,17 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         }
 
         // 2. Fallback: Gemini Vision locates YouTube search bar on the real screen
-        var apiKey = _creds.Read(WindowsCredentialStore.GeminiTarget);
-        if (!string.IsNullOrWhiteSpace(apiKey))
+        if (GetGeminiAuth().HasAny)
         {
             var shot = ScreenHelper.CaptureActiveScreen();
             if (shot is not null)
             {
-                var v = await _gemini.FindScreenTargetAsync(apiKey, _settings.TextModel, shot.JpegBytes, "the YouTube search box input field at the top of the page", ct);
+                var v = await FindTargetWithAuthAsync(shot.JpegBytes, "the YouTube search box input field at the top of the page", ct);
                 if (v.Ok && v.Found)
                 {
                     int px = shot.ScreenBounds.Left + (int)Math.Round(v.XNorm * shot.ScreenBounds.Width);
                     int py = shot.ScreenBounds.Top + (int)Math.Round(v.YNorm * shot.ScreenBounds.Height);
-                    _cue.ShowHighlightAndRipple(new Rect(px - 60, py - 18, 120, 36));
-                    Win32Interop.ClickAtScreenPoint(px, py);
+                    await MoveHoverAndClickAsync(px, py, new Rect(px - 60, py - 18, 120, 36), "left", ct, steps: 14);
                     return;
                 }
             }
@@ -634,9 +789,8 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         if (!title.Contains("YouTube", StringComparison.OrdinalIgnoreCase) && _apps.TryFocusExistingWindow("YouTube"))
             await Task.Delay(350, ct);
 
-        var apiKey = _creds.Read(WindowsCredentialStore.GeminiTarget);
-        if (string.IsNullOrWhiteSpace(apiKey))
-            return new ActionResult(false, AssistantState.Error, "Add your Gemini API key in Settings so NexPilot can see the screen.");
+        if (!GetGeminiAuth().HasAny)
+            return new ActionResult(false, AssistantState.Error, "Add your Gemini API key or Proxy token in Settings so NexPilot can see the screen.");
 
         if (!title.Contains("YouTube", StringComparison.OrdinalIgnoreCase) && title.Contains("Chrome", StringComparison.OrdinalIgnoreCase))
         {
@@ -644,7 +798,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             var shotCheck = ScreenHelper.CaptureActiveScreen();
             if (shotCheck is not null)
             {
-                var vCheck = await _gemini.FindScreenTargetAsync(apiKey, _settings.TextModel, shotCheck.JpegBytes,
+                var vCheck = await FindTargetWithAuthAsync(shotCheck.JpegBytes,
                     $"YouTube video thumbnail or title matching: {targetDescription}. If this is the 'Who's using Chrome?' profile picker, set found=false and label='chrome_profile_picker'.", ct);
                 if (vCheck.Ok && !vCheck.Found && vCheck.Label.Contains("profile_picker", StringComparison.OrdinalIgnoreCase))
                     return new ActionResult(false, AssistantState.Error, "Please pick your Chrome profile first, then ask me to play the video.");
@@ -652,9 +806,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
                 {
                     int px0 = shotCheck.ScreenBounds.Left + (int)Math.Round(vCheck.XNorm * shotCheck.ScreenBounds.Width);
                     int py0 = shotCheck.ScreenBounds.Top + (int)Math.Round(vCheck.YNorm * shotCheck.ScreenBounds.Height);
-                    _cue.ShowHighlightAndRipple(new Rect(px0 - 80, py0 - 45, 160, 90));
-                    await Task.Delay(140, ct);
-                    Win32Interop.ClickAtScreenPoint(px0, py0);
+                    await MoveHoverAndClickAsync(px0, py0, new Rect(px0 - 80, py0 - 45, 160, 90), "left", ct);
                     return new ActionResult(true, AssistantState.Done, $"Playing {(string.IsNullOrWhiteSpace(vCheck.Label) ? targetDescription : vCheck.Label)}.");
                 }
             }
@@ -664,9 +816,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         if (shot is null)
             return new ActionResult(false, AssistantState.Error, "Could not capture the YouTube screen.");
 
-        var vision = await _gemini.FindScreenTargetAsync(
-            apiKey,
-            _settings.TextModel,
+        var vision = await FindTargetWithAuthAsync(
             shot.JpegBytes,
             $"YouTube video thumbnail or title to play matching: {targetDescription}. Skip advertisements, Shorts shelf headers, and sidebar icons.",
             ct);
@@ -679,9 +829,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
 
         int px = shot.ScreenBounds.Left + (int)Math.Round(vision.XNorm * shot.ScreenBounds.Width);
         int py = shot.ScreenBounds.Top + (int)Math.Round(vision.YNorm * shot.ScreenBounds.Height);
-        _cue.ShowHighlightAndRipple(new Rect(px - 80, py - 45, 160, 90));
-        await Task.Delay(140, ct);
-        Win32Interop.ClickAtScreenPoint(px, py);
+        await MoveHoverAndClickAsync(px, py, new Rect(px - 80, py - 45, 160, 90), "left", ct);
         return new ActionResult(true, AssistantState.Done, $"Playing '{(string.IsNullOrWhiteSpace(vision.Label) ? targetDescription : vision.Label)}'.");
     }
 
@@ -798,6 +946,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
     public void Dispose()
     {
         _ = _live.DisposeAsync();
+        _toolQueue.Dispose();
         _speech.Dispose();
         _audio.Dispose();
         _gemini.Dispose();

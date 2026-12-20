@@ -79,6 +79,12 @@ public static partial class CommandParser
         ["బ్లెండర్"] = "Blender",
         ["unity"] = "Unity Hub",
         ["యూనిటీ"] = "Unity Hub",
+        ["unreal"] = "Unreal Engine",
+        ["unreal engine"] = "Unreal Engine",
+        ["ue5"] = "Unreal Engine",
+        ["ue"] = "Unreal Engine",
+        ["అన్రియల్"] = "Unreal Engine",
+        ["అన్రియల్ ఇంజిన్"] = "Unreal Engine",
         ["pictures"] = "Pictures",
         ["పిక్చర్స్"] = "Pictures",
         ["videos"] = "Videos",
@@ -86,7 +92,11 @@ public static partial class CommandParser
         ["downloads"] = "Downloads",
         ["డౌన్లోడ్స్"] = "Downloads",
         ["documents"] = "Documents",
-        ["డాక్యుమెంట్స్"] = "Documents"
+        ["డాక్యుమెంట్స్"] = "Documents",
+        ["microsoft store"] = "Microsoft Store",
+        ["windows store"] = "Microsoft Store",
+        ["store"] = "Microsoft Store",
+        ["మైక్రోసాఫ్ట్ స్టోర్"] = "Microsoft Store"
     };
 
     public static bool IsStopCommand(string? text)
@@ -174,6 +184,14 @@ public static partial class CommandParser
         // Play video on screen / YouTube (Telugu & English)
         var ytPlay = TryParsePlayVideo(id, lower, generation);
         if (ytPlay is not null) return ytPlay;
+
+        // Browser tab switching (Telugu & English)
+        var tabSwitch = TryParseTabSwitch(id, lower, generation);
+        if (tabSwitch is not null) return tabSwitch;
+
+        // YouTube / video quick buttons (Like, Dislike, Subscribe, Share, Skip Ad, Comments, Fullscreen)
+        var ytBtn = TryParseYouTubeButton(id, lower, generation);
+        if (ytBtn is not null) return ytBtn;
 
         // Key presses / safe shortcuts
         if (Regex.IsMatch(lower, @"^(?:press\s+)?enter$", RegexOptions.IgnoreCase) ||
@@ -309,6 +327,121 @@ public static partial class CommandParser
 
         if (Regex.IsMatch(lower, @"\b(max\s+brightness|full\s+brightness)\b", RegexOptions.IgnoreCase))
             return new ActionProposal(id, ActionType.SystemBrightness, generation, Direction: "set", Amount: 100);
+
+        return null;
+    }
+
+    private static ActionProposal? TryParseTabSwitch(string id, string lower, long generation)
+    {
+        if (Regex.IsMatch(lower, @"^(?:switch\s+to\s+|go\s+to\s+|open\s+)?(?:the\s+)?next\s+tab$", RegexOptions.IgnoreCase) ||
+            lower.Equals("పక్క ట్యాబ్", StringComparison.OrdinalIgnoreCase) ||
+            lower.Equals("పక్క ట్యాబ్ కి వెళ్ళు", StringComparison.OrdinalIgnoreCase) ||
+            lower.Equals("తర్వాత ట్యాబ్", StringComparison.OrdinalIgnoreCase) ||
+            lower.Equals("తరువాత ట్యాబ్", StringComparison.OrdinalIgnoreCase) ||
+            lower.Equals("నెక్స్ట్ ట్యాబ్", StringComparison.OrdinalIgnoreCase) ||
+            lower.Equals("ట్యాబ్ మార్చు", StringComparison.OrdinalIgnoreCase))
+            return new ActionProposal(id, ActionType.SwitchTab, generation, Direction: "next");
+
+        if (Regex.IsMatch(lower, @"^(?:switch\s+to\s+|go\s+to\s+|open\s+)?(?:the\s+)?(?:previous|prev|back)\s+tab$", RegexOptions.IgnoreCase) ||
+            lower.Equals("ముందు ట్యాబ్", StringComparison.OrdinalIgnoreCase) ||
+            lower.Equals("ముందు ట్యాబ్ కి వెళ్ళు", StringComparison.OrdinalIgnoreCase) ||
+            lower.Equals("ప్రీవియస్ ట్యాబ్", StringComparison.OrdinalIgnoreCase) ||
+            lower.Equals("పాత ట్యాబ్", StringComparison.OrdinalIgnoreCase))
+            return new ActionProposal(id, ActionType.SwitchTab, generation, Direction: "prev");
+
+        var idxMatch = Regex.Match(lower, @"^(?:switch\s+to\s+|go\s+to\s+|open\s+)?tab\s+(\d)$", RegexOptions.IgnoreCase);
+        if (idxMatch.Success && int.TryParse(idxMatch.Groups[1].Value, out int tabNum) && tabNum is >= 1 and <= 9)
+            return new ActionProposal(id, ActionType.SwitchTab, generation, Direction: "index", Amount: tabNum);
+
+        var tabOrdinals = new (string Pattern, int Index)[]
+        {
+            (@"\b(first|1st)\b|మొదటి|ఫస్ట్", 1),
+            (@"\b(second|2nd)\b|రెండో|రెండవ|సెకండ్", 2),
+            (@"\b(third|3rd)\b|మూడో|మూడవ|థర్డ్", 3),
+            (@"\b(fourth|4th)\b|నాలుగో|నాలుగవ|ఫోర్త్", 4),
+            (@"\b(fifth|5th)\b|ఐదో|ఐదవ|ఫిఫ్త్", 5),
+            (@"\b(sixth|6th)\b|ఆరో|ఆరవ|సిక్స్త్", 6),
+            (@"\b(seventh|7th)\b|ఏడో|ఏడవ", 7),
+            (@"\b(eighth|8th)\b|ఎనిమిదో|ఎనిమిదవ", 8),
+            (@"\b(ninth|9th)\b|తొమ్మిదో|తొమ్మిదవ", 9)
+        };
+        if (lower.Contains("tab", StringComparison.OrdinalIgnoreCase) || lower.Contains("ట్యాబ్", StringComparison.OrdinalIgnoreCase))
+        {
+            foreach (var (pat, idx) in tabOrdinals)
+            {
+                if (Regex.IsMatch(lower, pat, RegexOptions.IgnoreCase))
+                    return new ActionProposal(id, ActionType.SwitchTab, generation, Direction: "index", Amount: idx);
+            }
+        }
+
+        var namedEn = Regex.Match(lower, @"^(?:switch\s+to|go\s+to|click)\s+(?:the\s+)?(.+?)\s+tab$", RegexOptions.IgnoreCase);
+        if (namedEn.Success)
+        {
+            var nm = namedEn.Groups[1].Value.Trim().Trim('"');
+            if (!string.IsNullOrWhiteSpace(nm))
+                return new ActionProposal(id, ActionType.SwitchTab, generation, Direction: "name", Target: NormalizeTabAlias(nm));
+        }
+
+        var namedTe = Regex.Match(lower, @"^(.+?)\s+ట్యాబ్(?:\s*(?:ఓపెన్\s*చేయి|కి\s*వెళ్ళు|మార్చు|క్లిక్\s*చేయి|క్లిక్))?$", RegexOptions.IgnoreCase);
+        if (namedTe.Success)
+        {
+            var nm = namedTe.Groups[1].Value.Trim().Trim('"');
+            if (!string.IsNullOrWhiteSpace(nm))
+                return new ActionProposal(id, ActionType.SwitchTab, generation, Direction: "name", Target: NormalizeTabAlias(nm));
+        }
+
+        return null;
+    }
+
+    private static string NormalizeTabAlias(string raw) => raw.Trim().ToLowerInvariant() switch
+    {
+        "యూట్యూబ్" or "యూట్యూబ్\u200c" => "YouTube",
+        "జిమెయిల్" => "Gmail",
+        "గూగుల్" => "Google",
+        "కాన్వా" => "Canva",
+        "ఫోటోపీ" => "Photopea",
+        _ => raw.Trim()
+    };
+
+    private static ActionProposal? TryParseYouTubeButton(string id, string lower, long generation)
+    {
+        if (Regex.IsMatch(lower, @"^(?:click\s+)?(?:the\s+)?like(?:\s+(?:this\s+|the\s+)?video|\s+button)?$", RegexOptions.IgnoreCase) ||
+            lower.Equals("లైక్ చేయి", StringComparison.OrdinalIgnoreCase) ||
+            lower.Equals("లైక్ కొట్టు", StringComparison.OrdinalIgnoreCase) ||
+            lower.Equals("వీడియో లైక్ చేయి", StringComparison.OrdinalIgnoreCase) ||
+            lower.Equals("లైక్ బటన్ క్లిక్ చేయి", StringComparison.OrdinalIgnoreCase) ||
+            lower.Equals("ఈ వీడియోని లైక్ చేయి", StringComparison.OrdinalIgnoreCase) ||
+            lower.Equals("లైక్", StringComparison.OrdinalIgnoreCase))
+            return new ActionProposal(id, ActionType.ClickScreenTarget, generation, Target: "YouTube Like button");
+
+        if (Regex.IsMatch(lower, @"^(?:click\s+)?(?:the\s+)?dislike(?:\s+(?:this\s+|the\s+)?video|\s+button)?$", RegexOptions.IgnoreCase) ||
+            lower.Equals("డిస్లైక్ చేయి", StringComparison.OrdinalIgnoreCase) ||
+            lower.Equals("డిస్‌లైక్ చేయి", StringComparison.OrdinalIgnoreCase))
+            return new ActionProposal(id, ActionType.ClickScreenTarget, generation, Target: "YouTube Dislike button");
+
+        if (Regex.IsMatch(lower, @"^(?:click\s+)?(?:the\s+)?subscribe(?:\s+(?:to\s+)?(?:this\s+|the\s+)?channel|\s+button)?$", RegexOptions.IgnoreCase) ||
+            lower.Equals("సబ్స్క్రైబ్ చేయి", StringComparison.OrdinalIgnoreCase) ||
+            lower.Equals("సబ్‌స్క్రైబ్ చేయి", StringComparison.OrdinalIgnoreCase) ||
+            lower.Equals("ఛానెల్ సబ్స్క్రైబ్ చేయి", StringComparison.OrdinalIgnoreCase) ||
+            lower.Equals("సబ్స్క్రైబ్ బటన్ క్లిక్ చేయి", StringComparison.OrdinalIgnoreCase) ||
+            lower.Equals("సబ్స్క్రైబ్", StringComparison.OrdinalIgnoreCase) ||
+            lower.Equals("సబ్‌స్క్రైబ్", StringComparison.OrdinalIgnoreCase))
+            return new ActionProposal(id, ActionType.ClickScreenTarget, generation, Target: "YouTube Subscribe button");
+
+        if (Regex.IsMatch(lower, @"^(?:click\s+)?(?:the\s+)?share(?:\s+(?:this\s+|the\s+)?video|\s+button)?$", RegexOptions.IgnoreCase) ||
+            lower.Equals("షేర్ చేయి", StringComparison.OrdinalIgnoreCase) ||
+            lower.Equals("వీడియో షేర్ చేయి", StringComparison.OrdinalIgnoreCase))
+            return new ActionProposal(id, ActionType.ClickScreenTarget, generation, Target: "YouTube Share button");
+
+        if (Regex.IsMatch(lower, @"^(?:click\s+)?(?:the\s+)?skip\s+ad(?:\s+button)?$", RegexOptions.IgnoreCase) ||
+            lower.Equals("యాడ్ స్కిప్ చేయి", StringComparison.OrdinalIgnoreCase) ||
+            lower.Equals("స్కిప్ యాడ్", StringComparison.OrdinalIgnoreCase))
+            return new ActionProposal(id, ActionType.ClickScreenTarget, generation, Target: "Skip Ad button");
+
+        if (Regex.IsMatch(lower, @"^(?:click\s+)?(?:the\s+)?(?:full\s*screen|maximize\s+video)(?:\s+button)?$", RegexOptions.IgnoreCase) ||
+            lower.Equals("ఫుల్ స్క్రీన్", StringComparison.OrdinalIgnoreCase) ||
+            lower.Equals("ఫుల్ స్క్రీన్ పెట్టు", StringComparison.OrdinalIgnoreCase))
+            return new ActionProposal(id, ActionType.ClickScreenTarget, generation, Target: "Full screen button");
 
         return null;
     }

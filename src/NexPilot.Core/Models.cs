@@ -31,6 +31,7 @@ public enum ActionType
     FocusWindow,
     OpenSite,
     Scroll,
+    SwitchTab,
     ClickNamedControl,
     ClickScreenTarget,
     DoubleClickScreenTarget,
@@ -133,6 +134,7 @@ public sealed class NexPilotSettings
     public bool PrivacyConsentAccepted { get; set; }
     public string? GmailOAuthClientId { get; set; }
     public string? GmailOAuthClientSecretKeyName { get; set; }
+    public string? ProxyUrl { get; set; }
     public Dictionary<string, string> AddressBook { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     [JsonIgnore]

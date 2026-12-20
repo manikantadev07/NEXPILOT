@@ -55,7 +55,7 @@ public static class UiAutomationHelper
         }
     }
 
-    public static UiControlResult ClickNamedControl(IntPtr targetWindowHwnd, string controlName)
+    public static UiControlResult FindNamedControlBounds(IntPtr targetWindowHwnd, string controlName)
     {
         if (targetWindowHwnd == IntPtr.Zero)
             return new UiControlResult(false, "No active window found.");
@@ -65,61 +65,180 @@ public static class UiAutomationHelper
             if (root is null)
                 return new UiControlResult(false, "Window does not expose UI Automation.");
 
-            var cond = new AndCondition(
-                new PropertyCondition(AutomationElement.NameProperty, controlName, PropertyConditionFlags.IgnoreCase),
-                new PropertyCondition(AutomationElement.IsEnabledProperty, true)
-            );
-            var el = root.FindFirst(TreeScope.Descendants, cond);
-            if (el is null)
+            var needle = controlName.Trim();
+            var needleLower = needle.ToLowerInvariant();
+            bool wantLike = needleLower is "like" or "youtube like button" || needleLower.Contains("like button");
+            bool wantSubscribe = needleLower is "subscribe" or "youtube subscribe button" || needleLower.Contains("subscribe button");
+            if (wantLike) needle = "like";
+            else if (wantSubscribe) needle = "subscribe";
+            else if (needleLower.StartsWith("youtube ") && needleLower.EndsWith(" button"))
+                needle = needle["youtube ".Length..^" button".Length].Trim();
+            else if (needleLower.EndsWith(" button"))
+                needle = needle[..^" button".Length].Trim();
+
+            var all = root.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.IsEnabledProperty, true));
+            AutomationElement? bestEl = null;
+            Rect? bestBounds = null;
+            string bestName = "";
+            int bestScore = 0;
+
+            foreach (AutomationElement cand in all)
             {
-                // Substring fallback for browser links/buttons with extra accessible text
-                var all = root.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.IsEnabledProperty, true));
-                foreach (AutomationElement cand in all)
+                try
                 {
-                    try
+                    if (cand.Current.IsPassword || cand.Current.IsOffscreen) continue;
+                    var nm = cand.Current.Name?.Trim() ?? "";
+                    if (nm.Length == 0) continue;
+                    var nmLower = nm.ToLowerInvariant();
+
+                    // Prevent classic YouTube/browser collisions!
+                    if (wantLike && (nmLower.Contains("dislike") || nmLower.Contains("unlike"))) continue;
+                    if (wantSubscribe && (nmLower.Contains("unsubscribe") || nmLower.Contains("subscribed") || nmLower.Contains("subscriptions"))) continue;
+
+                    var ct = cand.Current.ControlType;
+                    bool isInteractive = ct == ControlType.Button || ct == ControlType.TabItem || ct == ControlType.Hyperlink ||
+                                         ct == ControlType.MenuItem || ct == ControlType.SplitButton || ct == ControlType.CheckBox ||
+                                         ct == ControlType.RadioButton || ct == ControlType.ListItem;
+
+                    int score = 0;
+                    var nLow = needle.ToLowerInvariant();
+                    if (nmLower.Equals(nLow, StringComparison.Ordinal))
+                        score = 100;
+                    else if (nmLower.StartsWith(nLow + " ", StringComparison.Ordinal) || nmLower.StartsWith(nLow + ",", StringComparison.Ordinal))
+                        score = 80;
+                    else if (nmLower.Contains(" " + nLow + " ", StringComparison.Ordinal) || nmLower.EndsWith(" " + nLow, StringComparison.Ordinal))
+                        score = 55;
+                    else if (!wantLike && !wantSubscribe && nmLower.Contains(nLow, StringComparison.Ordinal))
+                        score = 35;
+
+                    if (score == 0) continue;
+                    if (isInteractive) score += 50;
+                    if (wantLike && nmLower.Contains("like this video", StringComparison.Ordinal)) score += 45;
+                    if (wantSubscribe && ct == ControlType.Button && nmLower.StartsWith("subscribe", StringComparison.Ordinal)) score += 45;
+
+                    var r = cand.Current.BoundingRectangle;
+                    bool hasBounds = !r.IsEmpty && !double.IsNaN(r.X) && r.Width >= 8 && r.Height >= 8;
+                    if (hasBounds) score += 20;
+
+                    if (score > bestScore)
                     {
-                        var nm = cand.Current.Name;
-                        if (!string.IsNullOrEmpty(nm) && nm.Contains(controlName, StringComparison.OrdinalIgnoreCase) && !cand.Current.IsPassword)
-                        {
-                            el = cand;
-                            break;
-                        }
+                        bestScore = score;
+                        bestEl = cand;
+                        bestName = nm;
+                        bestBounds = hasBounds ? new Rect(r.X, r.Y, r.Width, r.Height) : null;
                     }
-                    catch { }
                 }
+                catch { }
             }
-            if (el is null)
+
+            if (bestEl is null || bestScore < 60)
                 return new UiControlResult(false, $"Control '{controlName}' was not found in the active window.");
 
-            if (el.Current.IsPassword)
-                return new UiControlResult(false, "Refused: cannot interact with password fields.");
+            return new UiControlResult(true, $"Found '{bestName}'.", bestBounds);
+        }
+        catch (Exception ex)
+        {
+            return new UiControlResult(false, $"UI Automation error: {ex.Message}");
+        }
+    }
 
-            var r = el.Current.BoundingRectangle;
-            Rect? bounds = (r.IsEmpty || double.IsNaN(r.X) || r.Width <= 0 || r.Height <= 0) ? null : new Rect(r.X, r.Y, r.Width, r.Height);
+    public static UiControlResult FindBrowserTabBounds(IntPtr browserHwnd, string direction, string? tabName, int index)
+    {
+        if (browserHwnd == IntPtr.Zero)
+            return new UiControlResult(false, "No browser window found.");
+        try
+        {
+            var root = AutomationElement.FromHandle(browserHwnd);
+            if (root is null)
+                return new UiControlResult(false, "Browser window does not expose UI Automation.");
 
-            if (el.TryGetCurrentPattern(InvokePattern.Pattern, out var invObj) && invObj is InvokePattern inv)
+            var rawTabs = root.FindAll(TreeScope.Descendants, new AndCondition(
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.TabItem),
+                new PropertyCondition(AutomationElement.IsEnabledProperty, true)));
+
+            var tabs = new List<(string Name, Rect Bounds, bool Selected)>();
+            foreach (AutomationElement t in rawTabs)
             {
-                inv.Invoke();
-                return new UiControlResult(true, $"Clicked '{el.Current.Name}'.", bounds);
+                try
+                {
+                    if (t.Current.IsOffscreen) continue;
+                    var r = t.Current.BoundingRectangle;
+                    if (r.IsEmpty || double.IsNaN(r.X) || r.Width < 20 || r.Height < 12) continue;
+                    // Browser tab strip is near the top of the window — skip web-page tab controls far below!
+                    var winRect = root.Current.BoundingRectangle;
+                    if (!winRect.IsEmpty && r.Top > winRect.Top + 130) continue;
+
+                    bool sel = false;
+                    if (t.TryGetCurrentPattern(SelectionItemPattern.Pattern, out var spObj) && spObj is SelectionItemPattern sp)
+                        sel = sp.Current.IsSelected;
+                    tabs.Add((t.Current.Name ?? "", new Rect(r.X, r.Y, r.Width, r.Height), sel));
+                }
+                catch { }
             }
-            if (el.TryGetCurrentPattern(SelectionItemPattern.Pattern, out var selObj) && selObj is SelectionItemPattern sel)
+
+            if (tabs.Count == 0)
+                return new UiControlResult(false, "No browser tabs exposed by UI Automation.");
+
+            tabs.Sort((a, b) => a.Bounds.Left.CompareTo(b.Bounds.Left));
+
+            if (direction == "next" || direction == "prev")
             {
-                sel.Select();
-                return new UiControlResult(true, $"Selected '{el.Current.Name}'.", bounds);
+                int curIdx = tabs.FindIndex(t => t.Selected);
+                if (curIdx < 0) curIdx = 0;
+                int targetIdx = direction == "next"
+                    ? (curIdx + 1) % tabs.Count
+                    : (curIdx - 1 + tabs.Count) % tabs.Count;
+                var chosen = tabs[targetIdx];
+                return new UiControlResult(true, $"Switched to tab '{chosen.Name}'.", chosen.Bounds);
             }
-            if (el.TryGetCurrentPattern(TogglePattern.Pattern, out var togObj) && togObj is TogglePattern tog)
+
+            if (direction == "index")
             {
-                tog.Toggle();
-                return new UiControlResult(true, $"Toggled '{el.Current.Name}'.", bounds);
+                int targetIdx = Math.Clamp(index - 1, 0, tabs.Count - 1);
+                if (index > tabs.Count)
+                    return new UiControlResult(false, $"Only {tabs.Count} tabs are open.");
+                var chosen = tabs[targetIdx];
+                return new UiControlResult(true, $"Switched to tab '{chosen.Name}'.", chosen.Bounds);
             }
-            if (bounds is not null)
+
+            if (direction == "name" && !string.IsNullOrWhiteSpace(tabName))
             {
-                int cx = (int)Math.Round(bounds.Value.Left + bounds.Value.Width / 2.0);
-                int cy = (int)Math.Round(bounds.Value.Top + bounds.Value.Height / 2.0);
+                var q = tabName.Trim();
+                var match = tabs.FirstOrDefault(t => t.Name.Equals(q, StringComparison.OrdinalIgnoreCase));
+                if (match.Bounds == Rect.Empty)
+                    match = tabs.FirstOrDefault(t => t.Name.StartsWith(q, StringComparison.OrdinalIgnoreCase));
+                if (match.Bounds == Rect.Empty)
+                    match = tabs.FirstOrDefault(t => t.Name.Contains(q, StringComparison.OrdinalIgnoreCase));
+                if (match.Bounds != Rect.Empty)
+                    return new UiControlResult(true, $"Switched to tab '{match.Name}'.", match.Bounds);
+                return new UiControlResult(false, $"No open tab matching '{tabName}'.");
+            }
+
+            return new UiControlResult(false, "Invalid tab switch request.");
+        }
+        catch (Exception ex)
+        {
+            return new UiControlResult(false, $"Tab lookup error: {ex.Message}");
+        }
+    }
+
+    public static UiControlResult ClickNamedControl(IntPtr targetWindowHwnd, string controlName)
+    {
+        if (targetWindowHwnd == IntPtr.Zero)
+            return new UiControlResult(false, "No active window found.");
+        try
+        {
+            var found = FindNamedControlBounds(targetWindowHwnd, controlName);
+            if (!found.Ok)
+                return found;
+            if (found.Bounds is not null)
+            {
+                int cx = (int)Math.Round(found.Bounds.Value.Left + found.Bounds.Value.Width / 2.0);
+                int cy = (int)Math.Round(found.Bounds.Value.Top + found.Bounds.Value.Height / 2.0);
                 Win32Interop.ClickAtScreenPoint(cx, cy);
-                return new UiControlResult(true, $"Clicked '{el.Current.Name}'.", bounds);
+                return new UiControlResult(true, found.Message.Replace("Found ", "Clicked "), found.Bounds);
             }
-            return new UiControlResult(false, $"Control '{el.Current.Name}' does not support invoke/click via UI Automation.", bounds);
+            return new UiControlResult(false, $"Control '{controlName}' has no clickable screen bounds.");
         }
         catch (Exception ex)
         {

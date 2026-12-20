@@ -34,6 +34,9 @@ public sealed class FakeExecutor : IActionExecutor
     public Task<ActionResult> ExecuteScrollAsync(string direction, int amount, bool continuous, CancellationToken ct) =>
         Task.FromResult(new ActionResult(true, AssistantState.Done, $"Scrolled {direction}"));
 
+    public Task<ActionResult> ExecuteSwitchTabAsync(string direction, string? tabName, int index, ExecutionContextSnapshot ctx, CancellationToken ct) =>
+        Task.FromResult(new ActionResult(true, AssistantState.Done, $"Switched tab {direction} {tabName ?? index.ToString()}"));
+
     public Task<ActionResult> ExecuteClickNamedControlAsync(string controlName, ExecutionContextSnapshot ctx, CancellationToken ct) =>
         Task.FromResult(new ActionResult(true, AssistantState.Done, $"Clicked {controlName}"));
 
@@ -334,6 +337,63 @@ public class NexPilotTests
         Assert.Equal("double_click_target", ActionDispatcher.ActionTypeToToolName(ActionType.DoubleClickScreenTarget));
         Assert.Equal("system_brightness", ActionDispatcher.ActionTypeToToolName(ActionType.SystemBrightness));
         Assert.Equal("battery_status", ActionDispatcher.ActionTypeToToolName(ActionType.BatteryStatus));
+        Assert.Equal("Microsoft Store", CommandParser.NormalizeAppAlias("microsoft store"));
+        Assert.True(GeminiClient.IsValidProxyUrl("https://nexpilot-proxy.vercel.app"));
+        Assert.False(GeminiClient.IsValidProxyUrl("http://nexpilot-proxy.vercel.app"));
+        Assert.False(GeminiClient.IsValidProxyUrl("https://user:pass@example.com"));
+        Assert.Equal("Unreal Engine", CommandParser.NormalizeAppAlias("unreal engine"));
+        Assert.Equal("Unreal Engine", CommandParser.NormalizeAppAlias("ue5"));
+        Assert.Equal("Unreal Engine", CommandParser.NormalizeAppAlias("అన్రియల్ ఇంజిన్"));
+        Assert.Equal("switch_tab", ActionDispatcher.ActionTypeToToolName(ActionType.SwitchTab));
+    }
+
+    [Theory]
+    [InlineData("next tab", "next", null, 3)]
+    [InlineData("పక్క ట్యాబ్", "next", null, 3)]
+    [InlineData("previous tab", "prev", null, 3)]
+    [InlineData("ముందు ట్యాబ్", "prev", null, 3)]
+    [InlineData("tab 2", "index", null, 2)]
+    [InlineData("రెండో ట్యాబ్", "index", null, 2)]
+    [InlineData("switch to youtube tab", "name", "youtube", 3)]
+    [InlineData("యూట్యూబ్ ట్యాబ్ ఓపెన్ చేయి", "name", "YouTube", 3)]
+    public void ParsesBrowserTabSwitchEnglishAndTelugu(string input, string expectedDir, string? expectedName, int expectedAmount)
+    {
+        var p = CommandParser.TryParseLocal(input, 1);
+        Assert.NotNull(p);
+        Assert.Equal(ActionType.SwitchTab, p.Type);
+        Assert.Equal(expectedDir, p.Direction);
+        Assert.Equal(expectedName, p.Target);
+        Assert.Equal(expectedAmount, p.Amount);
+    }
+
+    [Theory]
+    [InlineData("like this video", "YouTube Like button")]
+    [InlineData("లైక్ చేయి", "YouTube Like button")]
+    [InlineData("subscribe to this channel", "YouTube Subscribe button")]
+    [InlineData("సబ్స్క్రైబ్ చేయి", "YouTube Subscribe button")]
+    [InlineData("share video", "YouTube Share button")]
+    [InlineData("skip ad", "Skip Ad button")]
+    public void ParsesYouTubeActionButtonsEnglishAndTelugu(string input, string expectedTarget)
+    {
+        var p = CommandParser.TryParseLocal(input, 1);
+        Assert.NotNull(p);
+        Assert.Equal(ActionType.ClickScreenTarget, p.Type);
+        Assert.Equal(expectedTarget, p.Target);
+    }
+
+    [Fact]
+    public void ValidatesNewTabAndEditorShortcuts()
+    {
+        Assert.Null(ActionDispatcher.ValidateProposal(new ActionProposal("t1", ActionType.SwitchTab, 1, Direction: "next")));
+        Assert.Null(ActionDispatcher.ValidateProposal(new ActionProposal("t2", ActionType.SwitchTab, 1, Direction: "index", Amount: 3)));
+        Assert.NotNull(ActionDispatcher.ValidateProposal(new ActionProposal("t3", ActionType.SwitchTab, 1, Direction: "index", Amount: 12)));
+        Assert.NotNull(ActionDispatcher.ValidateProposal(new ActionProposal("t4", ActionType.SwitchTab, 1, Direction: "name", Target: "")));
+        Assert.Null(ActionDispatcher.ValidateProposal(new ActionProposal("k10", ActionType.PressKey, 1, Target: "ctrl+tab")));
+        Assert.Null(ActionDispatcher.ValidateProposal(new ActionProposal("k11", ActionType.PressKey, 1, Target: "ctrl+shift+tab")));
+        Assert.Null(ActionDispatcher.ValidateProposal(new ActionProposal("k12", ActionType.PressKey, 1, Target: "ctrl+d")));
+        Assert.Null(ActionDispatcher.ValidateProposal(new ActionProposal("k13", ActionType.PressKey, 1, Target: "shift+a")));
+        Assert.Null(ActionDispatcher.ValidateProposal(new ActionProposal("k14", ActionType.PressKey, 1, Target: "shift+d")));
+        Assert.Null(ActionDispatcher.ValidateProposal(new ActionProposal("k15", ActionType.PressKey, 1, Target: "ctrl+2")));
     }
 
     [Theory]

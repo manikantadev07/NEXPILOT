@@ -6,6 +6,7 @@ public interface IActionExecutor
     Task<ActionResult> ExecuteFocusWindowAsync(string titleOrProcess, CancellationToken ct);
     Task<ActionResult> ExecuteOpenSiteAsync(string url, CancellationToken ct);
     Task<ActionResult> ExecuteScrollAsync(string direction, int amount, bool continuous, CancellationToken ct);
+    Task<ActionResult> ExecuteSwitchTabAsync(string direction, string? tabName, int index, ExecutionContextSnapshot ctx, CancellationToken ct);
     Task<ActionResult> ExecuteClickNamedControlAsync(string controlName, ExecutionContextSnapshot ctx, CancellationToken ct);
     Task<ActionResult> ExecuteClickScreenTargetAsync(string targetDescription, ExecutionContextSnapshot ctx, CancellationToken ct, string button = "left");
     Task<ActionResult> ExecuteMoveMouseToTargetAsync(string targetDescription, ExecutionContextSnapshot ctx, CancellationToken ct);
@@ -47,11 +48,12 @@ public sealed class ActionDispatcher
         "slash", "plus", "minus", "bracketleft", "bracketright", "comma", "period",
         // Function keys (Alt+F4 explicitly blocked)
         "f1", "f2", "f3", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12",
-        // Safe editing / browser / app chords (VN, Premiere Pro, CapCut, DaVinci, Office, Chrome, Edge)
-        "ctrl+a", "ctrl+b", "ctrl+c", "ctrl+v", "ctrl+x", "ctrl+z", "ctrl+y", "ctrl+shift+z",
-        "ctrl+s", "ctrl+k", "ctrl+f", "ctrl+l", "ctrl+n", "ctrl+o", "ctrl+p", "ctrl+t", "ctrl+w",
-        "ctrl+e", "ctrl+i", "ctrl+u", "ctrl+plus", "ctrl+minus", "ctrl+0",
-        "alt+tab", "alt+left", "alt+right"
+        // Safe editing / browser / 3D app chords (Chrome, Edge, VN, Premiere Pro, CapCut, DaVinci, Blender, Unity, Unreal Engine, Office)
+        "ctrl+a", "ctrl+b", "ctrl+c", "ctrl+d", "ctrl+e", "ctrl+f", "ctrl+g", "ctrl+i", "ctrl+k", "ctrl+l",
+        "ctrl+n", "ctrl+o", "ctrl+p", "ctrl+r", "ctrl+s", "ctrl+t", "ctrl+u", "ctrl+v", "ctrl+w", "ctrl+x", "ctrl+y", "ctrl+z",
+        "ctrl+shift+z", "ctrl+shift+s", "ctrl+shift+t", "ctrl+tab", "ctrl+shift+tab", "ctrl+space",
+        "ctrl+plus", "ctrl+minus", "ctrl+0", "ctrl+1", "ctrl+2", "ctrl+3", "ctrl+4", "ctrl+5", "ctrl+6", "ctrl+7", "ctrl+8", "ctrl+9",
+        "shift+a", "shift+d", "alt+a", "alt+enter", "alt+tab", "alt+left", "alt+right"
     };
 
     public static bool IsAllowedKey(string? keyName)
@@ -69,6 +71,7 @@ public sealed class ActionDispatcher
         ActionType.FocusWindow => "focus_window",
         ActionType.OpenSite => "open_site",
         ActionType.Scroll => "scroll",
+        ActionType.SwitchTab => "switch_tab",
         ActionType.ClickNamedControl => "click_named_control",
         ActionType.ClickScreenTarget => "click_screen_target",
         ActionType.DoubleClickScreenTarget => "double_click_target",
@@ -200,6 +203,15 @@ public sealed class ActionDispatcher
                     return $"Scroll amount must be between 1 and {CommandParser.MaxScrollNotches}.";
                 return null;
 
+            case ActionType.SwitchTab:
+                if (p.Direction is not ("next" or "prev" or "index" or "name"))
+                    return "Tab switch action must be next, prev, index, or name.";
+                if (p.Direction == "index" && (p.Amount < 1 || p.Amount > 9))
+                    return "Tab index must be between 1 and 9.";
+                if (p.Direction == "name" && (string.IsNullOrWhiteSpace(p.Target) || p.Target.Length > 100))
+                    return "Tab name is required.";
+                return null;
+
             case ActionType.ClickNamedControl:
             case ActionType.ClickScreenTarget:
             case ActionType.DoubleClickScreenTarget:
@@ -312,7 +324,7 @@ public sealed class ActionDispatcher
         }
 
         var ctx = _executor.GetContextSnapshot(proposal.Generation);
-        if (proposal.Type is ActionType.TypeText or ActionType.ClickNamedControl or ActionType.ClickScreenTarget or ActionType.DoubleClickScreenTarget or ActionType.RightClickScreenTarget or ActionType.MoveMouseToTarget or ActionType.DragMouseBetweenTargets or ActionType.Scroll or ActionType.PressKey or ActionType.SearchYouTube or ActionType.PlayYouTubeVideo)
+        if (proposal.Type is ActionType.TypeText or ActionType.SwitchTab or ActionType.ClickNamedControl or ActionType.ClickScreenTarget or ActionType.DoubleClickScreenTarget or ActionType.RightClickScreenTarget or ActionType.MoveMouseToTarget or ActionType.DragMouseBetweenTargets or ActionType.Scroll or ActionType.PressKey or ActionType.SearchYouTube or ActionType.PlayYouTubeVideo)
         {
             if (ctx.IsSecureOrBlockedApp || (ctx.ActiveProcessName is not null && BlockedProcesses.Contains(ctx.ActiveProcessName)))
             {
@@ -355,6 +367,12 @@ public sealed class ActionDispatcher
                     var scrRes = await _executor.ExecuteScrollAsync(proposal.Direction!, proposal.Amount, proposal.Continuous, ct);
                     StateChanged?.Invoke(scrRes.State, scrRes.Message);
                     return scrRes;
+
+                case ActionType.SwitchTab:
+                    StateChanged?.Invoke(AssistantState.Opening, "Switching tab");
+                    var tabRes = await _executor.ExecuteSwitchTabAsync(proposal.Direction!, proposal.Target, proposal.Amount, ctx, ct);
+                    StateChanged?.Invoke(tabRes.State, tabRes.Message);
+                    return tabRes;
 
                 case ActionType.ClickNamedControl:
                     StateChanged?.Invoke(AssistantState.Opening, $"Clicking {proposal.Target}");

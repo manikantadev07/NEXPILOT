@@ -22,6 +22,141 @@ public sealed class GeminiClient : IDisposable
 
     public void Dispose() => _http.Dispose();
 
+    public static bool IsValidProxyUrl(string? url) =>
+        Uri.TryCreate(url?.Trim(), UriKind.Absolute, out var u) && u.Scheme == Uri.UriSchemeHttps && string.IsNullOrEmpty(u.UserInfo);
+
+    public async Task<GeminiTextResult> TestProxyHealthAsync(string proxyUrl, string proxyToken, CancellationToken ct = default)
+    {
+        if (!IsValidProxyUrl(proxyUrl))
+            return new GeminiTextResult(false, "", "Proxy URL must start with https://");
+        if (string.IsNullOrWhiteSpace(proxyToken))
+            return new GeminiTextResult(false, "", "Proxy token is missing.");
+        try
+        {
+            var baseUrl = proxyUrl.Trim().TrimEnd('/');
+            using var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/text")
+            {
+                Content = new StringContent(JsonSerializer.Serialize(new { prompt = "Reply with OK" }), Encoding.UTF8, "application/json")
+            };
+            req.Headers.Add("x-nexpilot-token", proxyToken.Trim());
+            using var resp = await _http.SendAsync(req, ct);
+            var body = await resp.Content.ReadAsStringAsync(ct);
+            if (!resp.IsSuccessStatusCode)
+                return new GeminiTextResult(false, "", ExtractApiError(body) ?? $"HTTP {(int)resp.StatusCode}", (int)resp.StatusCode);
+            using var doc = JsonDocument.Parse(body);
+            var txt = doc.RootElement.TryGetProperty("text", out var t) ? t.GetString() ?? "OK" : "OK";
+            return new GeminiTextResult(true, txt, HttpStatus: (int)resp.StatusCode);
+        }
+        catch (Exception ex)
+        {
+            return new GeminiTextResult(false, "", ex.Message);
+        }
+    }
+
+    public async Task<GeminiTextResult> GenerateTextViaProxyAsync(string proxyUrl, string proxyToken, string prompt, CancellationToken ct = default)
+    {
+        if (!IsValidProxyUrl(proxyUrl) || string.IsNullOrWhiteSpace(proxyToken))
+            return new GeminiTextResult(false, "", "Proxy configuration is missing.");
+        try
+        {
+            var baseUrl = proxyUrl.Trim().TrimEnd('/');
+            using var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/text")
+            {
+                Content = new StringContent(JsonSerializer.Serialize(new { prompt }), Encoding.UTF8, "application/json")
+            };
+            req.Headers.Add("x-nexpilot-token", proxyToken.Trim());
+            using var resp = await _http.SendAsync(req, ct);
+            var body = await resp.Content.ReadAsStringAsync(ct);
+            if (!resp.IsSuccessStatusCode)
+                return new GeminiTextResult(false, "", ExtractApiError(body) ?? $"HTTP {(int)resp.StatusCode}", (int)resp.StatusCode);
+            using var doc = JsonDocument.Parse(body);
+            var txt = doc.RootElement.TryGetProperty("text", out var t) ? t.GetString() ?? "" : "";
+            return new GeminiTextResult(true, txt, HttpStatus: (int)resp.StatusCode);
+        }
+        catch (Exception ex)
+        {
+            return new GeminiTextResult(false, "", ex.Message);
+        }
+    }
+
+    public async Task<(bool Ok, string To, string Subject, string Body, string? Error)> DraftEmailViaProxyAsync(
+        string proxyUrl,
+        string proxyToken,
+        string instruction,
+        IReadOnlyDictionary<string, string> addressBook,
+        CancellationToken ct = default)
+    {
+        if (!IsValidProxyUrl(proxyUrl) || string.IsNullOrWhiteSpace(proxyToken))
+            return (false, "", "", "", "Proxy configuration is missing.");
+        var contacts = addressBook.Count == 0
+            ? "No contacts saved."
+            : string.Join(", ", addressBook.Select(kv => $"{kv.Key}: {kv.Value}"));
+        try
+        {
+            var baseUrl = proxyUrl.Trim().TrimEnd('/');
+            using var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/draft")
+            {
+                Content = new StringContent(JsonSerializer.Serialize(new { instruction, contacts }), Encoding.UTF8, "application/json")
+            };
+            req.Headers.Add("x-nexpilot-token", proxyToken.Trim());
+            using var resp = await _http.SendAsync(req, ct);
+            var body = await resp.Content.ReadAsStringAsync(ct);
+            if (!resp.IsSuccessStatusCode)
+                return (false, "", "", "", ExtractApiError(body) ?? $"HTTP {(int)resp.StatusCode}");
+            using var doc = JsonDocument.Parse(body);
+            var r = doc.RootElement;
+            return (true,
+                r.TryGetProperty("to", out var t) ? t.GetString() ?? "" : "",
+                r.TryGetProperty("subject", out var s) ? s.GetString() ?? "" : "",
+                r.TryGetProperty("body", out var b) ? b.GetString() ?? "" : "",
+                null);
+        }
+        catch (Exception ex)
+        {
+            return (false, "", "", "", ex.Message);
+        }
+    }
+
+    public async Task<VisionTargetResult> FindScreenTargetViaProxyAsync(
+        string proxyUrl,
+        string proxyToken,
+        byte[] jpegBytes,
+        string targetDescription,
+        CancellationToken ct = default)
+    {
+        if (!IsValidProxyUrl(proxyUrl) || string.IsNullOrWhiteSpace(proxyToken))
+            return new VisionTargetResult(false, false, 0, 0, "", false, "Proxy configuration is missing.");
+        try
+        {
+            var baseUrl = proxyUrl.Trim().TrimEnd('/');
+            using var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/vision")
+            {
+                Content = new StringContent(JsonSerializer.Serialize(new
+                {
+                    imageBase64 = Convert.ToBase64String(jpegBytes),
+                    targetDescription
+                }), Encoding.UTF8, "application/json")
+            };
+            req.Headers.Add("x-nexpilot-token", proxyToken.Trim());
+            using var resp = await _http.SendAsync(req, ct);
+            var body = await resp.Content.ReadAsStringAsync(ct);
+            if (!resp.IsSuccessStatusCode)
+                return new VisionTargetResult(false, false, 0, 0, "", false, ExtractApiError(body) ?? $"HTTP {(int)resp.StatusCode}");
+            using var doc = JsonDocument.Parse(body);
+            var r = doc.RootElement;
+            bool found = r.TryGetProperty("found", out var f) && f.ValueKind == JsonValueKind.True;
+            double x = r.TryGetProperty("x", out var xe) && xe.TryGetDouble(out var xv) ? Math.Clamp(xv, 0.0, 1.0) : 0.0;
+            double y = r.TryGetProperty("y", out var ye) && ye.TryGetDouble(out var yv) ? Math.Clamp(yv, 0.0, 1.0) : 0.0;
+            string label = r.TryGetProperty("label", out var le) ? le.GetString() ?? "" : "";
+            bool risky = r.TryGetProperty("isHighRisk", out var re) && re.ValueKind == JsonValueKind.True;
+            return new VisionTargetResult(true, found, x, y, label, risky);
+        }
+        catch (Exception ex)
+        {
+            return new VisionTargetResult(false, false, 0, 0, "", false, ex.Message);
+        }
+    }
+
     /// <summary>
     /// Validates the user's Gemini API key against the configured text model (default: gemini-helium).
     /// Performs a harmless minimal text request with zero side effects.
@@ -330,6 +465,44 @@ public sealed class GeminiLiveSession : IAsyncDisposable
 
     public bool IsConnected => _ws?.State == WebSocketState.Open;
 
+    public async Task<(bool Ok, string? Error)> ConnectViaProxyAsync(
+        string proxyUrl,
+        string proxyToken,
+        string model,
+        Func<long> currentGeneration,
+        CancellationToken ct = default)
+    {
+        if (!GeminiClient.IsValidProxyUrl(proxyUrl) || string.IsNullOrWhiteSpace(proxyToken))
+            return (false, "Proxy URL or token is missing.");
+
+        string ephemeralToken;
+        string targetModel = model;
+        try
+        {
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+            var baseUrl = proxyUrl.Trim().TrimEnd('/');
+            using var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/token");
+            req.Headers.Add("x-nexpilot-token", proxyToken.Trim());
+            using var resp = await http.SendAsync(req, ct);
+            var body = await resp.Content.ReadAsStringAsync(ct);
+            if (!resp.IsSuccessStatusCode)
+                return (false, $"Proxy auth HTTP {(int)resp.StatusCode}: {body}");
+            using var doc = JsonDocument.Parse(body);
+            ephemeralToken = doc.RootElement.TryGetProperty("token", out var tokEl) ? tokEl.GetString() ?? "" : "";
+            if (doc.RootElement.TryGetProperty("model", out var mEl) && !string.IsNullOrWhiteSpace(mEl.GetString()))
+                targetModel = mEl.GetString()!;
+            if (string.IsNullOrWhiteSpace(ephemeralToken))
+                return (false, "Proxy did not return an ephemeral token.");
+        }
+        catch (Exception ex)
+        {
+            return (false, $"Proxy token error: {ex.Message}");
+        }
+
+        var wsUri = new Uri($"wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained?access_token={Uri.EscapeDataString(ephemeralToken)}");
+        return await ConnectCoreAsync(wsUri, targetModel, currentGeneration, ct);
+    }
+
     public async Task<(bool Ok, string? Error)> ConnectAsync(
         string apiKey,
         string model,
@@ -339,11 +512,20 @@ public sealed class GeminiLiveSession : IAsyncDisposable
         if (string.IsNullOrWhiteSpace(apiKey))
             return (false, "Gemini API key missing.");
 
+        var uri = new Uri($"wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key={Uri.EscapeDataString(apiKey.Trim())}");
+        return await ConnectCoreAsync(uri, model, currentGeneration, ct);
+    }
+
+    private async Task<(bool Ok, string? Error)> ConnectCoreAsync(
+        Uri uri,
+        string model,
+        Func<long> currentGeneration,
+        CancellationToken ct)
+    {
         await DisposeAsync();
         _ws = new ClientWebSocket();
         _cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
 
-        var uri = new Uri($"wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key={Uri.EscapeDataString(apiKey.Trim())}");
         try
         {
             await _ws.ConnectAsync(uri, _cts.Token);
@@ -377,11 +559,14 @@ public sealed class GeminiLiveSession : IAsyncDisposable
                                        "for volume control (increase, decrease, mute, unmute, set percent) ALWAYS call system_volume (never tell the user to open Settings); " +
                                        "for screen brightness (increase, decrease, set percent) ALWAYS call system_brightness; " +
                                        "for battery / charge percentage ALWAYS call battery_status; " +
-                                       "for any app (Chrome, Edge, VN, Adobe Premiere Pro, CapCut, Notepad, Calculator, etc.) use open_app; " +
+                                       "for any app (Chrome, Edge, VN, Adobe Premiere Pro, CapCut, Photoshop, Blender, Unity Hub, Unreal Engine, Notepad, Calculator, etc.) use open_app; " +
+                                       "for switching browser tabs (next, previous, tab number 1-9, or tab name like YouTube/Gmail) ALWAYS call switch_tab so the mouse arrow smoothly clicks the tab; " +
                                        "for searching or changing the YouTube search bar use search_youtube; " +
                                        "to see the screen and play a YouTube video use play_youtube_video; " +
-                                       "to click, double-click, right-click, move the mouse cursor, or drag items/clips on ANY app screen (including VN and Premiere Pro timelines) use click_screen_target, double_click_target, right_click_target, move_mouse, or drag_mouse; " +
-                                       "to press editing/app keyboard shortcuts (ctrl+b, ctrl+k, ctrl+z, ctrl+y, ctrl+s, ctrl+c, ctrl+v, ctrl+x, ctrl+a, space, j, k, l, i, o, c, v, m, enter, tab, delete, arrows, f1-f12) use press_key; " +
+                                       "for YouTube buttons (Like, Dislike, Subscribe, Share, Comment, Skip Ad, Fullscreen) or ANY visible button/menu/object in Chrome, Unity, Unreal Engine, Blender, VN, Premiere Pro, or Photoshop, ALWAYS call click_screen_target, double_click_target, right_click_target, move_mouse, or drag_mouse (never say you cannot click buttons); " +
+                                       "you may emit multiple fast tool calls in sequence for multi-step edits (NexPilot executes them strictly in order with smooth visible mouse movement and keyboard shortcuts); " +
+                                       "to press browser/video/3D editor shortcuts (ctrl+tab, ctrl+shift+tab, ctrl+d duplicate, shift+a add in Blender, shift+d duplicate, w/e/r/q/f move/rotate/scale/focus in Unity/Unreal, ctrl+b, ctrl+k, ctrl+z, ctrl+y, ctrl+shift+z, ctrl+s, ctrl+g, ctrl+r, ctrl+space, ctrl+1..9, space, j, k, l, i, o, c, v, m, enter, tab, delete, arrows, f1-f12) use press_key; " +
+                                       "be honest if a user asks to sculpt a complete complex 3D model from scratch in one shot — perform the real visible steps/shortcuts you can and guide them step by step without pretending the full model is finished; " +
                                        "to replace text set clearExisting=true and set pressEnter=true when submitting; " +
                                        "to draft an email (translate Telugu instruction to English email when asked, normalize spoken email addresses like 'v krishna 9299 at gmail dot com') use draft_email. " +
                                        "Never send emails without fresh explicit user confirmation. Stop immediately if the user says Stop, ఆపు, or ఆపేయ్."
@@ -399,7 +584,8 @@ public sealed class GeminiLiveSession : IAsyncDisposable
                                 new { name = "search_youtube", description = "Focus YouTube's search bar (opening YouTube if needed), clear old text, type the query visibly, and press Enter.", parameters = new { type = "OBJECT", properties = new { query = new { type = "STRING" } }, required = new[] { "query" } } },
                                 new { name = "play_youtube_video", description = "Look at the real screen and click/play a YouTube video by title or description (e.g. 'first video').", parameters = new { type = "OBJECT", properties = new { description = new { type = "STRING" } }, required = new[] { "description" } } },
                                 new { name = "scroll", description = "Scroll active window up or down.", parameters = new { type = "OBJECT", properties = new { direction = new { type = "STRING" }, amount = new { type = "INTEGER" } }, required = new[] { "direction" } } },
-                                new { name = "click_named_control", description = "Click a named UI control via Windows UI Automation.", parameters = new { type = "OBJECT", properties = new { name = new { type = "STRING" } }, required = new[] { "name" } } },
+                                new { name = "switch_tab", description = "Switch Chrome/Edge browser tabs by moving the mouse arrow smoothly to click the tab (next, prev, index 1..9, or name).", parameters = new { type = "OBJECT", properties = new { action = new { type = "STRING", description = "next, prev, index, or name" }, name = new { type = "STRING", description = "Tab title fragment when action=name" }, index = new { type = "INTEGER", description = "1-based tab number 1..9 when action=index" } }, required = new[] { "action" } } },
+                                new { name = "click_named_control", description = "Move the mouse arrow smoothly and click a named button/control (falls back to screen vision if needed).", parameters = new { type = "OBJECT", properties = new { name = new { type = "STRING" } }, required = new[] { "name" } } },
                                 new { name = "click_screen_target", description = "Inspect the real screen with vision and left-click a visible target described by the user.", parameters = new { type = "OBJECT", properties = new { description = new { type = "STRING" } }, required = new[] { "description" } } },
                                 new { name = "double_click_target", description = "Inspect the real screen with vision and double-click a visible item, file, or clip.", parameters = new { type = "OBJECT", properties = new { description = new { type = "STRING" } }, required = new[] { "description" } } },
                                 new { name = "right_click_target", description = "Inspect the real screen with vision and right-click a visible item, clip, or control.", parameters = new { type = "OBJECT", properties = new { description = new { type = "STRING" } }, required = new[] { "description" } } },
@@ -409,7 +595,7 @@ public sealed class GeminiLiveSession : IAsyncDisposable
                                 new { name = "system_brightness", description = "Directly adjust Windows laptop display brightness.", parameters = new { type = "OBJECT", properties = new { action = new { type = "STRING", description = "up, down, or set" }, amount = new { type = "INTEGER", description = "Step percent (default 15) or target percent 0..100 for set" } }, required = new[] { "action" } } },
                                 new { name = "battery_status", description = "Read the exact laptop battery charge percentage and charging state.", parameters = new { type = "OBJECT", properties = new { } } },
                                 new { name = "type_text", description = "Type Telugu or English text at the active cursor. Optionally clear existing text first and press Enter.", parameters = new { type = "OBJECT", properties = new { text = new { type = "STRING" }, clearExisting = new { type = "BOOLEAN" }, pressEnter = new { type = "BOOLEAN" } }, required = new[] { "text" } } },
-                                new { name = "press_key", description = "Press a safe key or editing shortcut (enter, escape, tab, shift+tab, backspace, delete, space, up, down, left, right, home, end, pageup, pagedown, slash, f1-f12, single letters/digits like c/v/j/k/l/i/o/m, ctrl+a/b/c/v/x/z/y/s/k/f/l/n/o/p/t/w/plus/minus/0, ctrl+shift+z, alt+tab, alt+left/right).", parameters = new { type = "OBJECT", properties = new { key = new { type = "STRING" } }, required = new[] { "key" } } },
+                                new { name = "press_key", description = "Press a safe key or browser/video/3D shortcut (enter, escape, tab, shift+tab, backspace, delete, insert, space, up, down, left, right, home, end, pageup, pagedown, slash, f1-f12, single letters/digits like w/e/r/q/f/c/v/j/k/l/i/o/m, ctrl+a/b/c/d/e/f/g/i/k/l/n/o/p/r/s/t/u/v/w/x/y/z, ctrl+shift+z/s/t, ctrl+tab, ctrl+shift+tab, ctrl+space, ctrl+1..9, shift+a/d, alt+a/enter/tab/left/right).", parameters = new { type = "OBJECT", properties = new { key = new { type = "STRING" } }, required = new[] { "key" } } },
                                 new { name = "draft_email", description = "Draft an email visibly in Gmail for user review (never sends automatically).", parameters = new { type = "OBJECT", properties = new { to = new { type = "STRING" }, subject = new { type = "STRING" }, body = new { type = "STRING" } }, required = new[] { "body" } } },
                                 new { name = "cancel", description = "Immediately stop all active actions.", parameters = new { type = "OBJECT", properties = new { } } }
                             }
@@ -594,6 +780,7 @@ public sealed class GeminiLiveSession : IAsyncDisposable
             "search_youtube" => new ActionProposal(callId, ActionType.SearchYouTube, generation, Text: Str(args, "query"), ClearExisting: true, PressEnter: true),
             "play_youtube_video" => new ActionProposal(callId, ActionType.PlayYouTubeVideo, generation, Target: Str(args, "description") ?? "the first video result on screen"),
             "scroll" => new ActionProposal(callId, ActionType.Scroll, generation, Direction: Str(args, "direction") ?? "down", Amount: Math.Clamp(Int(args, "amount", 3), 1, CommandParser.MaxScrollNotches)),
+            "switch_tab" => new ActionProposal(callId, ActionType.SwitchTab, generation, Direction: (Str(args, "action") ?? "next").ToLowerInvariant(), Target: Str(args, "name"), Amount: Math.Clamp(Int(args, "index", 1), 1, 9)),
             "click_named_control" => new ActionProposal(callId, ActionType.ClickNamedControl, generation, Target: Str(args, "name")),
             "click_screen_target" => new ActionProposal(callId, ActionType.ClickScreenTarget, generation, Target: Str(args, "description")),
             "double_click_target" => new ActionProposal(callId, ActionType.DoubleClickScreenTarget, generation, Target: Str(args, "description")),
