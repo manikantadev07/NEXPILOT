@@ -142,6 +142,8 @@ public sealed class AssistantController : IActionExecutor, IDisposable
 
     private (AiProviderProfile Profile, string? ApiKey, string? BaseUrl, string Model, bool Ready) GetActiveTextAiAuth()
     {
+        if (_settings.CentralManagedMode)
+            return (AiProviderCatalog.GetOrDefault("gemini"), null, null, _settings.TextModel, false);
         var profile = AiProviderCatalog.GetOrDefault(_settings.ActiveAiProvider);
         var model = _settings.ProviderModels.TryGetValue(profile.Id, out var m) && !string.IsNullOrWhiteSpace(m)
             ? m

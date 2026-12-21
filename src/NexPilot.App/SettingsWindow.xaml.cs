@@ -66,6 +66,16 @@ public partial class SettingsWindow : Window
         ProviderCombo.SelectedValue = AiProviderCatalog.GetOrDefault(settings.ActiveAiProvider).Id;
         RefreshSelectedProviderUi();
         RefreshHealthPills();
+        if (settings.CentralManagedMode)
+        {
+            ProviderCombo.IsEnabled = false;
+            ProviderModelBox.IsEnabled = false;
+            ProviderBaseUrlPanel.Visibility = Visibility.Collapsed;
+            ProviderKeyPanel.Visibility = Visibility.Collapsed;
+            GetKeyBtn.IsEnabled = false;
+            ForgetKeyBtn.IsEnabled = false;
+            GeminiStatusText.Text = "Managed mode active: AI requests use the central NexPilot server with your plan quota.";
+        }
 
         PreviewKeyDown += SettingsWindow_PreviewKeyDown;
         Closed += (_, _) =>

@@ -79,6 +79,7 @@ public sealed class SettingsStore
             target.PrivacyConsentAccepted = loaded.PrivacyConsentAccepted;
             target.GmailOAuthClientId = loaded.GmailOAuthClientId;
             if (loaded.ProxyUrl is not null) target.ProxyUrl = loaded.ProxyUrl.Trim();
+            target.CentralManagedMode = loaded.CentralManagedMode;
             if (loaded.SupabaseUrl is not null) target.SupabaseUrl = loaded.SupabaseUrl.Trim();
             target.SupabaseCachePublicQa = loaded.SupabaseCachePublicQa;
             if (!string.IsNullOrWhiteSpace(loaded.ActiveAiProvider)) target.ActiveAiProvider = loaded.ActiveAiProvider.Trim().ToLowerInvariant();

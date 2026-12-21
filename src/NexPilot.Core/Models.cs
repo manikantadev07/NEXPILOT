@@ -135,6 +135,11 @@ public sealed class NexPilotSettings
     public string? GmailOAuthClientId { get; set; }
     public string? GmailOAuthClientSecretKeyName { get; set; }
     public string? ProxyUrl { get; set; }
+    /// <summary>
+    /// When true (admin-distributed SaaS builds), end users cannot enter personal API keys;
+    /// all AI calls route centrally through ProxyUrl with server-side quota enforcement.
+    /// </summary>
+    public bool CentralManagedMode { get; set; }
     public string? SupabaseUrl { get; set; }
     public bool SupabaseCachePublicQa { get; set; }
     public string ActiveAiProvider { get; set; } = "gemini";
