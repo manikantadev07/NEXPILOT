@@ -151,4 +151,43 @@ public static class SafetyGuard
         int dy = Math.Abs(actualY - expectedY);
         return dx > tolerancePx || dy > tolerancePx;
     }
+
+    private static readonly string[] ForbiddenBlenderTokens =
+    [
+        "import os", "from os ", "os.system", "os.popen", "os.remove", "os.unlink", "os.rmdir",
+        "subprocess", "shutil.rmtree", "urllib", "import requests", "import socket",
+        "import ctypes", "import winreg", "eval(", "exec(", "__import__", "compile(",
+        "import http", "ftplib", "paramiko"
+    ];
+
+    public static (bool Safe, string? Reason) ValidateBlenderScript(string? script)
+    {
+        if (string.IsNullOrWhiteSpace(script))
+            return (false, "Generated Blender script is empty.");
+        if (script.Length > 40_000)
+            return (false, "Generated Blender script exceeds allowed size.");
+        var lower = script.ToLowerInvariant();
+        if (!lower.Contains("import bpy", StringComparison.Ordinal) && !lower.Contains("from bpy", StringComparison.Ordinal))
+            return (false, "Script must import Blender's bpy module.");
+        foreach (var tok in ForbiddenBlenderTokens)
+        {
+            if (lower.Contains(tok, StringComparison.Ordinal))
+                return (false, $"Blocked unsafe token in Blender script: '{tok}'.");
+        }
+        return (true, null);
+    }
+
+    public static bool IsValidWingetPackageId(string? packageId)
+    {
+        if (string.IsNullOrWhiteSpace(packageId)) return false;
+        var s = packageId.Trim();
+        if (s.Length < 3 || s.Length > 100 || s.StartsWith('-')) return false;
+        // Official winget IDs use alphanumeric, dots, hyphens, underscores (e.g., BlenderFoundation.Blender)
+        foreach (var ch in s)
+        {
+            if (!(char.IsAsciiLetterOrDigit(ch) || ch is '.' or '-' or '_'))
+                return false;
+        }
+        return s.Contains('.');
+    }
 }

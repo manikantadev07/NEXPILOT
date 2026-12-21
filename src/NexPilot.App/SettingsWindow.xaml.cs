@@ -17,6 +17,7 @@ public partial class SettingsWindow : Window
     private readonly GeminiClient _gemini = new();
     private readonly MultiProviderAiClient _multiAi = new();
     private readonly SupabaseClient _supabase = new();
+    private readonly CentralBrainClient _central = new();
     private readonly GmailApiClient _gmail;
     private bool _loadingProviderUi;
     private string? _rebindingTarget; // "voice" | "stop"
@@ -78,7 +79,7 @@ public partial class SettingsWindow : Window
             ProviderKeyPanel.Visibility = Visibility.Collapsed;
             GetKeyBtn.IsEnabled = false;
             ForgetKeyBtn.IsEnabled = false;
-            GeminiStatusText.Text = "Managed mode active: AI requests use the central NexPilot server with your plan quota.";
+            GeminiStatusText.Text = "Centralized Online AI active — no personal API key or local model needed. Just sign in below!";
         }
 
         PreviewKeyDown += SettingsWindow_PreviewKeyDown;
@@ -89,6 +90,7 @@ public partial class SettingsWindow : Window
             _gemini.Dispose();
             _multiAi.Dispose();
             _supabase.Dispose();
+            _central.Dispose();
             _gmail.Dispose();
         };
     }
@@ -497,6 +499,47 @@ public partial class SettingsWindow : Window
         _creds.Delete(WindowsCredentialStore.SupabaseSessionTarget);
         AuthStatusText.Text = "Signed out.";
         AuthStatusText.Foreground = Brushes.SlateGray;
+    }
+
+    private async void CheckQuota_Click(object sender, RoutedEventArgs e)
+    {
+        var url = SupabaseUrlBox.Text.Trim().TrimEnd('/');
+        var key = _creds.Read(WindowsCredentialStore.SupabaseAnonKeyTarget);
+        var raw = _creds.Read(WindowsCredentialStore.SupabaseSessionTarget);
+        var sess = string.IsNullOrWhiteSpace(raw) ? null : SupabaseClient.ParseAuthSession(raw);
+        if (sess is null || !SupabaseClient.IsValidSupabaseUrl(url) || string.IsNullOrWhiteSpace(key))
+        {
+            AuthStatusText.Text = "Sign in first to view your daily quota.";
+            return;
+        }
+        AuthStatusText.Text = "Checking quota...";
+        var q = await _central.GetQuotaAsync(url, key, sess.AccessToken);
+        AuthStatusText.Text = q.Message;
+        AuthStatusText.Foreground = q.Ok && !q.Shutdown ? Brushes.Green : Brushes.DarkRed;
+    }
+
+    private async void DeleteAccount_Click(object sender, RoutedEventArgs e)
+    {
+        var confirm = System.Windows.MessageBox.Show(
+            "Permanently delete your NexPilot account and private synced data? This cannot be undone.",
+            "Confirm Account Deletion",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning);
+        if (confirm != MessageBoxResult.Yes) return;
+
+        var url = SupabaseUrlBox.Text.Trim().TrimEnd('/');
+        var key = _creds.Read(WindowsCredentialStore.SupabaseAnonKeyTarget);
+        var raw = _creds.Read(WindowsCredentialStore.SupabaseSessionTarget);
+        var sess = string.IsNullOrWhiteSpace(raw) ? null : SupabaseClient.ParseAuthSession(raw);
+        if (sess is null || !SupabaseClient.IsValidSupabaseUrl(url) || string.IsNullOrWhiteSpace(key))
+        {
+            AuthStatusText.Text = "Sign in first to delete your account.";
+            return;
+        }
+        var (ok, msg) = await _central.DeleteAccountAsync(url, key, sess.AccessToken);
+        if (ok) _creds.Delete(WindowsCredentialStore.SupabaseSessionTarget);
+        AuthStatusText.Text = msg;
+        AuthStatusText.Foreground = ok ? Brushes.Green : Brushes.DarkRed;
     }
 
     private void SaveSessionToCreds(SupabaseAuthSession sess)

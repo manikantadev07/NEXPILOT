@@ -640,4 +640,40 @@ public class NexPilotTests
         Assert.Equal("test@example.com", sess.Email);
         Assert.Equal("abc", sess.AccessToken);
     }
+
+    [Fact]
+    public void ValidatesBlenderScriptsStrictly()
+    {
+        var good = "import bpy\nbpy.ops.mesh.primitive_cube_add(size=2)\nbpy.context.scene.render.filepath = 'out.png'\n";
+        Assert.True(SafetyGuard.ValidateBlenderScript(good).Safe);
+
+        Assert.False(SafetyGuard.ValidateBlenderScript("import bpy\nimport subprocess\nsubprocess.run(['calc'])").Safe);
+        Assert.False(SafetyGuard.ValidateBlenderScript("import bpy\nimport os\nos.system('whoami')").Safe);
+        Assert.False(SafetyGuard.ValidateBlenderScript("import bpy\nimport urllib.request").Safe);
+        Assert.False(SafetyGuard.ValidateBlenderScript("import bpy\neval('1+1')").Safe);
+        Assert.False(SafetyGuard.ValidateBlenderScript("print('no bpy')").Safe);
+        Assert.False(SafetyGuard.ValidateBlenderScript("").Safe);
+    }
+
+    [Theory]
+    [InlineData("BlenderFoundation.Blender", true)]
+    [InlineData("Microsoft.VisualStudioCode", true)]
+    [InlineData("Google.Chrome", true)]
+    [InlineData("foo & calc", false)]
+    [InlineData("--force", false)]
+    [InlineData("https://evil.com/x.exe", false)]
+    [InlineData("singleword", false)]
+    public void ValidatesWingetPackageIdsSafely(string id, bool expected)
+    {
+        Assert.Equal(expected, SafetyGuard.IsValidWingetPackageId(id));
+    }
+
+    [Fact]
+    public void MapsCentralBrainHttpErrorMessagesClearly()
+    {
+        Assert.Contains("sign in", CentralBrainClient.MapHttpErrorMessage(System.Net.HttpStatusCode.Unauthorized, null), StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("blocked", CentralBrainClient.MapHttpErrorMessage(System.Net.HttpStatusCode.Forbidden, null), StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("limit", CentralBrainClient.MapHttpErrorMessage(System.Net.HttpStatusCode.TooManyRequests, null), StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("paused", CentralBrainClient.MapHttpErrorMessage(System.Net.HttpStatusCode.ServiceUnavailable, null), StringComparison.OrdinalIgnoreCase);
+    }
 }

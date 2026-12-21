@@ -10,14 +10,14 @@
 ## Download
 
 - **Installer:** [NexPilot-Setup.exe](https://github.com/manikantadev07/NexPilot/releases/latest/download/NexPilot-Setup.exe)
-- **File Size:** `127,967,286` bytes (`122.04 MiB` / `127.97 MB`, compressed self-contained single-file)
+- **File Size:** `127,981,110` bytes (`122.05 MiB` / `127.98 MB`, compressed self-contained single-file)
 - **Code Signature:** `NotSigned` (unsigned personal release)
 - **SHA-256 Checksum (`NexPilot-Setup.exe`):**
   ```
-  A8242EA3B7365BB6E117B9095A23F9A200E843BF02ADB70018337976080B2182
+  5FE30B882A88BD031405E06CEDB40A060530F34F4A22378A9D9FE7A42FC3B6C1
   ```
 
-*(The embedded standalone app `NexPilot.exe` is `76,113,827` bytes, SHA-256: `BA5C54268D31A4549E0B7DBE0E8F0A1881F0CC37B035305F819608D172E54BEC`.)*
+*(The embedded standalone app `NexPilot.exe` is `76,127,558` bytes, SHA-256: `59BB7C401E19756AC82E562B304DA56E38A25E214540C2BC6031C7DA72275615`.)*
 
 Verify your download in PowerShell before running:
 
@@ -81,4 +81,10 @@ Get-FileHash "$env:USERPROFILE\Downloads\NexPilot-Setup.exe" -Algorithm SHA256
   - **Multi-User Supabase Auth & Private Task History:** Added [`supabase/v11_auth_history.sql`](supabase/v11_auth_history.sql), `SignUp`/`SignIn`/`RefreshSession`/`SignOut`/`SaveTaskHistory` in `SupabaseClient`, and **Settings → User Account** controls (sessions stored in Windows Credential Manager under `NexPilot/SupabaseSession`).
   - **Echo-Suppressed Multilingual Voice:** Updated `AudioService` with playback echo damping (preserving loud voice barge-in interruption `level >= 0.42`) and updated Gemini Live system instructions for automatic language detection (Telugu, English, Hindi, Tamil, Kannada, Malayalam, mixed-language commands).
   - **Real Desktop Diagnostics Mode:** Added `NexPilot.exe --test-desktop <out.json>` (see [docs/API_CONFIGURATION.md](docs/API_CONFIGURATION.md) and [docs/SUPABASE_SETUP.md](docs/SUPABASE_SETUP.md)).
-- **Verification:** `105/105` unit tests pass (`dotnet test`, `317 ms`) and all three projects (`NexPilot.Core`, `NexPilot.App`, `NexPilot.Installer`) publish with **0 warnings and 0 errors** for `win-x64`. On `--test-desktop` inside the restricted sandbox (`Win 11 NT 10.0.26300.0`, `.NET 10.0.15`): `6/8` passed (`AppDiscovery` 111 apps in `3598 ms`, `ScreenCapture+Hash` `181 ms` `1920x1080`, `UIA` `11 ms`, `Battery` `1 ms`, `Windows.Media.Ocr` `41 ms`, `SafetyGuard` `1 ms`); `Win32.PhysicalMouseMove` and `CredentialManager.RoundTrip` hit sandbox isolation (`UIPI` / `Win32 error 5`) and should be re-run in a normal logged-in desktop session.
+- **NexPilot V12 — Centralized Online AI Brain (Supabase-Primary, Zero User API Keys, Zero Local LLMs):**
+  - **Centralized Supabase Backend:** Added [`supabase/v12_central_platform.sql`](supabase/v12_central_platform.sql) (`admin_users`, `is_admin()`, `platform_config`, `api_usage_logs`, multi-feature `user_plans`, and atomic `check_and_consume_quota` RPC) plus Supabase Edge Functions [`ai-brain`](supabase/functions/ai-brain/index.ts) and [`admin-api`](supabase/functions/admin-api/index.ts) — all provider API keys live strictly in Supabase Edge Function Secrets!
+  - **Admin Dashboard:** Added [`admin-dashboard/index.html`](admin-dashboard/index.html) (`ADMIN_DASHBOARD_JS_OK`) with backend-enforced admin auth, live stats, Emergency Global Shutdown, hot provider/model switching, Free/Pro limits, user block/unblock, and error logs.
+  - **Centralized Desktop Client:** Added `CentralBrainClient`, enabled `"centralManagedMode": true` in `runtime.defaults.json`, hid user-facing API key boxes in `SettingsWindow`, added **`Check Quota`** and **`Delete Account`** controls, and routed Live Voice (via short-lived ephemeral token), Vision, Q&A, Email Drafting, Goal Planning, and Blender script generation through Supabase Edge Functions.
+  - **Blender & Verified Software Install Modules:** Added `BlenderAutomation.cs` with strict `SafetyGuard.ValidateBlenderScript` (requires `import bpy`/`from bpy`, blocks `os`/`subprocess`/`urllib`/`eval`/`exec`/`ctypes`/`winreg`/`shutil.rmtree`) and `SafetyGuard.IsValidWingetPackageId` for confirmed `winget` installs.
+  - **Setup Docs:** See [docs/CENTRAL_PLATFORM_SETUP.md](docs/CENTRAL_PLATFORM_SETUP.md).
+- **Verification:** `114/114` unit tests pass (`dotnet test`, `114 ms`), `ADMIN_DASHBOARD_JS_OK`, all 3 projects publish with **0 warnings and 0 errors** for `win-x64`. On `--test-desktop` (`Win 11 NT 10.0.26300.0`, `.NET 10.0.15`): `6/8` passed (`AppDiscovery` 111 apps `3542 ms`, `ScreenCapture+Hash` `118 ms` `1920x1080`, `UIA` `8 ms`, `Battery` `0 ms`, `Windows.Media.Ocr` `20 ms`, `SafetyGuard` `0 ms`); `CredentialManager.RoundTrip` returned sandbox `Win32 error 5` and `PhysicalMouseMove` observed concurrent cursor drift (`orig=1453, actual=1390`).

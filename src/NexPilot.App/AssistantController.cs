@@ -20,6 +20,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
     private readonly GeminiClient _gemini = new();
     private readonly MultiProviderAiClient _multiAi = new();
     private readonly SupabaseClient _supabase = new();
+    private readonly CentralBrainClient _central = new();
     private readonly GmailApiClient _gmailApi;
     private readonly GeminiLiveSession _live = new();
     private volatile IReadOnlyList<SupabaseWorkflow> _cachedWorkflows = Array.Empty<SupabaseWorkflow>();
@@ -134,11 +135,49 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         return (null, null, null, false);
     }
 
-    private Task<(bool Ok, string? Error)> ConnectLiveWithAuthAsync((string? ApiKey, string? ProxyUrl, string? ProxyToken, bool HasAny) auth)
+    private async Task<(string? Url, string? AnonKey, string? AccessToken, string? UserId, bool Ready)> GetCentralSessionAsync()
     {
+        var sb = GetSupabaseAuth();
+        if (!sb.Ready) return (null, null, null, null, false);
+        var raw = _creds.Read(WindowsCredentialStore.SupabaseSessionTarget);
+        var sess = string.IsNullOrWhiteSpace(raw) ? null : SupabaseClient.ParseAuthSession(raw);
+        if (sess is null) return (sb.Url, sb.AnonKey, null, null, false);
+        if (sess.IsExpired(DateTimeOffset.UtcNow.ToUnixTimeSeconds()) && !string.IsNullOrWhiteSpace(sess.RefreshToken))
+        {
+            var refreshed = await _supabase.RefreshSessionAsync(sb.Url!, sb.AnonKey!, sess.RefreshToken);
+            if (refreshed is not null)
+            {
+                sess = refreshed;
+                _creds.Write(WindowsCredentialStore.SupabaseSessionTarget, System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    access_token = refreshed.AccessToken,
+                    refresh_token = refreshed.RefreshToken,
+                    expires_at = refreshed.ExpiresAtUnix,
+                    user = new { id = refreshed.UserId, email = refreshed.Email }
+                }));
+            }
+        }
+        return (sb.Url, sb.AnonKey, sess.AccessToken, sess.UserId, true);
+    }
+
+    private async Task<(bool Ok, string? Error)> ConnectLiveWithAuthAsync((string? ApiKey, string? ProxyUrl, string? ProxyToken, bool HasAny) auth)
+    {
+        // V12 Centralized Mode: mint short-lived voice token from Supabase Edge Function `ai-brain` (zero user API keys!)
+        var cs = await GetCentralSessionAsync();
+        if (cs.Ready)
+        {
+            var tok = await _central.MintVoiceTokenAsync(cs.Url!, cs.AnonKey!, cs.AccessToken!);
+            if (tok.Ok)
+                return await _live.ConnectViaEphemeralTokenAsync(tok.Token, tok.Model, () => Dispatcher.CurrentGeneration);
+            if (_settings.CentralManagedMode)
+                return (false, tok.Error);
+        }
+        if (_settings.CentralManagedMode)
+            return (false, "Please sign in to your NexPilot account in Settings for live voice.");
+
         if (!string.IsNullOrWhiteSpace(auth.ApiKey))
-            return _live.ConnectAsync(auth.ApiKey, _settings.LiveModel, () => Dispatcher.CurrentGeneration);
-        return _live.ConnectViaProxyAsync(auth.ProxyUrl!, auth.ProxyToken!, _settings.LiveModel, () => Dispatcher.CurrentGeneration);
+            return await _live.ConnectAsync(auth.ApiKey, _settings.LiveModel, () => Dispatcher.CurrentGeneration);
+        return await _live.ConnectViaProxyAsync(auth.ProxyUrl!, auth.ProxyToken!, _settings.LiveModel, () => Dispatcher.CurrentGeneration);
     }
 
     private (AiProviderProfile Profile, string? ApiKey, string? BaseUrl, string Model, bool Ready) GetActiveTextAiAuth()
@@ -157,18 +196,27 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         return (profile, key, baseUrl, model, ready);
     }
 
-    private Task<VisionTargetResult> FindTargetWithAuthAsync(byte[] jpegBytes, string description, CancellationToken ct)
+    private async Task<VisionTargetResult> FindTargetWithAuthAsync(byte[] jpegBytes, string description, CancellationToken ct)
     {
+        var cs = await GetCentralSessionAsync();
+        if (cs.Ready)
+        {
+            var res = await _central.FindScreenTargetAsync(cs.Url!, cs.AnonKey!, cs.AccessToken!, jpegBytes, description, ct);
+            if (res.Ok || _settings.CentralManagedMode) return res;
+        }
+        if (_settings.CentralManagedMode)
+            return new VisionTargetResult(false, false, 0, 0, "", false, "Please sign in to your NexPilot account in Settings to use screen vision.");
+
         var active = GetActiveTextAiAuth();
         if (active.Profile.Kind != AiProviderKind.Gemini && active.Profile.SupportsVision && active.Ready)
-            return _multiAi.FindScreenTargetAsync(active.Profile, active.ApiKey, active.BaseUrl, active.Model, jpegBytes, description, ct);
+            return await _multiAi.FindScreenTargetAsync(active.Profile, active.ApiKey, active.BaseUrl, active.Model, jpegBytes, description, ct);
 
         var auth = GetGeminiAuth();
         if (!auth.HasAny)
-            return Task.FromResult(new VisionTargetResult(false, false, 0, 0, "", false, "Add a Gemini/OpenAI/Claude/OpenRouter key, Ollama, or Proxy in Settings."));
+            return new VisionTargetResult(false, false, 0, 0, "", false, "Sign in to NexPilot in Settings to use screen vision.");
         if (!string.IsNullOrWhiteSpace(auth.ApiKey))
-            return _gemini.FindScreenTargetAsync(auth.ApiKey, _settings.TextModel, jpegBytes, description, ct);
-        return _gemini.FindScreenTargetViaProxyAsync(auth.ProxyUrl!, auth.ProxyToken!, jpegBytes, description, ct);
+            return await _gemini.FindScreenTargetAsync(auth.ApiKey, _settings.TextModel, jpegBytes, description, ct);
+        return await _gemini.FindScreenTargetViaProxyAsync(auth.ProxyUrl!, auth.ProxyToken!, jpegBytes, description, ct);
     }
 
     public async Task ToggleVoiceAsync()
@@ -179,11 +227,12 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             return;
         }
 
+        var csVoice = await GetCentralSessionAsync();
         var auth = GetGeminiAuth();
-        if (!auth.HasAny)
+        if (!csVoice.Ready && (!auth.HasAny || _settings.CentralManagedMode))
         {
             _overlay.SetAlwaysListening(false);
-            const string msg = "Add your Gemini API key or Proxy token in Settings for real-time voice.";
+            const string msg = "Please sign in to your NexPilot account in Settings for live voice.";
             _overlay.SetState(AssistantState.Error, msg);
             _speech.Speak(msg);
             return;
@@ -381,13 +430,56 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             }
         }
 
-        // 2. Complex command / email drafting via active AI provider (or Gemini/Proxy fallback)
+        // 2. Centralized Online AI Brain via Supabase Edge Function `ai-brain` (zero user API keys!)
+        var cs = await GetCentralSessionAsync();
+        if (cs.Ready)
+        {
+            _overlay.SetState(AssistantState.Thinking, "Thinking");
+            if (isEmailRequest)
+            {
+                var cd = await _central.DraftEmailAsync(cs.Url!, cs.AnonKey!, cs.AccessToken!, text, _settings.AddressBook);
+                if (!cd.Ok)
+                {
+                    _overlay.SetState(AssistantState.Error, cd.Error ?? "Could not draft email.");
+                    _speech.Speak(cd.Error ?? "Could not draft email.");
+                    return;
+                }
+                await Dispatcher.DispatchAsync(new ActionProposal($"central-draft-{Guid.NewGuid():N}", ActionType.DraftEmail, gen, To: cd.To, Subject: cd.Subject, Body: cd.Body));
+                return;
+            }
+            var cr = await _central.GenerateTextAsync(cs.Url!, cs.AnonKey!, cs.AccessToken!, text);
+            if (cr.Ok)
+            {
+                var answer = cr.Text.Trim();
+                _overlay.SetState(AssistantState.Done, answer);
+                _speech.Speak(answer);
+                if (sb.Ready && _settings.SupabaseCachePublicQa)
+                    _ = _supabase.SaveKnowledgeAsync(sb.Url!, sb.AnonKey!, text, answer, _settings.DefaultLanguage);
+            }
+            else
+            {
+                var err = cr.Error ?? "Cloud AI temporarily unavailable.";
+                _overlay.SetState(AssistantState.Error, err);
+                _speech.Speak(err);
+            }
+            return;
+        }
+
+        if (_settings.CentralManagedMode)
+        {
+            const string msg = "Please sign in to your NexPilot account in Settings for cloud AI. Local computer controls still work.";
+            _overlay.SetState(AssistantState.Error, msg);
+            _speech.Speak(msg);
+            return;
+        }
+
+        // 3. Fallback BYOK / Proxy (only when CentralManagedMode is disabled by admin)
         var active = GetActiveTextAiAuth();
         var gemAuth = GetGeminiAuth();
         bool useMulti = active.Profile.Kind != AiProviderKind.Gemini && active.Ready;
         if (!useMulti && !gemAuth.HasAny)
         {
-            _overlay.SetState(AssistantState.Error, $"Add an API key for {active.Profile.DisplayName} (or Gemini/Proxy/Ollama) in Settings.");
+            _overlay.SetState(AssistantState.Error, "Sign in to your NexPilot account in Settings for cloud AI.");
             return;
         }
 
@@ -542,14 +634,17 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         if (!_settings.EnableAutonomousGoals)
             return new ActionResult(false, AssistantState.Error, "Autonomous multi-step goals are disabled in Settings.");
 
+        var cs = await GetCentralSessionAsync();
         var active = GetActiveTextAiAuth();
         var gemAuth = GetGeminiAuth();
         bool useMulti = active.Profile.Kind != AiProviderKind.Gemini && active.Ready;
-        if (!useMulti && !gemAuth.HasAny)
-            return new ActionResult(false, AssistantState.Error, "Add an AI API key, Ollama, or Vercel Proxy in Settings for multi-step goals.");
+        if (!cs.Ready && (_settings.CentralManagedMode || (!useMulti && !gemAuth.HasAny)))
+            return new ActionResult(false, AssistantState.Error, "Please sign in to your NexPilot account in Settings for multi-step AI goals.");
 
         async Task<GeminiTextResult> AskPlanner(string sys, string prompt, CancellationToken token)
         {
+            if (cs.Ready)
+                return await _central.PlanAsync(cs.Url!, cs.AnonKey!, cs.AccessToken!, sys, prompt, token);
             if (useMulti)
                 return await _multiAi.GenerateTextAsync(active.Profile, active.ApiKey, active.BaseUrl, active.Model, prompt, sys, token, maxTokens: 512);
             if (!string.IsNullOrWhiteSpace(gemAuth.ApiKey))
@@ -1156,6 +1251,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         _gemini.Dispose();
         _multiAi.Dispose();
         _supabase.Dispose();
+        _central.Dispose();
         _gmailApi.Dispose();
     }
 }

@@ -1,8 +1,11 @@
 {
   "appName": "NexPilot",
-  "version": "1.0.0",
+  "version": "12.0.0",
   "liveModel": "gemini-live-1",
   "textModel": "gemini-helium",
+  "centralManagedMode": true,
+  "enableAutonomousGoals": true,
+  "maxAgentSteps": 12,
   "voiceShortcut": "Ctrl+Alt+Space",
   "stopShortcut": "Ctrl+Alt+F12",
   "startWithWindows": false,

@@ -465,6 +465,18 @@ public sealed class GeminiLiveSession : IAsyncDisposable
 
     public bool IsConnected => _ws?.State == WebSocketState.Open;
 
+    public Task<(bool Ok, string? Error)> ConnectViaEphemeralTokenAsync(
+        string ephemeralToken,
+        string model,
+        Func<long> currentGeneration,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(ephemeralToken))
+            return Task.FromResult<(bool, string?)>((false, "Ephemeral voice token is missing."));
+        var wsUri = new Uri($"wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained?access_token={Uri.EscapeDataString(ephemeralToken)}");
+        return ConnectCoreAsync(wsUri, model, currentGeneration, ct);
+    }
+
     public async Task<(bool Ok, string? Error)> ConnectViaProxyAsync(
         string proxyUrl,
         string proxyToken,

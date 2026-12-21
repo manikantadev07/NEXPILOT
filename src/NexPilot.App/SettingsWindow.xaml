@@ -184,7 +184,9 @@
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
                             <Button Content="Sign Up" Padding="10,4" Margin="0,0,6,0" Click="SupabaseSignUp_Click" Cursor="Hand"/>
                             <Button Content="Sign In" Padding="10,4" Margin="0,0,6,0" Click="SupabaseSignIn_Click" Cursor="Hand"/>
-                            <Button Content="Sign Out" Padding="10,4" Click="SupabaseSignOut_Click" Cursor="Hand"/>
+                            <Button Content="Check Quota" Padding="10,4" Margin="0,0,6,0" Click="CheckQuota_Click" Cursor="Hand"/>
+                            <Button Content="Sign Out" Padding="10,4" Margin="0,0,6,0" Click="SupabaseSignOut_Click" Cursor="Hand"/>
+                            <Button Content="Delete Account" Padding="10,4" Click="DeleteAccount_Click" Cursor="Hand" Foreground="#B91C1C"/>
                         </StackPanel>
                         <TextBlock x:Name="AuthStatusText" FontSize="11" Foreground="#475569" TextWrapping="Wrap" Margin="0,0,0,10"/>
 

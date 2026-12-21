@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>NexPilot Admin Dashboard</title>
+  <style>
+    :root { --bg:#0f172a; --card:#1e293b; --text:#f8fafc; --muted:#94a3b8; --blue:#38bdf8; --red:#ef4444; --green:#22c55e; }
+    * { box-sizing:border-box; font-family:Segoe UI,system-ui,sans-serif; }
+    body { margin:0; background:var(--bg); color:var(--text); padding:24px; }
+    .wrap { max-width:1100px; margin:0 auto; }
+    .card { background:var(--card); border-radius:14px; padding:18px; margin-bottom:16px; border:1px solid #334155; }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:12px; }
+    .stat { background:#0b1220; border-radius:10px; padding:14px; }
+    .stat b { font-size:24px; color:var(--blue); display:block; }
+    input,select,button { padding:9px 12px; border-radius:8px; border:1px solid #475569; background:#0b1220; color:var(--text); }
+    button { cursor:pointer; background:#0284c7; border:none; font-weight:600; }
+    button.danger { background:var(--red); }
+    button.ok { background:#16a34a; }
+    table { width:100%; border-collapse:collapse; font-size:13px; }
+    th,td { padding:8px; border-bottom:1px solid #334155; text-align:left; }
+    .row { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-top:8px; }
+    .hidden { display:none; }
+    .muted { color:var(--muted); font-size:12px; }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <h1>NexPilot Admin Dashboard</h1>
+  <p class="muted">Backend-enforced administrator console. Provider API keys remain strictly inside Supabase Edge Function Secrets.</p>
+
+  <div id="loginCard" class="card">
+    <h3>Admin Sign In</h3>
+    <div class="row">
+      <input id="sbUrl" placeholder="https://your-project.supabase.co" style="min-width:260px" />
+      <input id="sbAnon" placeholder="Supabase Anon / Publishable Key" style="min-width:260px" />
+    </div>
+    <div class="row">
+      <input id="email" type="email" placeholder="Admin email" />
+      <input id="password" type="password" placeholder="Password" />
+      <button onclick="signIn()">Sign In</button>
+    </div>
+    <p id="loginMsg" class="muted"></p>
+  </div>
+
+  <div id="dash" class="hidden">
+    <div class="card">
+      <div class="row" style="justify-content:space-between">
+        <h3 style="margin:0">Live Status & Emergency Control</h3>
+        <div>
+          <button onclick="loadStats()">Refresh</button>
+          <button id="killBtn" class="danger" onclick="toggleShutdown()">Emergency Shutdown</button>
+          <button onclick="signOut()">Sign Out</button>
+        </div>
+      </div>
+      <div class="grid" style="margin-top:12px" id="statsGrid"></div>
+      <p id="secretStatus" class="muted" style="margin-top:10px"></p>
+    </div>
+
+    <div class="card">
+      <h3>AI Provider, Models & Free-Tier Limits</h3>
+      <div class="row">
+        <label>Provider <select id="provider"><option>gemini</option><option>groq</option><option>openrouter</option><option>openai</option><option>anthropic</option></select></label>
+        <label>Text Model <input id="textModel" /></label>
+        <label>Vision Model <input id="visionModel" /></label>
+        <label>Live Model <input id="liveModel" /></label>
+      </div>
+      <div class="row">
+        <label>Tasks/day <input id="defTasks" type="number" style="width:80px"/></label>
+        <label>Vision/day <input id="defVision" type="number" style="width:80px"/></label>
+        <label>Code/day <input id="defCode" type="number" style="width:80px"/></label>
+        <label>Voice/day <input id="defVoice" type="number" style="width:80px"/></label>
+        <label>Global Tasks/day <input id="globTasks" type="number" style="width:90px"/></label>
+        <button class="ok" onclick="saveConfig()">Save Config</button>
+      </div>
+      <p id="cfgMsg" class="muted"></p>
+    </div>
+
+    <div class="card">
+      <h3>User Management</h3>
+      <table><thead><tr><th>User ID</th><th>Plan</th><th>Tasks</th><th>Vision</th><th>Code</th><th>Blocked</th><th>Actions</th></tr></thead><tbody id="usersBody"></tbody></table>
+    </div>
+
+    <div class="card">
+      <h3>Recent API Logs & Errors</h3>
+      <table><thead><tr><th>Time</th><th>Feature</th><th>Provider</th><th>Model</th><th>Latency</th><th>Status</th></tr></thead><tbody id="logsBody"></tbody></table>
+    </div>
+  </div>
+</div>
+
+<script>
+let token = "", sbUrl = "", sbAnon = "", shutdownState = false;
+async function signIn() {
+  sbUrl = document.getElementById("sbUrl").value.trim().replace(/\/+$/,"");
+  sbAnon = document.getElementById("sbAnon").value.trim();
+  const email = document.getElementById("email").value.trim();
+  const password = document.getElementById("password").value;
+  const r = await fetch(`${sbUrl}/auth/v1/token?grant_type=password`, {
+    method:"POST", headers:{"content-type":"application/json", apikey:sbAnon},
+    body:JSON.stringify({email,password})
+  });
+  const d = await r.json();
+  if (!r.ok || !d.access_token) { document.getElementById("loginMsg").textContent = d.error_description || d.msg || "Sign-in failed."; return; }
+  token = d.access_token;
+  document.getElementById("loginCard").classList.add("hidden");
+  document.getElementById("dash").classList.remove("hidden");
+  loadStats();
+}
+function signOut() { token=""; document.getElementById("dash").classList.add("hidden"); document.getElementById("loginCard").classList.remove("hidden"); }
+async function adminCall(route, body) {
+  const r = await fetch(`${sbUrl}/functions/v1/admin-api`, {
+    method:"POST",
+    headers:{"content-type":"application/json", apikey:sbAnon, Authorization:`Bearer ${token}`},
+    body:JSON.stringify({route, ...(body||{})})
+  });
+  return { ok:r.ok, data:await r.json() };
+}
+async function loadStats() {
+  const {ok, data} = await adminCall("stats");
+  if (!ok) { alert(data.error || "Forbidden"); return; }
+  const s = data.stats, c = data.config;
+  shutdownState = !!c.global_shutdown;
+  document.getElementById("killBtn").textContent = shutdownState ? "Resume Cloud AI (PAUSED)" : "Emergency Shutdown";
+  document.getElementById("statsGrid").innerHTML =
+    [["Total Users",s.totalUsers],["Active Today",s.activeToday],["Tasks Today",s.tasksToday],["Vision Today",s.visionToday],["Code Today",s.codeToday],["Voice Today",s.voiceToday],["Recent Errors",s.recentErrors]]
+    .map(([k,v])=>`<div class="stat"><span>${k}</span><b>${v}</b></div>`).join("");
+  document.getElementById("secretStatus").textContent = "Server Secrets Present: " + Object.entries(data.configuredSecrets||{}).filter(([,v])=>v).map(([k])=>k).join(", ");
+  document.getElementById("provider").value = c.active_provider;
+  document.getElementById("textModel").value = c.active_text_model;
+  document.getElementById("visionModel").value = c.active_vision_model;
+  document.getElementById("liveModel").value = c.active_live_model;
+  document.getElementById("defTasks").value = c.default_daily_tasks;
+  document.getElementById("defVision").value = c.default_daily_vision;
+  document.getElementById("defCode").value = c.default_daily_code;
+  document.getElementById("defVoice").value = c.default_daily_voice;
+  document.getElementById("globTasks").value = c.global_daily_tasks;
+  document.getElementById("usersBody").innerHTML = (data.users||[]).map(u=>`<tr><td>${u.user_id.slice(0,8)}...</td><td>${u.plan}</td><td>${u.used_today}/${u.daily_limit}</td><td>${u.used_vision_today}/${u.daily_vision_limit}</td><td>${u.used_code_today}/${u.daily_code_limit}</td><td>${u.is_blocked?"YES":"No"}</td><td><button onclick="setUser('${u.user_id}',${!u.is_blocked},'${u.plan}')">${u.is_blocked?"Unblock":"Block"}</button> <button onclick="setUser('${u.user_id}',${u.is_blocked},'${u.plan==="pro"?"free":"pro"}')">Toggle Pro</button></td></tr>`).join("");
+  document.getElementById("logsBody").innerHTML = (data.recentLogs||[]).map(l=>`<tr><td>${(l.created_at||"").slice(11,19)}</td><td>${l.feature}</td><td>${l.provider}</td><td>${l.model}</td><td>${l.latency_ms}ms</td><td>${l.ok?"OK":(l.error_code||"ERR")}</td></tr>`).join("");
+}
+async function toggleShutdown() {
+  const {ok,data} = await adminCall("update_config",{global_shutdown:!shutdownState});
+  if (ok) loadStats(); else alert(data.error);
+}
+async function saveConfig() {
+  const {ok,data} = await adminCall("update_config",{
+    active_provider:document.getElementById("provider").value,
+    active_text_model:document.getElementById("textModel").value,
+    active_vision_model:document.getElementById("visionModel").value,
+    active_live_model:document.getElementById("liveModel").value,
+    default_daily_tasks:+document.getElementById("defTasks").value,
+    default_daily_vision:+document.getElementById("defVision").value,
+    default_daily_code:+document.getElementById("defCode").value,
+    default_daily_voice:+document.getElementById("defVoice").value,
+    global_daily_tasks:+document.getElementById("globTasks").value
+  });
+  document.getElementById("cfgMsg").textContent = ok ? "Saved live! No .exe update needed." : (data.error||"Failed");
+}
+async function setUser(user_id, is_blocked, plan) {
+  const {ok,data} = await adminCall("update_user",{user_id,is_blocked,plan});
+  if (ok) loadStats(); else alert(data.error);
+}
+</script>
+</body>
+</html>
