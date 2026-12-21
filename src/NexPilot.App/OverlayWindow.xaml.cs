@@ -173,7 +173,7 @@ public partial class OverlayWindow : Window
             StatusPill.Visibility = Visibility.Collapsed;
             NotePill.Visibility = Visibility.Collapsed;
 
-            bool animateOrb = state is AssistantState.Listening or AssistantState.Opening or AssistantState.Thinking or AssistantState.Typing or AssistantState.Scrolling or AssistantState.Error
+            bool animateOrb = state is AssistantState.Listening or AssistantState.Opening or AssistantState.Thinking or AssistantState.Typing or AssistantState.Scrolling or AssistantState.Speaking or AssistantState.Error
                               || (_alwaysListening && state == AssistantState.Done);
             if (animateOrb)
             {
@@ -274,6 +274,7 @@ public partial class OverlayWindow : Window
         double orbTargetScale = _state switch
         {
             AssistantState.Listening => 0.94 + breathe * 0.08 + lv * 0.16,
+            AssistantState.Speaking => 0.98 + breathe * 0.12,
             AssistantState.Error => 0.96 + breathe * 0.08,
             _ => 0.96 + breathe * 0.09 // Working / Thinking / Typing / Scrolling
         };

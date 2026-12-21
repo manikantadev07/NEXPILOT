@@ -62,7 +62,22 @@ public static partial class CommandParser
         ["సెట్టింగ్స్"] = "Settings",
         ["settings"] = "Settings",
         ["వర్డ్"] = "Word",
+        ["word"] = "Word",
+        ["microsoft word"] = "Word",
         ["ఎక్సెల్"] = "Excel",
+        ["excel"] = "Excel",
+        ["microsoft excel"] = "Excel",
+        ["powerpoint"] = "PowerPoint",
+        ["పవర్ పాయింట్"] = "PowerPoint",
+        ["పవర్‌పాయింట్"] = "PowerPoint",
+        ["ppt"] = "PowerPoint",
+        ["firefox"] = "Firefox",
+        ["ఫైర్‌ఫాక్స్"] = "Firefox",
+        ["whatsapp"] = "WhatsApp",
+        ["వాట్సాప్"] = "WhatsApp",
+        ["vs code"] = "Visual Studio Code",
+        ["vscode"] = "Visual Studio Code",
+        ["visual studio code"] = "Visual Studio Code",
         ["vn"] = "VN",
         ["vn editor"] = "VN",
         ["విఎన్"] = "VN",
@@ -139,6 +154,22 @@ public static partial class CommandParser
             return null; // Handled exclusively by the active EmailReviewDraft gate!
 
         var lower = raw.TrimEnd('.', '!', '?').Trim();
+
+        // If the user gave a chained multi-step instruction (e.g. "Open Chrome, search GitHub, open my repo"),
+        // do NOT prematurely stop after step 1 via single-action parsing — let the Goal Agent loop handle it!
+        if (IsLikelyMultiStepGoal(lower))
+            return new ActionProposal(id, ActionType.RunAgentGoal, generation, Text: raw);
+
+        // Window control (minimize / maximize / restore / close) — English & Telugu
+        var winAct = TryParseWindowAction(id, lower, generation);
+        if (winAct is not null) return winAct;
+
+        // Read visible screen / webpage text
+        if (Regex.IsMatch(lower, @"^(?:read|summarize|explain)\s+(?:the\s+|this\s+)?(?:screen|page|window|webpage|content)$", RegexOptions.IgnoreCase) ||
+            lower.Contains("స్క్రీన్ చదువు", StringComparison.OrdinalIgnoreCase) ||
+            lower.Contains("పేజీ చదువు", StringComparison.OrdinalIgnoreCase) ||
+            lower.Contains("స్క్రీన్ మీద ఏముంది", StringComparison.OrdinalIgnoreCase))
+            return new ActionProposal(id, ActionType.ReadScreenText, generation);
 
         // Scroll Telugu / English
         if (lower.Contains("కొంచెం పైకి", StringComparison.OrdinalIgnoreCase) || Regex.IsMatch(lower, @"^scroll\s+up\s+(a\s+(little(\s+bit)?|bit))$", RegexOptions.IgnoreCase))
@@ -263,6 +294,74 @@ public static partial class CommandParser
             return ResolveOpenTarget(id, enOpen.Groups[1].Value.Trim(), generation);
         }
 
+        return null;
+    }
+
+    public static bool IsLikelyMultiStepGoal(string? input)
+    {
+        if (string.IsNullOrWhiteSpace(input)) return false;
+        var s = input.Trim();
+        // Exclude explicit email/dictation/typing commands from multi-step agent splitting
+        if (Regex.IsMatch(s, @"^(?:type|టైప్|change\s+(?:the\s+)?text|replace\s+text|draft|compose|write\s+(?:an?\s+)?email)\b", RegexOptions.IgnoreCase))
+            return false;
+        if (Regex.IsMatch(s, @"\b(and\s+then|after\s+that|then\s+(?:open|click|search|type|save|scroll|close|play|explain|summarize))\b", RegexOptions.IgnoreCase))
+            return true;
+        if (Regex.IsMatch(s, @"\bopen\s+.+?\s*,\s*(?:search|click|go\s+to|navigate|type|scroll|play|open|read|summarize|explain)\b", RegexOptions.IgnoreCase))
+            return true;
+        if (Regex.IsMatch(s, @"\bopen\s+.+?\s+and\s+(?:search|click|type|scroll|play|open|read|summarize|explain|like|subscribe|save)\b", RegexOptions.IgnoreCase))
+            return true;
+        if (s.Contains("ఓపెన్ చేసి", StringComparison.OrdinalIgnoreCase) &&
+            (s.Contains("సెర్చ్", StringComparison.OrdinalIgnoreCase) || s.Contains("క్లిక్", StringComparison.OrdinalIgnoreCase) ||
+             s.Contains("టైప్", StringComparison.OrdinalIgnoreCase) || s.Contains("ప్లే", StringComparison.OrdinalIgnoreCase) ||
+             s.Contains("సేవ్", StringComparison.OrdinalIgnoreCase) || s.Contains("చదువు", StringComparison.OrdinalIgnoreCase) ||
+             s.Contains("వివరించు", StringComparison.OrdinalIgnoreCase)))
+            return true;
+        return false;
+    }
+
+    private static ActionProposal? TryParseWindowAction(string id, string lower, long generation)
+    {
+        var enClose = Regex.Match(lower, @"^close\s+(?:the\s+|this\s+)?(.+)$", RegexOptions.IgnoreCase);
+        if (enClose.Success)
+        {
+            var t = enClose.Groups[1].Value.Trim();
+            if (t is "tab" or "this tab" or "current tab")
+                return new ActionProposal(id, ActionType.PressKey, generation, Target: "ctrl+w");
+            return new ActionProposal(id, ActionType.WindowAction, generation, Direction: "close",
+                Target: t is "window" or "app" ? null : NormalizeAppAlias(t));
+        }
+        var enMin = Regex.Match(lower, @"^minimize(?:\s+(?:the\s+|this\s+)?(.+))?$", RegexOptions.IgnoreCase);
+        if (enMin.Success)
+        {
+            var t = enMin.Groups[1].Value.Trim();
+            return new ActionProposal(id, ActionType.WindowAction, generation, Direction: "minimize",
+                Target: string.IsNullOrEmpty(t) || t is "window" or "app" ? null : NormalizeAppAlias(t));
+        }
+        var enMax = Regex.Match(lower, @"^maximize(?:\s+(?:the\s+|this\s+)?(.+))?$", RegexOptions.IgnoreCase);
+        if (enMax.Success)
+        {
+            var t = enMax.Groups[1].Value.Trim();
+            return new ActionProposal(id, ActionType.WindowAction, generation, Direction: "maximize",
+                Target: string.IsNullOrEmpty(t) || t is "window" or "app" ? null : NormalizeAppAlias(t));
+        }
+        var enRes = Regex.Match(lower, @"^restore(?:\s+(?:the\s+|this\s+)?(.+))?$", RegexOptions.IgnoreCase);
+        if (enRes.Success)
+        {
+            var t = enRes.Groups[1].Value.Trim();
+            return new ActionProposal(id, ActionType.WindowAction, generation, Direction: "restore",
+                Target: string.IsNullOrEmpty(t) || t is "window" or "app" ? null : NormalizeAppAlias(t));
+        }
+        var teClose = Regex.Match(lower, @"^(.+?)\s+(?:క్లోజ్\s*చేయి|మూసివేయి|మూయ్)$", RegexOptions.IgnoreCase);
+        if (teClose.Success)
+        {
+            var t = teClose.Groups[1].Value.Trim();
+            return new ActionProposal(id, ActionType.WindowAction, generation, Direction: "close",
+                Target: NormalizeAppAlias(t));
+        }
+        if (lower.Contains("మినిమైజ్", StringComparison.OrdinalIgnoreCase))
+            return new ActionProposal(id, ActionType.WindowAction, generation, Direction: "minimize");
+        if (lower.Contains("మాక్సిమైజ్", StringComparison.OrdinalIgnoreCase))
+            return new ActionProposal(id, ActionType.WindowAction, generation, Direction: "maximize");
         return null;
     }
 

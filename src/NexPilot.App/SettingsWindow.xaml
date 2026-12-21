@@ -176,7 +176,17 @@
                             <Button Content="Test Supabase" Padding="10,5" Margin="0,0,6,0" Click="TestSupabase_Click" Cursor="Hand"/>
                             <Button Content="Forget" Padding="10,5" Click="ForgetSupabase_Click" Cursor="Hand"/>
                         </StackPanel>
-                        <TextBlock x:Name="SupabaseStatusText" FontSize="11" Foreground="#475569" TextWrapping="Wrap" Margin="0,0,0,10"/>
+                        <TextBlock x:Name="SupabaseStatusText" FontSize="11" Foreground="#475569" TextWrapping="Wrap" Margin="0,0,0,6"/>
+                        <TextBlock Text="User Account (Multi-User Supabase Auth — private isolated data)" FontSize="11.5" FontWeight="SemiBold" Foreground="#0F172A"/>
+                        <TextBox x:Name="AuthEmailBox" Height="28" Padding="6,3" Margin="0,2,0,4" ToolTip="Email address"/>
+                        <PasswordBox x:Name="AuthPasswordBox" Height="28" Padding="6,3" Margin="0,0,0,4" ToolTip="Password (6+ characters)"/>
+                        <CheckBox x:Name="SyncHistoryCheck" Content="Opt-in: save my private task history to my account" FontSize="11" Margin="0,0,0,6"/>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                            <Button Content="Sign Up" Padding="10,4" Margin="0,0,6,0" Click="SupabaseSignUp_Click" Cursor="Hand"/>
+                            <Button Content="Sign In" Padding="10,4" Margin="0,0,6,0" Click="SupabaseSignIn_Click" Cursor="Hand"/>
+                            <Button Content="Sign Out" Padding="10,4" Click="SupabaseSignOut_Click" Cursor="Hand"/>
+                        </StackPanel>
+                        <TextBlock x:Name="AuthStatusText" FontSize="11" Foreground="#475569" TextWrapping="Wrap" Margin="0,0,0,10"/>
 
                         <!-- Microphone Setup -->
                         <TextBlock Text="Microphone &amp; Voice Test" FontSize="12" FontWeight="SemiBold" Foreground="#0F172A"/>

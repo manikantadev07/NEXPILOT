@@ -82,6 +82,39 @@ public sealed class AppDiscovery
         foreach (var (name, target) in BuiltInApps)
             Add(name, target, "BuiltIn");
 
+        // 4. UWP / Microsoft Store packaged apps via Get-StartApps (Word, WhatsApp, etc.)
+        try
+        {
+            var psi = new ProcessStartInfo("powershell",
+                "-NoProfile -NonInteractive -WindowStyle Hidden -Command \"Get-StartApps | ForEach-Object { $_.Name + '|' + $_.AppID }\"")
+            {
+                CreateNoWindow = true,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            };
+            using var p = Process.Start(psi);
+            if (p is not null)
+            {
+                var readTask = p.StandardOutput.ReadToEndAsync();
+                if (!p.WaitForExit(3500))
+                {
+                    try { p.Kill(entireProcessTree: true); } catch { }
+                }
+                var output = readTask.Wait(1000) ? readTask.Result : "";
+                foreach (var line in output.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+                {
+                    var sep = line.IndexOf('|');
+                    if (sep <= 0) continue;
+                    var name = line[..sep].Trim();
+                    var appId = line[(sep + 1)..].Trim();
+                    if (!string.IsNullOrEmpty(name) && !string.IsNullOrEmpty(appId))
+                        Add(name, $"shell:AppsFolder\\{appId}", "Packaged");
+                }
+            }
+        }
+        catch { }
+
         _cache = list;
         return _cache;
     }

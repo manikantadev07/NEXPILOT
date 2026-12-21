@@ -70,6 +70,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         _live.AudioOutputReceived += pcm =>
         {
             _lastLiveAudioUtc = DateTimeOffset.UtcNow;
+            _overlay.SetState(AssistantState.Speaking, "");
             _audio.EnqueuePlaybackPcm24k(pcm);
         };
         _live.ToolCallReceived += async prop =>
@@ -495,6 +496,100 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         var ok = _apps.TryFocusExistingWindow(titleOrProcess);
         return Task.FromResult(new ActionResult(ok, ok ? AssistantState.Done : AssistantState.Error,
             ok ? $"Focused {titleOrProcess}." : $"Window '{titleOrProcess}' not found."));
+    }
+
+    public Task<ActionResult> ExecuteWindowActionAsync(string action, string? targetWindow, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        IntPtr hwnd = string.IsNullOrWhiteSpace(targetWindow)
+            ? Win32Interop.GetForegroundWindow()
+            : Win32Interop.FindVisibleWindowByTitleOrProcess(CommandParser.NormalizeAppAlias(targetWindow));
+        if (hwnd == IntPtr.Zero)
+            return Task.FromResult(new ActionResult(false, AssistantState.Error, $"Window '{targetWindow ?? "active"}' not found."));
+
+        var title = Win32Interop.GetWindowTitle(hwnd);
+        bool ok = action switch
+        {
+            "minimize" => Win32Interop.MinimizeWindow(hwnd),
+            "maximize" => Win32Interop.MaximizeWindow(hwnd),
+            "restore" => Win32Interop.RestoreWindow(hwnd),
+            "close" => Win32Interop.CloseWindowGracefully(hwnd),
+            _ => false
+        };
+        var verb = action switch { "minimize" => "Minimized", "maximize" => "Maximized", "restore" => "Restored", "close" => "Closed", _ => action };
+        return Task.FromResult(new ActionResult(ok, ok ? AssistantState.Done : AssistantState.Error,
+            ok ? $"{verb} {title}." : $"Could not {action} {title}."));
+    }
+
+    public async Task<ActionResult> ExecuteReadScreenTextAsync(ExecutionContextSnapshot ctx, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var shot = ScreenHelper.CaptureActiveScreen();
+        if (shot is null)
+            return new ActionResult(false, AssistantState.Error, "Could not capture the screen.");
+        var (ocrText, ocrMs) = await ScreenHelper.ReadTextWithWindowsOcrAsync(shot.JpegBytes, ct);
+        var controls = UiAutomationHelper.GetAccessibleSummary(ctx.ActiveWindowHandle, maxItems: 12);
+        var rawSummary = string.IsNullOrWhiteSpace(ocrText)
+            ? (controls.Count > 0 ? "Visible controls: " + string.Join(", ", controls.Select(c => c.Name)) : "No readable text found on screen.")
+            : ocrText;
+        var snippet = rawSummary.Length > 320 ? rawSummary[..320] + "..." : rawSummary;
+        return new ActionResult(true, AssistantState.Done, snippet);
+    }
+
+    public async Task<ActionResult> ExecuteRunAgentGoalAsync(string goal, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!_settings.EnableAutonomousGoals)
+            return new ActionResult(false, AssistantState.Error, "Autonomous multi-step goals are disabled in Settings.");
+
+        var active = GetActiveTextAiAuth();
+        var gemAuth = GetGeminiAuth();
+        bool useMulti = active.Profile.Kind != AiProviderKind.Gemini && active.Ready;
+        if (!useMulti && !gemAuth.HasAny)
+            return new ActionResult(false, AssistantState.Error, "Add an AI API key, Ollama, or Vercel Proxy in Settings for multi-step goals.");
+
+        async Task<GeminiTextResult> AskPlanner(string sys, string prompt, CancellationToken token)
+        {
+            if (useMulti)
+                return await _multiAi.GenerateTextAsync(active.Profile, active.ApiKey, active.BaseUrl, active.Model, prompt, sys, token, maxTokens: 512);
+            if (!string.IsNullOrWhiteSpace(gemAuth.ApiKey))
+                return await _gemini.GenerateTextAsync(gemAuth.ApiKey, _settings.TextModel, prompt, sys, token, responseMimeType: "application/json", maxOutputTokens: 600);
+            return await _gemini.GenerateTextViaProxyAsync(gemAuth.ProxyUrl!, gemAuth.ProxyToken!, $"{sys}\n\n{prompt}", token);
+        }
+
+        var agent = new AgentLoopService(Dispatcher, AskPlanner, (st, msg) => _overlay.SetState(st, msg), _settings.MaxAgentSteps);
+        var run = await agent.RunGoalAsync(goal, Dispatcher.CurrentGeneration, ct);
+
+        // Optional private task history sync to Supabase (ONLY when user signed in + opted in)
+        if (_settings.SupabaseSyncHistory)
+        {
+            var sb = GetSupabaseAuth();
+            var rawSess = _creds.Read(WindowsCredentialStore.SupabaseSessionTarget);
+            var sess = string.IsNullOrWhiteSpace(rawSess) ? null : SupabaseClient.ParseAuthSession(rawSess);
+            if (sb.Ready && sess is not null)
+            {
+                if (sess.IsExpired(DateTimeOffset.UtcNow.ToUnixTimeSeconds()) && !string.IsNullOrWhiteSpace(sess.RefreshToken))
+                {
+                    var refreshed = await _supabase.RefreshSessionAsync(sb.Url!, sb.AnonKey!, sess.RefreshToken);
+                    if (refreshed is not null)
+                    {
+                        sess = refreshed;
+                        _creds.Write(WindowsCredentialStore.SupabaseSessionTarget, System.Text.Json.JsonSerializer.Serialize(new
+                        {
+                            access_token = refreshed.AccessToken,
+                            refresh_token = refreshed.RefreshToken,
+                            expires_at = refreshed.ExpiresAtUnix,
+                            user = new { id = refreshed.UserId, email = refreshed.Email }
+                        }));
+                    }
+                }
+                _ = _supabase.SaveTaskHistoryAsync(sb.Url!, sb.AnonKey!, sess.AccessToken,
+                    new SupabaseTaskHistoryItem(sess.UserId, goal, run.FinalMessage.Length > 950 ? run.FinalMessage[..950] : run.FinalMessage,
+                        run.Succeeded, run.Steps.Count, run.TotalMs));
+            }
+        }
+
+        return new ActionResult(run.Succeeded, run.Succeeded ? AssistantState.Done : (run.Cancelled ? AssistantState.Interrupted : AssistantState.Error), run.FinalMessage);
     }
 
     public Task<ActionResult> ExecuteOpenSiteAsync(string url, CancellationToken ct)

@@ -10,14 +10,14 @@
 ## Download
 
 - **Installer:** [NexPilot-Setup.exe](https://github.com/manikantadev07/NexPilot/releases/latest/download/NexPilot-Setup.exe)
-- **File Size:** `127,934,518` bytes (`122.01 MiB` / `127.93 MB`, compressed self-contained single-file)
+- **File Size:** `127,967,286` bytes (`122.04 MiB` / `127.97 MB`, compressed self-contained single-file)
 - **Code Signature:** `NotSigned` (unsigned personal release)
 - **SHA-256 Checksum (`NexPilot-Setup.exe`):**
   ```
-  7B5E045D511F56BEF2B7E050C72EA74F6DF826421E3AA331585551DD709F5DB0
+  A8242EA3B7365BB6E117B9095A23F9A200E843BF02ADB70018337976080B2182
   ```
 
-*(The embedded standalone app `NexPilot.exe` is `76,081,135` bytes, SHA-256: `C1239E460BA5D413DE179F1BC8198E1A7EF8104FEEB3EA2894C9FC293F9B257B`.)*
+*(The embedded standalone app `NexPilot.exe` is `76,113,827` bytes, SHA-256: `BA5C54268D31A4549E0B7DBE0E8F0A1881F0CC37B035305F819608D172E54BEC`.)*
 
 Verify your download in PowerShell before running:
 
@@ -74,4 +74,11 @@ Get-FileHash "$env:USERPROFILE\Downloads\NexPilot-Setup.exe" -Algorithm SHA256
   - Added [`supabase/schema.sql`](supabase/schema.sql) with strict Row Level Security (RLS): `public.workflows` (public read, owner write, 5 starter workflows), `public.knowledge_cache` (opt-in non-personal Q&A cache to reduce AI API calls), and `public.user_profiles` (private per-user sync).
   - Added `SupabaseClient` + **Settings → Supabase Database** (`Supabase Project URL`, `anon` key stored in Windows Credential Manager under `NexPilot/SupabaseAnonKey`, and an opt-in checkbox **`Cache non-personal Q&A answers in Supabase`**).
   - Command routing order: local offline parser (`0 API`) → cached Supabase shared workflows (`0 API`, run through strict `ActionDispatcher` allowlists) → Supabase `knowledge_cache` lookup (`0 API` on hit) → active AI provider (with optional opt-in cache write after non-personal Q&A responses).
-- **Verification:** `90/90` unit tests pass (`dotnet test`) and all three projects (`NexPilot.Core`, `NexPilot.App`, `NexPilot.Installer`) publish with **0 warnings and 0 errors** for `win-x64`. End-to-end live voice/vision/Supabase checks depend on each user's microphone, display driver (for WMI brightness), Chrome profile state, and chosen AI API key / Supabase project configuration.
+- **NexPilot V11 — Real-Time Computer-Use Agent Upgrades:**
+  - **Window & Packaged App Control:** Added `WindowAction` (`minimize`, `maximize`, `restore`, `close` via Win32 `ShowWindow` / `WM_CLOSE`), `IsHungAppWindow` detection, and dynamic UWP/Store app discovery via bounded `-NonInteractive` `Get-StartApps` (111 apps discovered on this PC).
+  - **Hybrid Screen Understanding:** Added `16×16` grayscale luminance frame hashing (`ScreenChangeDetector`), `UiAutomationHelper.GetAccessibleSummary`, and built-in **Windows.Media.Ocr** (`ReadTextWithWindowsOcrAsync` with `ConfigureAwait(false)` deadlock fix) so NexPilot reads visible text without wasting Vision API calls when the screen hasn't changed.
+  - **Goal-Based Multi-Step `AgentLoopService` (`run_goal`):** Executes bounded `Observe → Plan → Execute → Verify Screen Change → Recover → Speak` loops with manual mouse-takeover auto-pause, `Ctrl+Alt+F12` instant stop, banking/payment/CAPTCHA blocking, irreversible-action non-retry safety, and `<UNTRUSTED_SCREEN_TEXT>` prompt-injection framing.
+  - **Multi-User Supabase Auth & Private Task History:** Added [`supabase/v11_auth_history.sql`](supabase/v11_auth_history.sql), `SignUp`/`SignIn`/`RefreshSession`/`SignOut`/`SaveTaskHistory` in `SupabaseClient`, and **Settings → User Account** controls (sessions stored in Windows Credential Manager under `NexPilot/SupabaseSession`).
+  - **Echo-Suppressed Multilingual Voice:** Updated `AudioService` with playback echo damping (preserving loud voice barge-in interruption `level >= 0.42`) and updated Gemini Live system instructions for automatic language detection (Telugu, English, Hindi, Tamil, Kannada, Malayalam, mixed-language commands).
+  - **Real Desktop Diagnostics Mode:** Added `NexPilot.exe --test-desktop <out.json>` (see [docs/API_CONFIGURATION.md](docs/API_CONFIGURATION.md) and [docs/SUPABASE_SETUP.md](docs/SUPABASE_SETUP.md)).
+- **Verification:** `105/105` unit tests pass (`dotnet test`, `317 ms`) and all three projects (`NexPilot.Core`, `NexPilot.App`, `NexPilot.Installer`) publish with **0 warnings and 0 errors** for `win-x64`. On `--test-desktop` inside the restricted sandbox (`Win 11 NT 10.0.26300.0`, `.NET 10.0.15`): `6/8` passed (`AppDiscovery` 111 apps in `3598 ms`, `ScreenCapture+Hash` `181 ms` `1920x1080`, `UIA` `11 ms`, `Battery` `1 ms`, `Windows.Media.Ocr` `41 ms`, `SafetyGuard` `1 ms`); `Win32.PhysicalMouseMove` and `CredentialManager.RoundTrip` hit sandbox isolation (`UIPI` / `Win32 error 5`) and should be re-run in a normal logged-in desktop session.

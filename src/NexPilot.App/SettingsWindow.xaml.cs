@@ -45,6 +45,10 @@ public partial class SettingsWindow : Window
         ProxyUrlBox.Text = string.IsNullOrWhiteSpace(settings.ProxyUrl) ? "https://nexpilot-proxy.vercel.app" : settings.ProxyUrl;
         SupabaseUrlBox.Text = settings.SupabaseUrl ?? "";
         SupabaseCacheQaCheck.IsChecked = settings.SupabaseCachePublicQa;
+        SyncHistoryCheck.IsChecked = settings.SupabaseSyncHistory;
+        var savedSessRaw = _creds.Read(WindowsCredentialStore.SupabaseSessionTarget);
+        var savedSess = string.IsNullOrWhiteSpace(savedSessRaw) ? null : SupabaseClient.ParseAuthSession(savedSessRaw);
+        AuthStatusText.Text = savedSess is not null ? $"Signed in as {savedSess.Email}" : "Not signed in.";
         AddressBookBox.Text = string.Join(Environment.NewLine, settings.AddressBook.Select(kv => $"{kv.Key} = {kv.Value}"));
 
         RenderKeycaps(VoiceKeycaps, settings.VoiceShortcut);
@@ -399,6 +403,7 @@ public partial class SettingsWindow : Window
         }
         _settings.SupabaseUrl = url;
         _settings.SupabaseCachePublicQa = SupabaseCacheQaCheck.IsChecked == true;
+        _settings.SupabaseSyncHistory = SyncHistoryCheck.IsChecked == true;
         if (!string.IsNullOrEmpty(key))
         {
             _creds.Write(WindowsCredentialStore.SupabaseAnonKeyTarget, key);
@@ -439,6 +444,71 @@ public partial class SettingsWindow : Window
         RefreshSavedProvidersSummary();
         SupabaseStatusText.Text = "Supabase URL and anon key removed.";
         SupabaseStatusText.Foreground = Brushes.SlateGray;
+    }
+
+    private async void SupabaseSignUp_Click(object sender, RoutedEventArgs e)
+    {
+        var url = SupabaseUrlBox.Text.Trim().TrimEnd('/');
+        var key = _creds.Read(WindowsCredentialStore.SupabaseAnonKeyTarget);
+        if (!SupabaseClient.IsValidSupabaseUrl(url) || string.IsNullOrWhiteSpace(key))
+        {
+            AuthStatusText.Text = "Save your Supabase URL and anon key first.";
+            return;
+        }
+        AuthStatusText.Text = "Creating account...";
+        var (ok, sess, msg) = await _supabase.SignUpAsync(url, key, AuthEmailBox.Text, AuthPasswordBox.Password);
+        if (ok && sess is not null)
+        {
+            SaveSessionToCreds(sess);
+            AuthPasswordBox.Clear();
+        }
+        AuthStatusText.Text = msg;
+        AuthStatusText.Foreground = ok ? Brushes.Green : Brushes.DarkRed;
+    }
+
+    private async void SupabaseSignIn_Click(object sender, RoutedEventArgs e)
+    {
+        var url = SupabaseUrlBox.Text.Trim().TrimEnd('/');
+        var key = _creds.Read(WindowsCredentialStore.SupabaseAnonKeyTarget);
+        if (!SupabaseClient.IsValidSupabaseUrl(url) || string.IsNullOrWhiteSpace(key))
+        {
+            AuthStatusText.Text = "Save your Supabase URL and anon key first.";
+            return;
+        }
+        AuthStatusText.Text = "Signing in...";
+        var (ok, sess, msg) = await _supabase.SignInAsync(url, key, AuthEmailBox.Text, AuthPasswordBox.Password);
+        if (ok && sess is not null)
+        {
+            SaveSessionToCreds(sess);
+            AuthPasswordBox.Clear();
+        }
+        AuthStatusText.Text = msg;
+        AuthStatusText.Foreground = ok ? Brushes.Green : Brushes.DarkRed;
+    }
+
+    private async void SupabaseSignOut_Click(object sender, RoutedEventArgs e)
+    {
+        var url = SupabaseUrlBox.Text.Trim().TrimEnd('/');
+        var key = _creds.Read(WindowsCredentialStore.SupabaseAnonKeyTarget);
+        var raw = _creds.Read(WindowsCredentialStore.SupabaseSessionTarget);
+        var sess = string.IsNullOrWhiteSpace(raw) ? null : SupabaseClient.ParseAuthSession(raw);
+        if (sess is not null && SupabaseClient.IsValidSupabaseUrl(url) && !string.IsNullOrWhiteSpace(key))
+            await _supabase.SignOutAsync(url, key, sess.AccessToken);
+        _creds.Delete(WindowsCredentialStore.SupabaseSessionTarget);
+        AuthStatusText.Text = "Signed out.";
+        AuthStatusText.Foreground = Brushes.SlateGray;
+    }
+
+    private void SaveSessionToCreds(SupabaseAuthSession sess)
+    {
+        var json = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            access_token = sess.AccessToken,
+            refresh_token = sess.RefreshToken,
+            expires_at = sess.ExpiresAtUnix,
+            user = new { id = sess.UserId, email = sess.Email }
+        });
+        _creds.Write(WindowsCredentialStore.SupabaseSessionTarget, json);
     }
 
     private void TestMic_Click(object sender, RoutedEventArgs e)
@@ -507,6 +577,7 @@ public partial class SettingsWindow : Window
         _settings.ProxyUrl = ProxyUrlBox.Text.Trim().TrimEnd('/');
         _settings.SupabaseUrl = SupabaseUrlBox.Text.Trim().TrimEnd('/');
         _settings.SupabaseCachePublicQa = SupabaseCacheQaCheck.IsChecked == true;
+        _settings.SupabaseSyncHistory = SyncHistoryCheck.IsChecked == true;
         _settings.SelectedMicDevice = MicCombo.SelectedItem as string;
         var sp = SelectedProvider;
         _settings.ActiveAiProvider = sp.Id;

@@ -27,6 +27,7 @@ public sealed class WindowsCredentialStore : ICredentialStore
     public const string CustomAiTarget = "NexPilot/CustomAi";
     public const string ProxyTokenTarget = "NexPilot/ProxyToken";
     public const string SupabaseAnonKeyTarget = "NexPilot/SupabaseAnonKey";
+    public const string SupabaseSessionTarget = "NexPilot/SupabaseSession";
     public const string GmailTokenTarget = "NexPilot/GmailOAuth";
     public const string GmailClientSecretTarget = "NexPilot/GmailClientSecret";
 

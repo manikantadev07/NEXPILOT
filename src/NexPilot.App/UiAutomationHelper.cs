@@ -335,6 +335,56 @@ public static class UiAutomationHelper
         }
     }
 
+    public static IReadOnlyList<NexPilot.Core.ScreenControlSnapshot> GetAccessibleSummary(IntPtr targetWindowHwnd, int maxItems = 40)
+    {
+        var list = new List<NexPilot.Core.ScreenControlSnapshot>();
+        if (targetWindowHwnd == IntPtr.Zero) return list;
+        try
+        {
+            var root = AutomationElement.FromHandle(targetWindowHwnd);
+            if (root is null) return list;
+
+            var typeCond = new OrCondition(
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit),
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ComboBox),
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.TabItem),
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Hyperlink),
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.MenuItem),
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem)
+            );
+            var enabledCond = new AndCondition(typeCond, new PropertyCondition(AutomationElement.IsEnabledProperty, true));
+            var items = root.FindAll(TreeScope.Descendants, enabledCond);
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (AutomationElement el in items)
+            {
+                if (list.Count >= maxItems) break;
+                try
+                {
+                    if (el.Current.IsPassword || el.Current.IsOffscreen) continue;
+                    var nm = el.Current.Name?.Trim() ?? "";
+                    if (nm.Length == 0 || nm.Length > 80) continue;
+                    var r = el.Current.BoundingRectangle;
+                    if (r.IsEmpty || double.IsNaN(r.X) || r.Width < 6 || r.Height < 6) continue;
+                    var key = $"{el.Current.ControlType.ProgrammaticName}|{nm}";
+                    if (!seen.Add(key)) continue;
+
+                    list.Add(new NexPilot.Core.ScreenControlSnapshot(
+                        nm,
+                        el.Current.ControlType.ProgrammaticName.Replace("ControlType.", ""),
+                        (int)Math.Round(r.Left + r.Width / 2.0),
+                        (int)Math.Round(r.Top + r.Height / 2.0),
+                        (int)Math.Round(r.Width),
+                        (int)Math.Round(r.Height)));
+                }
+                catch { }
+            }
+        }
+        catch { }
+        return list;
+    }
+
     public static bool TrySetFocusedValue(string text)
     {
         try

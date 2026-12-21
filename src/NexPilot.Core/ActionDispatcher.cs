@@ -4,6 +4,7 @@ public interface IActionExecutor
 {
     Task<ActionResult> ExecuteOpenAppAsync(string appName, CancellationToken ct);
     Task<ActionResult> ExecuteFocusWindowAsync(string titleOrProcess, CancellationToken ct);
+    Task<ActionResult> ExecuteWindowActionAsync(string action, string? targetWindow, CancellationToken ct);
     Task<ActionResult> ExecuteOpenSiteAsync(string url, CancellationToken ct);
     Task<ActionResult> ExecuteScrollAsync(string direction, int amount, bool continuous, CancellationToken ct);
     Task<ActionResult> ExecuteSwitchTabAsync(string direction, string? tabName, int index, ExecutionContextSnapshot ctx, CancellationToken ct);
@@ -14,6 +15,8 @@ public interface IActionExecutor
     Task<ActionResult> ExecuteSystemVolumeAsync(string action, int amount, CancellationToken ct);
     Task<ActionResult> ExecuteSystemBrightnessAsync(string action, int amount, CancellationToken ct);
     Task<ActionResult> ExecuteBatteryStatusAsync(CancellationToken ct);
+    Task<ActionResult> ExecuteReadScreenTextAsync(ExecutionContextSnapshot ctx, CancellationToken ct);
+    Task<ActionResult> ExecuteRunAgentGoalAsync(string goal, CancellationToken ct);
     Task<ActionResult> ExecuteTypeTextAsync(string text, ExecutionContextSnapshot ctx, CancellationToken ct, bool clearExisting = false, bool pressEnter = false);
     Task<ActionResult> ExecutePressKeyAsync(string keyName, ExecutionContextSnapshot ctx, CancellationToken ct);
     Task<ActionResult> ExecuteSearchYouTubeAsync(string query, ExecutionContextSnapshot ctx, CancellationToken ct);
@@ -69,6 +72,7 @@ public sealed class ActionDispatcher
     {
         ActionType.OpenApp => "open_app",
         ActionType.FocusWindow => "focus_window",
+        ActionType.WindowAction => "window_action",
         ActionType.OpenSite => "open_site",
         ActionType.Scroll => "scroll",
         ActionType.SwitchTab => "switch_tab",
@@ -81,6 +85,8 @@ public sealed class ActionDispatcher
         ActionType.SystemVolume => "system_volume",
         ActionType.SystemBrightness => "system_brightness",
         ActionType.BatteryStatus => "battery_status",
+        ActionType.ReadScreenText => "read_screen_text",
+        ActionType.RunAgentGoal => "run_goal",
         ActionType.TypeText => "type_text",
         ActionType.PressKey => "press_key",
         ActionType.SearchYouTube => "search_youtube",
@@ -187,6 +193,13 @@ public sealed class ActionDispatcher
                     return "Invalid window target.";
                 return null;
 
+            case ActionType.WindowAction:
+                if (p.Direction is not ("minimize" or "maximize" or "restore" or "close"))
+                    return "Window action must be minimize, maximize, restore, or close.";
+                if (p.Target is { Length: > 120 })
+                    return "Invalid window target.";
+                return null;
+
             case ActionType.OpenSite:
                 if (string.IsNullOrWhiteSpace(p.Url) || !Uri.TryCreate(p.Url, UriKind.Absolute, out var uri))
                     return "Invalid URL.";
@@ -248,6 +261,12 @@ public sealed class ActionDispatcher
                 return null;
 
             case ActionType.BatteryStatus:
+            case ActionType.ReadScreenText:
+                return null;
+
+            case ActionType.RunAgentGoal:
+                if (string.IsNullOrWhiteSpace(p.Text) || p.Text.Length > 600)
+                    return "Goal description must be between 1 and 600 characters.";
                 return null;
 
             case ActionType.TypeText:
@@ -324,11 +343,11 @@ public sealed class ActionDispatcher
         }
 
         var ctx = _executor.GetContextSnapshot(proposal.Generation);
-        if (proposal.Type is ActionType.TypeText or ActionType.SwitchTab or ActionType.ClickNamedControl or ActionType.ClickScreenTarget or ActionType.DoubleClickScreenTarget or ActionType.RightClickScreenTarget or ActionType.MoveMouseToTarget or ActionType.DragMouseBetweenTargets or ActionType.Scroll or ActionType.PressKey or ActionType.SearchYouTube or ActionType.PlayYouTubeVideo)
+        if (proposal.Type is ActionType.TypeText or ActionType.SwitchTab or ActionType.ClickNamedControl or ActionType.ClickScreenTarget or ActionType.DoubleClickScreenTarget or ActionType.RightClickScreenTarget or ActionType.MoveMouseToTarget or ActionType.DragMouseBetweenTargets or ActionType.Scroll or ActionType.PressKey or ActionType.SearchYouTube or ActionType.PlayYouTubeVideo or ActionType.ReadScreenText)
         {
-            if (ctx.IsSecureOrBlockedApp || (ctx.ActiveProcessName is not null && BlockedProcesses.Contains(ctx.ActiveProcessName)))
+            if (ctx.IsSecureOrBlockedApp || SafetyGuard.IsBlockedProcess(ctx.ActiveProcessName) || BlockedProcesses.Contains(ctx.ActiveProcessName ?? "") || SafetyGuard.IsSensitiveWindowTitle(ctx.ActiveWindowTitle))
             {
-                const string err = "Refused: cannot interact with secure, banking, or credential windows.";
+                const string err = "Refused: cannot interact with secure, banking, payment, CAPTCHA, or credential windows.";
                 StateChanged?.Invoke(AssistantState.Error, err);
                 return new ActionResult(false, AssistantState.Error, err, "blocked_window");
             }
@@ -355,6 +374,12 @@ public sealed class ActionDispatcher
                     var focRes = await _executor.ExecuteFocusWindowAsync(proposal.Target!, ct);
                     StateChanged?.Invoke(focRes.State, focRes.Message);
                     return focRes;
+
+                case ActionType.WindowAction:
+                    StateChanged?.Invoke(AssistantState.Opening, $"{proposal.Direction} window");
+                    var winRes = await _executor.ExecuteWindowActionAsync(proposal.Direction!, proposal.Target, ct);
+                    StateChanged?.Invoke(winRes.State, winRes.Message);
+                    return winRes;
 
                 case ActionType.OpenSite:
                     StateChanged?.Invoke(AssistantState.Opening, $"Opening {proposal.Target ?? proposal.Url}");
@@ -424,6 +449,18 @@ public sealed class ActionDispatcher
                     var batRes = await _executor.ExecuteBatteryStatusAsync(ct);
                     StateChanged?.Invoke(batRes.State, batRes.Message);
                     return batRes;
+
+                case ActionType.ReadScreenText:
+                    StateChanged?.Invoke(AssistantState.Thinking, "Reading screen");
+                    var rdRes = await _executor.ExecuteReadScreenTextAsync(ctx, ct);
+                    StateChanged?.Invoke(rdRes.State, rdRes.Message);
+                    return rdRes;
+
+                case ActionType.RunAgentGoal:
+                    StateChanged?.Invoke(AssistantState.Thinking, "Planning task");
+                    var goalRes = await _executor.ExecuteRunAgentGoalAsync(proposal.Text!, ct);
+                    StateChanged?.Invoke(goalRes.State, goalRes.Message);
+                    return goalRes;
 
                 case ActionType.TypeText:
                     StateChanged?.Invoke(AssistantState.Typing, "Typing");
@@ -559,9 +596,5 @@ public sealed class ActionDispatcher
         return value.IndexOfAny([';', '&', '|', '`', '$', '>', '<', '\r', '\n']) >= 0;
     }
 
-    private static bool IsHighRiskControl(string name)
-    {
-        var n = name.Trim().ToLowerInvariant();
-        return n is "send" or "పంపు" or "delete permanently" or "pay now" or "purchase" or "confirm payment";
-    }
+    private static bool IsHighRiskControl(string name) => SafetyGuard.IsIrreversibleControl(name);
 }

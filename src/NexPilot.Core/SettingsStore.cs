@@ -82,6 +82,9 @@ public sealed class SettingsStore
             target.CentralManagedMode = loaded.CentralManagedMode;
             if (loaded.SupabaseUrl is not null) target.SupabaseUrl = loaded.SupabaseUrl.Trim();
             target.SupabaseCachePublicQa = loaded.SupabaseCachePublicQa;
+            target.SupabaseSyncHistory = loaded.SupabaseSyncHistory;
+            target.EnableAutonomousGoals = loaded.EnableAutonomousGoals;
+            target.MaxAgentSteps = loaded.MaxAgentSteps;
             if (!string.IsNullOrWhiteSpace(loaded.ActiveAiProvider)) target.ActiveAiProvider = loaded.ActiveAiProvider.Trim().ToLowerInvariant();
             if (loaded.ProviderModels is not null)
             {
@@ -121,6 +124,7 @@ public sealed class SettingsStore
         if (s.PreferredBrowser is not ("chrome" or "edge")) s.PreferredBrowser = "chrome";
         s.IdleMicTimeoutSeconds = Math.Clamp(s.IdleMicTimeoutSeconds, 10, 300);
         s.ConfirmationTimeoutSeconds = Math.Clamp(s.ConfirmationTimeoutSeconds, 15, 180);
+        s.MaxAgentSteps = Math.Clamp(s.MaxAgentSteps, 3, 25);
         if (string.IsNullOrWhiteSpace(s.VoiceShortcut)) s.VoiceShortcut = "Ctrl+Alt+Space";
         if (string.IsNullOrWhiteSpace(s.StopShortcut)) s.StopShortcut = "Ctrl+Alt+F12";
         if (string.IsNullOrWhiteSpace(s.LiveModel)) s.LiveModel = "gemini-live-1";

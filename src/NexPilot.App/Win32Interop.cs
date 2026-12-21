@@ -38,7 +38,10 @@ public static class Win32Interop
     private const int SM_YVIRTUALSCREEN = 77;
     private const int SM_CXVIRTUALSCREEN = 78;
     private const int SM_CYVIRTUALSCREEN = 79;
+    private const int SW_MINIMIZE = 6;
+    private const int SW_MAXIMIZE = 3;
     private const int SW_RESTORE = 9;
+    private const uint WM_CLOSE = 0x0010;
     private const uint KEYEVENTF_KEYUP = 0x0002;
     private const uint KEYEVENTF_UNICODE = 0x0004;
     private const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
@@ -121,6 +124,17 @@ public static class Win32Interop
 
     [DllImport("user32.dll")]
     private static extern bool IsWindowVisible(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern bool IsHungAppWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool PostMessageW(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+
+    public static bool MinimizeWindow(IntPtr hWnd) => hWnd != IntPtr.Zero && ShowWindow(hWnd, SW_MINIMIZE);
+    public static bool MaximizeWindow(IntPtr hWnd) => hWnd != IntPtr.Zero && ShowWindow(hWnd, SW_MAXIMIZE);
+    public static bool RestoreWindow(IntPtr hWnd) => hWnd != IntPtr.Zero && ShowWindow(hWnd, SW_RESTORE);
+    public static bool CloseWindowGracefully(IntPtr hWnd) => hWnd != IntPtr.Zero && PostMessageW(hWnd, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
 
     [DllImport("user32.dll")]
     private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);

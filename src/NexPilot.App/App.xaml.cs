@@ -38,6 +38,12 @@ public partial class App : System.Windows.Application
             Shutdown(0);
             return;
         }
+        if (e.Args.Length == 2 && e.Args[0] == "--test-desktop")
+        {
+            DesktopIntegrationTests.RunAll(e.Args[1]);
+            Shutdown(0);
+            return;
+        }
 
         _mutex = new Mutex(true, MutexName, out bool createdNew);
         if (!createdNew)

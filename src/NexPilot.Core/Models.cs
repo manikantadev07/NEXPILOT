@@ -11,6 +11,7 @@ public enum AssistantState
     Typing,
     Scrolling,
     WaitingConfirmation,
+    Speaking,
     Done,
     Interrupted,
     Error
@@ -29,6 +30,7 @@ public enum ActionType
 {
     OpenApp,
     FocusWindow,
+    WindowAction,
     OpenSite,
     Scroll,
     SwitchTab,
@@ -41,6 +43,8 @@ public enum ActionType
     SystemVolume,
     SystemBrightness,
     BatteryStatus,
+    ReadScreenText,
+    RunAgentGoal,
     TypeText,
     PressKey,
     SearchYouTube,
@@ -142,6 +146,9 @@ public sealed class NexPilotSettings
     public bool CentralManagedMode { get; set; }
     public string? SupabaseUrl { get; set; }
     public bool SupabaseCachePublicQa { get; set; }
+    public bool SupabaseSyncHistory { get; set; }
+    public bool EnableAutonomousGoals { get; set; } = true;
+    public int MaxAgentSteps { get; set; } = 12;
     public string ActiveAiProvider { get; set; } = "gemini";
     public Dictionary<string, string> ProviderModels { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, string> ProviderBaseUrls { get; set; } = new(StringComparer.OrdinalIgnoreCase);

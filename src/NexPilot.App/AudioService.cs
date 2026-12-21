@@ -19,6 +19,10 @@ public sealed class AudioService : IDisposable
     private bool _disposed;
 
     public bool IsCapturing { get; private set; }
+    public bool IsPlayingOutput
+    {
+        get { lock (_playLock) return _waveOut?.PlaybackState == PlaybackState.Playing; }
+    }
     public event Action<float>? MicLevelChanged;
     public event Action<byte[]>? AudioChunkCaptured;
     public event Action<string>? DeviceError;
@@ -144,7 +148,11 @@ public sealed class AudioService : IDisposable
             sumSq += s * s;
         }
         float rms = samples > 0 ? (float)(Math.Sqrt(sumSq / samples) / 8000.0) : 0f;
-        MicLevelChanged?.Invoke(Math.Clamp(rms * 1.8f, 0f, 1f));
+        float level = Math.Clamp(rms * 1.8f, 0f, 1f);
+        MicLevelChanged?.Invoke(level);
+        // Simple acoustic echo suppression: while AI audio plays on speakers, ignore low speaker bleed
+        // but still allow sharp loud voice barge-in (level > 0.42) so the user can interrupt anytime!
+        if (IsPlayingOutput && level < 0.42f) return;
         AudioChunkCaptured?.Invoke(chunk);
     }
 

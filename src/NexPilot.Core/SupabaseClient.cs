@@ -33,6 +33,26 @@ public sealed record SupabaseKnowledgeEntry(
     [property: JsonPropertyName("source_url")] string? SourceUrl = null
 );
 
+public sealed record SupabaseAuthSession(
+    string AccessToken,
+    string RefreshToken,
+    string UserId,
+    string Email,
+    long ExpiresAtUnix
+)
+{
+    public bool IsExpired(long nowUnix) => nowUnix >= ExpiresAtUnix - 30;
+}
+
+public sealed record SupabaseTaskHistoryItem(
+    [property: JsonPropertyName("user_id")] string UserId,
+    [property: JsonPropertyName("goal")] string Goal,
+    [property: JsonPropertyName("outcome")] string Outcome,
+    [property: JsonPropertyName("succeeded")] bool Succeeded,
+    [property: JsonPropertyName("step_count")] int StepCount,
+    [property: JsonPropertyName("duration_ms")] long DurationMs
+);
+
 /// <summary>
 /// Lightweight Supabase PostgREST client for shared zero-AI workflows and opt-in public Q&A caching.
 /// Never stores or sends private browser history, passwords, cookies, or personal emails.
@@ -190,11 +210,140 @@ public sealed class SupabaseClient : IDisposable
         }
     }
 
+    public async Task<(bool Ok, SupabaseAuthSession? Session, string Message)> SignUpAsync(
+        string supabaseUrl, string anonKey, string email, string password, CancellationToken ct = default)
+    {
+        if (!IsValidSupabaseUrl(supabaseUrl) || string.IsNullOrWhiteSpace(anonKey))
+            return (false, null, "Supabase URL and anon key are required.");
+        if (string.IsNullOrWhiteSpace(email) || !email.Contains('@') || string.IsNullOrWhiteSpace(password) || password.Length < 6)
+            return (false, null, "Enter a valid email and a password of at least 6 characters.");
+        try
+        {
+            var payload = JsonSerializer.Serialize(new { email = email.Trim(), password });
+            using var req = BuildRequest(HttpMethod.Post, supabaseUrl, "/auth/v1/signup", anonKey, payload);
+            using var resp = await _http.SendAsync(req, ct);
+            var body = await resp.Content.ReadAsStringAsync(ct);
+            if (!resp.IsSuccessStatusCode)
+                return (false, null, ExtractPostgrestError(body) ?? $"HTTP {(int)resp.StatusCode}");
+            var session = ParseAuthSession(body);
+            return session is not null
+                ? (true, session, $"Signed up as {session.Email}.")
+                : (true, null, "Account created! Confirm your email, then sign in.");
+        }
+        catch (Exception ex)
+        {
+            return (false, null, ex.Message);
+        }
+    }
+
+    public async Task<(bool Ok, SupabaseAuthSession? Session, string Message)> SignInAsync(
+        string supabaseUrl, string anonKey, string email, string password, CancellationToken ct = default)
+    {
+        if (!IsValidSupabaseUrl(supabaseUrl) || string.IsNullOrWhiteSpace(anonKey))
+            return (false, null, "Supabase URL and anon key are required.");
+        try
+        {
+            var payload = JsonSerializer.Serialize(new { email = email.Trim(), password });
+            using var req = BuildRequest(HttpMethod.Post, supabaseUrl, "/auth/v1/token?grant_type=password", anonKey, payload);
+            using var resp = await _http.SendAsync(req, ct);
+            var body = await resp.Content.ReadAsStringAsync(ct);
+            if (!resp.IsSuccessStatusCode)
+                return (false, null, ExtractPostgrestError(body) ?? $"HTTP {(int)resp.StatusCode}");
+            var session = ParseAuthSession(body);
+            return session is not null
+                ? (true, session, $"Signed in as {session.Email}.")
+                : (false, null, "Sign-in response did not include a session token.");
+        }
+        catch (Exception ex)
+        {
+            return (false, null, ex.Message);
+        }
+    }
+
+    public async Task<SupabaseAuthSession?> RefreshSessionAsync(
+        string supabaseUrl, string anonKey, string refreshToken, CancellationToken ct = default)
+    {
+        if (!IsValidSupabaseUrl(supabaseUrl) || string.IsNullOrWhiteSpace(anonKey) || string.IsNullOrWhiteSpace(refreshToken))
+            return null;
+        try
+        {
+            var payload = JsonSerializer.Serialize(new { refresh_token = refreshToken.Trim() });
+            using var req = BuildRequest(HttpMethod.Post, supabaseUrl, "/auth/v1/token?grant_type=refresh_token", anonKey, payload);
+            using var resp = await _http.SendAsync(req, ct);
+            if (!resp.IsSuccessStatusCode) return null;
+            return ParseAuthSession(await resp.Content.ReadAsStringAsync(ct));
+        }
+        catch { return null; }
+    }
+
+    public async Task<bool> SignOutAsync(string supabaseUrl, string anonKey, string accessToken, CancellationToken ct = default)
+    {
+        if (!IsValidSupabaseUrl(supabaseUrl) || string.IsNullOrWhiteSpace(anonKey) || string.IsNullOrWhiteSpace(accessToken))
+            return false;
+        try
+        {
+            var root = supabaseUrl.Trim().TrimEnd('/');
+            using var req = new HttpRequestMessage(HttpMethod.Post, $"{root}/auth/v1/logout");
+            req.Headers.Add("apikey", anonKey.Trim());
+            req.Headers.Add("Authorization", $"Bearer {accessToken.Trim()}");
+            using var resp = await _http.SendAsync(req, ct);
+            return resp.IsSuccessStatusCode;
+        }
+        catch { return false; }
+    }
+
+    public async Task<bool> SaveTaskHistoryAsync(
+        string supabaseUrl, string anonKey, string accessToken, SupabaseTaskHistoryItem item, CancellationToken ct = default)
+    {
+        if (!IsValidSupabaseUrl(supabaseUrl) || string.IsNullOrWhiteSpace(anonKey) || string.IsNullOrWhiteSpace(accessToken))
+            return false;
+        try
+        {
+            var root = supabaseUrl.Trim().TrimEnd('/');
+            using var req = new HttpRequestMessage(HttpMethod.Post, $"{root}/rest/v1/task_history")
+            {
+                Content = new StringContent(JsonSerializer.Serialize(item), Encoding.UTF8, "application/json")
+            };
+            req.Headers.Add("apikey", anonKey.Trim());
+            req.Headers.Add("Authorization", $"Bearer {accessToken.Trim()}");
+            req.Headers.Add("Prefer", "return=minimal");
+            using var resp = await _http.SendAsync(req, ct);
+            return resp.IsSuccessStatusCode;
+        }
+        catch { return false; }
+    }
+
+    public static SupabaseAuthSession? ParseAuthSession(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            var access = root.TryGetProperty("access_token", out var at) ? at.GetString() ?? "" : "";
+            if (string.IsNullOrWhiteSpace(access)) return null;
+            var refresh = root.TryGetProperty("refresh_token", out var rt) ? rt.GetString() ?? "" : "";
+            long expiresAt = root.TryGetProperty("expires_at", out var ea) && ea.TryGetInt64(out var eav)
+                ? eav
+                : DateTimeOffset.UtcNow.ToUnixTimeSeconds() + (root.TryGetProperty("expires_in", out var ei) && ei.TryGetInt64(out var eiv) ? eiv : 3600);
+            string uid = "";
+            string email = "";
+            if (root.TryGetProperty("user", out var u) && u.ValueKind == JsonValueKind.Object)
+            {
+                uid = u.TryGetProperty("id", out var idEl) ? idEl.GetString() ?? "" : "";
+                email = u.TryGetProperty("email", out var emEl) ? emEl.GetString() ?? "" : "";
+            }
+            return new SupabaseAuthSession(access, refresh, uid, email, expiresAt);
+        }
+        catch { return null; }
+    }
+
     private static string? ExtractPostgrestError(string body)
     {
         try
         {
             using var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.TryGetProperty("error_description", out var ed)) return ed.GetString();
+            if (doc.RootElement.TryGetProperty("msg", out var ms)) return ms.GetString();
             if (doc.RootElement.TryGetProperty("message", out var m)) return m.GetString();
             if (doc.RootElement.TryGetProperty("hint", out var h)) return h.GetString();
         }
