@@ -3,37 +3,42 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>NexPilot Admin Dashboard</title>
+  <title>NexPilot V13 — Unified AI Gateway Admin Dashboard</title>
   <style>
-    :root { --bg:#0f172a; --card:#1e293b; --text:#f8fafc; --muted:#94a3b8; --blue:#38bdf8; --red:#ef4444; --green:#22c55e; }
+    :root { --bg:#0f172a; --card:#1e293b; --text:#f8fafc; --muted:#94a3b8; --blue:#38bdf8; --red:#ef4444; --green:#22c55e; --amber:#f59e0b; }
     * { box-sizing:border-box; font-family:Segoe UI,system-ui,sans-serif; }
     body { margin:0; background:var(--bg); color:var(--text); padding:24px; }
-    .wrap { max-width:1100px; margin:0 auto; }
+    .wrap { max-width:1200px; margin:0 auto; }
     .card { background:var(--card); border-radius:14px; padding:18px; margin-bottom:16px; border:1px solid #334155; }
-    .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:12px; }
-    .stat { background:#0b1220; border-radius:10px; padding:14px; }
-    .stat b { font-size:24px; color:var(--blue); display:block; }
-    input,select,button { padding:9px 12px; border-radius:8px; border:1px solid #475569; background:#0b1220; color:var(--text); }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(145px,1fr)); gap:10px; }
+    .stat { background:#0b1220; border-radius:10px; padding:12px; }
+    .stat b { font-size:22px; color:var(--blue); display:block; }
+    input,select,button { padding:8px 11px; border-radius:8px; border:1px solid #475569; background:#0b1220; color:var(--text); }
     button { cursor:pointer; background:#0284c7; border:none; font-weight:600; }
     button.danger { background:var(--red); }
     button.ok { background:#16a34a; }
-    table { width:100%; border-collapse:collapse; font-size:13px; }
-    th,td { padding:8px; border-bottom:1px solid #334155; text-align:left; }
+    button.sm { padding:5px 9px; font-size:12px; }
+    table { width:100%; border-collapse:collapse; font-size:12.5px; }
+    th,td { padding:7px 8px; border-bottom:1px solid #334155; text-align:left; vertical-align:middle; }
     .row { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-top:8px; }
     .hidden { display:none; }
     .muted { color:var(--muted); font-size:12px; }
+    .pill { display:inline-block; padding:2px 8px; border-radius:999px; font-size:11px; font-weight:600; }
+    .pill.ok { background:#14532d; color:#86efac; }
+    .pill.warn { background:#78350f; color:#fcd34d; }
+    .pill.err { background:#7f1d1d; color:#fca5a5; }
   </style>
 </head>
 <body>
 <div class="wrap">
-  <h1>NexPilot Admin Dashboard</h1>
-  <p class="muted">Backend-enforced administrator console. Provider API keys remain strictly inside Supabase Edge Function Secrets.</p>
+  <h1>NexPilot V13 — Unified AI Gateway Admin</h1>
+  <p class="muted">Backend-enforced administrator console. Provider API keys live strictly inside Supabase Edge Function Secrets — never exposed here.</p>
 
   <div id="loginCard" class="card">
     <h3>Admin Sign In</h3>
     <div class="row">
-      <input id="sbUrl" placeholder="https://your-project.supabase.co" style="min-width:260px" />
-      <input id="sbAnon" placeholder="Supabase Anon / Publishable Key" style="min-width:260px" />
+      <input id="sbUrl" placeholder="https://your-project.supabase.co" style="min-width:270px" />
+      <input id="sbAnon" placeholder="Supabase Anon / Publishable Key" style="min-width:270px" />
     </div>
     <div class="row">
       <input id="email" type="email" placeholder="Admin email" />
@@ -46,50 +51,75 @@
   <div id="dash" class="hidden">
     <div class="card">
       <div class="row" style="justify-content:space-between">
-        <h3 style="margin:0">Live Status & Emergency Control</h3>
-        <div>
+        <h3 style="margin:0">Live Overview & Safety Controls</h3>
+        <div class="row" style="margin:0">
           <button onclick="loadStats()">Refresh</button>
-          <button id="killBtn" class="danger" onclick="toggleShutdown()">Emergency Shutdown</button>
+          <button id="freeOnlyBtn" class="ok" onclick="toggleFlag('free_only_mode')">FREE_ONLY_MODE: ON</button>
+          <button id="killBtn" class="danger" onclick="toggleFlag('global_shutdown')">Emergency Shutdown</button>
           <button onclick="signOut()">Sign Out</button>
         </div>
       </div>
       <div class="grid" style="margin-top:12px" id="statsGrid"></div>
-      <p id="secretStatus" class="muted" style="margin-top:10px"></p>
     </div>
 
     <div class="card">
-      <h3>AI Provider, Models & Free-Tier Limits</h3>
+      <h3>Global Routing, Privacy & Free-Tier Quotas</h3>
       <div class="row">
-        <label>Provider <select id="provider"><option>gemini</option><option>groq</option><option>openrouter</option><option>openai</option><option>anthropic</option></select></label>
-        <label>Text Model <input id="textModel" /></label>
-        <label>Vision Model <input id="visionModel" /></label>
-        <label>Live Model <input id="liveModel" /></label>
+        <label>Default Provider <select id="provider"><option>gemini</option><option>groq</option><option>openrouter</option><option>cloudflare</option><option>mistral</option><option>nvidia</option><option>sambanova</option><option>cohere</option><option>huggingface</option><option>openai</option><option>anthropic</option></select></label>
+        <label>Text Model <input id="textModel" style="width:170px"/></label>
+        <label>Vision Model <input id="visionModel" style="width:170px"/></label>
+        <label>Live Model <input id="liveModel" style="width:150px"/></label>
       </div>
       <div class="row">
-        <label>Tasks/day <input id="defTasks" type="number" style="width:80px"/></label>
-        <label>Vision/day <input id="defVision" type="number" style="width:80px"/></label>
-        <label>Code/day <input id="defCode" type="number" style="width:80px"/></label>
-        <label>Voice/day <input id="defVoice" type="number" style="width:80px"/></label>
-        <label>Global Tasks/day <input id="globTasks" type="number" style="width:90px"/></label>
+        <label>Tasks/user/day <input id="defTasks" type="number" style="width:72px"/></label>
+        <label>Vision/user/day <input id="defVision" type="number" style="width:72px"/></label>
+        <label>Code/user/day <input id="defCode" type="number" style="width:72px"/></label>
+        <label>Voice/user/day <input id="defVoice" type="number" style="width:72px"/></label>
+        <label>Global Tasks/day <input id="globTasks" type="number" style="width:82px"/></label>
+        <label><input id="redactToggle" type="checkbox"/> PII Redaction</label>
+        <label><input id="paidFallbackToggle" type="checkbox"/> Allow Paid Fallback</label>
         <button class="ok" onclick="saveConfig()">Save Config</button>
       </div>
       <p id="cfgMsg" class="muted"></p>
     </div>
 
     <div class="card">
-      <h3>User Management</h3>
-      <table><thead><tr><th>User ID</th><th>Plan</th><th>Tasks</th><th>Vision</th><th>Code</th><th>Blocked</th><th>Actions</th></tr></thead><tbody id="usersBody"></tbody></table>
+      <h3>Connected AI Providers (11+ Unified Adapters)</h3>
+      <table>
+        <thead><tr><th>Provider</th><th>Secret</th><th>Free Eligible</th><th>Priority</th><th>Health</th><th>Quota Today</th><th>Capabilities</th><th>Actions</th></tr></thead>
+        <tbody id="provBody"></tbody>
+      </table>
+      <p id="discoverMsg" class="muted"></p>
+    </div>
+
+    <div class="card">
+      <h3>Available Models Catalog</h3>
+      <table>
+        <thead><tr><th>Provider</th><th>Model ID</th><th>Free</th><th>Vision</th><th>Tools</th><th>Code</th><th>Latency</th></tr></thead>
+        <tbody id="modelsBody"></tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <h3>Users & Per-User Limits</h3>
+      <table>
+        <thead><tr><th>User ID</th><th>Plan</th><th>Tasks</th><th>Vision</th><th>Code</th><th>Tokens</th><th>Blocked</th><th>Actions</th></tr></thead>
+        <tbody id="usersBody"></tbody>
+      </table>
     </div>
 
     <div class="card">
       <h3>Recent API Logs & Errors</h3>
-      <table><thead><tr><th>Time</th><th>Feature</th><th>Provider</th><th>Model</th><th>Latency</th><th>Status</th></tr></thead><tbody id="logsBody"></tbody></table>
+      <table>
+        <thead><tr><th>Time</th><th>Feature</th><th>Provider</th><th>Model</th><th>Tokens</th><th>Latency</th><th>Status</th></tr></thead>
+        <tbody id="logsBody"></tbody>
+      </table>
     </div>
   </div>
 </div>
 
 <script>
-let token = "", sbUrl = "", sbAnon = "", shutdownState = false;
+let token = "", sbUrl = "", sbAnon = "", curCfg = {};
 async function signIn() {
   sbUrl = document.getElementById("sbUrl").value.trim().replace(/\/+$/,"");
   sbAnon = document.getElementById("sbAnon").value.trim();
@@ -118,45 +148,97 @@ async function adminCall(route, body) {
 async function loadStats() {
   const {ok, data} = await adminCall("stats");
   if (!ok) { alert(data.error || "Forbidden"); return; }
-  const s = data.stats, c = data.config;
-  shutdownState = !!c.global_shutdown;
-  document.getElementById("killBtn").textContent = shutdownState ? "Resume Cloud AI (PAUSED)" : "Emergency Shutdown";
-  document.getElementById("statsGrid").innerHTML =
-    [["Total Users",s.totalUsers],["Active Today",s.activeToday],["Tasks Today",s.tasksToday],["Vision Today",s.visionToday],["Code Today",s.codeToday],["Voice Today",s.voiceToday],["Recent Errors",s.recentErrors]]
-    .map(([k,v])=>`<div class="stat"><span>${k}</span><b>${v}</b></div>`).join("");
-  document.getElementById("secretStatus").textContent = "Server Secrets Present: " + Object.entries(data.configuredSecrets||{}).filter(([,v])=>v).map(([k])=>k).join(", ");
-  document.getElementById("provider").value = c.active_provider;
-  document.getElementById("textModel").value = c.active_text_model;
-  document.getElementById("visionModel").value = c.active_vision_model;
-  document.getElementById("liveModel").value = c.active_live_model;
-  document.getElementById("defTasks").value = c.default_daily_tasks;
-  document.getElementById("defVision").value = c.default_daily_vision;
-  document.getElementById("defCode").value = c.default_daily_code;
-  document.getElementById("defVoice").value = c.default_daily_voice;
-  document.getElementById("globTasks").value = c.global_daily_tasks;
-  document.getElementById("usersBody").innerHTML = (data.users||[]).map(u=>`<tr><td>${u.user_id.slice(0,8)}...</td><td>${u.plan}</td><td>${u.used_today}/${u.daily_limit}</td><td>${u.used_vision_today}/${u.daily_vision_limit}</td><td>${u.used_code_today}/${u.daily_code_limit}</td><td>${u.is_blocked?"YES":"No"}</td><td><button onclick="setUser('${u.user_id}',${!u.is_blocked},'${u.plan}')">${u.is_blocked?"Unblock":"Block"}</button> <button onclick="setUser('${u.user_id}',${u.is_blocked},'${u.plan==="pro"?"free":"pro"}')">Toggle Pro</button></td></tr>`).join("");
-  document.getElementById("logsBody").innerHTML = (data.recentLogs||[]).map(l=>`<tr><td>${(l.created_at||"").slice(11,19)}</td><td>${l.feature}</td><td>${l.provider}</td><td>${l.model}</td><td>${l.latency_ms}ms</td><td>${l.ok?"OK":(l.error_code||"ERR")}</td></tr>`).join("");
+  const s = data.stats; curCfg = data.config || {};
+  const secrets = data.configuredSecrets || {};
+  const connectedCount = Object.values(secrets).filter(Boolean).length;
+  document.getElementById("killBtn").textContent = curCfg.global_shutdown ? "Resume Cloud AI (PAUSED)" : "Emergency Shutdown";
+  document.getElementById("freeOnlyBtn").textContent = curCfg.free_only_mode !== false ? "FREE_ONLY_MODE: ON" : "FREE_ONLY_MODE: OFF";
+  document.getElementById("freeOnlyBtn").className = curCfg.free_only_mode !== false ? "ok" : "danger";
+  document.getElementById("statsGrid").innerHTML = [
+    ["Total Users", s.totalUsers], ["Active Today", s.activeToday],
+    ["Connected Secrets", connectedCount], ["Tasks Today", s.tasksToday],
+    ["Vision Today", s.visionToday], ["Code Today", s.codeToday],
+    ["Voice Today", s.voiceToday], ["Tokens Today", s.tokensToday],
+    ["Recent Errors", s.recentErrors]
+  ].map(([k,v])=>`<div class="stat"><span>${k}</span><b>${v}</b></div>`).join("");
+
+  document.getElementById("provider").value = curCfg.active_provider || "gemini";
+  document.getElementById("textModel").value = curCfg.active_text_model || "";
+  document.getElementById("visionModel").value = curCfg.active_vision_model || "";
+  document.getElementById("liveModel").value = curCfg.active_live_model || "";
+  document.getElementById("defTasks").value = curCfg.default_daily_tasks ?? 10;
+  document.getElementById("defVision").value = curCfg.default_daily_vision ?? 20;
+  document.getElementById("defCode").value = curCfg.default_daily_code ?? 5;
+  document.getElementById("defVoice").value = curCfg.default_daily_voice ?? 15;
+  document.getElementById("globTasks").value = curCfg.global_daily_tasks ?? 500;
+  document.getElementById("redactToggle").checked = curCfg.privacy_redaction_enabled !== false;
+  document.getElementById("paidFallbackToggle").checked = Boolean(curCfg.allow_paid_fallback);
+
+  document.getElementById("provBody").innerHTML = (data.providers || []).map(p => {
+    const hasSecret = Boolean(secrets[p.id]);
+    const hClass = p.health_status === "healthy" ? "ok" : (p.health_status === "rate_limited" ? "warn" : "err");
+    const caps = [p.supports_vision ? "Vision" : "", p.supports_tools ? "Tools" : "", p.supports_code ? "Code" : "", p.supports_stt ? "STT" : ""].filter(Boolean).join(", ");
+    return `<tr>
+      <td><b>${p.display_name}</b></td>
+      <td><span class="pill ${hasSecret ? "ok" : "err"}">${hasSecret ? "SET" : "MISSING"}</span></td>
+      <td>${p.free_only_eligible ? "Yes" : "Paid"}</td>
+      <td>${p.priority}</td>
+      <td><span class="pill ${hClass}">${p.health_status}</span></td>
+      <td>${p.used_requests_today}/${p.rpd_limit}</td>
+      <td>${caps}</td>
+      <td>
+        <button class="sm" onclick="toggleProvider('${p.id}', ${!p.enabled})">${p.enabled ? "Disable" : "Enable"}</button>
+        <button class="sm" onclick="discover('${p.id}')">Models</button>
+      </td>
+    </tr>`;
+  }).join("");
+
+  document.getElementById("modelsBody").innerHTML = (data.models || []).map(m =>
+    `<tr><td>${m.provider_id}</td><td><code>${m.model_id}</code></td><td>${m.is_free_tier ? "Yes" : "Paid"}</td><td>${m.supports_vision ? "Yes" : "—"}</td><td>${m.supports_tools ? "Yes" : "—"}</td><td>${m.supports_code ? "Yes" : "—"}</td><td>${m.latency_tier}</td></tr>`
+  ).join("");
+
+  document.getElementById("usersBody").innerHTML = (data.users || []).map(u =>
+    `<tr><td>${u.user_id.slice(0,8)}...</td><td>${u.plan}</td><td>${u.used_today}/${u.daily_limit}</td><td>${u.used_vision_today}/${u.daily_vision_limit}</td><td>${u.used_code_today}/${u.daily_code_limit}</td><td>${u.used_tokens_today || 0}</td><td>${u.is_blocked ? "YES" : "No"}</td><td><button class="sm" onclick="setUser('${u.user_id}',${!u.is_blocked},'${u.plan}')">${u.is_blocked ? "Unblock" : "Block"}</button> <button class="sm" onclick="setUser('${u.user_id}',${u.is_blocked},'${u.plan === "pro" ? "free" : "pro"}')">Toggle Pro</button></td></tr>`
+  ).join("");
+
+  document.getElementById("logsBody").innerHTML = (data.recentLogs || []).map(l =>
+    `<tr><td>${(l.created_at || "").slice(11,19)}</td><td>${l.feature}</td><td>${l.provider}</td><td>${l.model}</td><td>${l.tokens_est || 0}</td><td>${l.latency_ms}ms</td><td>${l.ok ? "OK" : (l.error_code || "ERR")}</td></tr>`
+  ).join("");
 }
-async function toggleShutdown() {
-  const {ok,data} = await adminCall("update_config",{global_shutdown:!shutdownState});
+async function toggleFlag(name) {
+  const cur = name === "free_only_mode" ? curCfg.free_only_mode !== false : Boolean(curCfg[name]);
+  const {ok, data} = await adminCall("update_config", { [name]: !cur });
   if (ok) loadStats(); else alert(data.error);
 }
+async function toggleProvider(id, enabled) {
+  const {ok, data} = await adminCall("update_provider", { id, enabled });
+  if (ok) loadStats(); else alert(data.error);
+}
+async function discover(id) {
+  document.getElementById("discoverMsg").textContent = `Discovering models from ${id}...`;
+  const {ok, data} = await adminCall("discover_models", { id });
+  document.getElementById("discoverMsg").textContent = ok
+    ? `${id} models (${data.models.length}): ${data.models.slice(0,12).join(", ")}`
+    : `Discovery failed: ${data.error}`;
+}
 async function saveConfig() {
-  const {ok,data} = await adminCall("update_config",{
-    active_provider:document.getElementById("provider").value,
-    active_text_model:document.getElementById("textModel").value,
-    active_vision_model:document.getElementById("visionModel").value,
-    active_live_model:document.getElementById("liveModel").value,
-    default_daily_tasks:+document.getElementById("defTasks").value,
-    default_daily_vision:+document.getElementById("defVision").value,
-    default_daily_code:+document.getElementById("defCode").value,
-    default_daily_voice:+document.getElementById("defVoice").value,
-    global_daily_tasks:+document.getElementById("globTasks").value
+  const {ok, data} = await adminCall("update_config", {
+    active_provider: document.getElementById("provider").value,
+    active_text_model: document.getElementById("textModel").value,
+    active_vision_model: document.getElementById("visionModel").value,
+    active_live_model: document.getElementById("liveModel").value,
+    default_daily_tasks: +document.getElementById("defTasks").value,
+    default_daily_vision: +document.getElementById("defVision").value,
+    default_daily_code: +document.getElementById("defCode").value,
+    default_daily_voice: +document.getElementById("defVoice").value,
+    global_daily_tasks: +document.getElementById("globTasks").value,
+    privacy_redaction_enabled: document.getElementById("redactToggle").checked,
+    allow_paid_fallback: document.getElementById("paidFallbackToggle").checked
   });
-  document.getElementById("cfgMsg").textContent = ok ? "Saved live! No .exe update needed." : (data.error||"Failed");
+  document.getElementById("cfgMsg").textContent = ok ? "Saved live! No .exe update needed." : (data.error || "Failed");
 }
 async function setUser(user_id, is_blocked, plan) {
-  const {ok,data} = await adminCall("update_user",{user_id,is_blocked,plan});
+  const {ok, data} = await adminCall("update_user", { user_id, is_blocked, plan });
   if (ok) loadStats(); else alert(data.error);
 }
 </script>

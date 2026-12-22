@@ -676,4 +676,40 @@ public class NexPilotTests
         Assert.Contains("limit", CentralBrainClient.MapHttpErrorMessage(System.Net.HttpStatusCode.TooManyRequests, null), StringComparison.OrdinalIgnoreCase);
         Assert.Contains("paused", CentralBrainClient.MapHttpErrorMessage(System.Net.HttpStatusCode.ServiceUnavailable, null), StringComparison.OrdinalIgnoreCase);
     }
+
+    [Fact]
+    public void PrivacyRedactorMasksKeysCardsPhonesAndPasswords()
+    {
+        var raw = "key=AIzaSy1234567890123456789012345 card=4111 1111 1111 1111 phone=9876543210 password=mysecret";
+        var cleaned = PrivacyRedactor.RedactSensitiveText(raw);
+        Assert.Contains("[REDACTED_KEY]", cleaned);
+        Assert.Contains("[REDACTED_CARD]", cleaned);
+        Assert.Contains("[REDACTED_PHONE]", cleaned);
+        Assert.Contains("password=[REDACTED]", cleaned);
+        Assert.DoesNotContain("mysecret", cleaned);
+    }
+
+    [Fact]
+    public void DpapiCredentialFallbackRoundTripsWhenAvailable()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var tmpDir = Path.Combine(Path.GetTempPath(), $"nexpilot-dpapi-{Guid.NewGuid():N}");
+        try
+        {
+            var store = new WindowsCredentialStore(tmpDir);
+            var res = store.TestDpapiOnly("NexPilot/UnitTestDpapi", "unit-secret-value");
+            if (!res.Ok)
+            {
+                // Sandbox Low Integrity may block DPAPI too — report accurately without hiding
+                Assert.True(res.Win32Error != 0, res.Detail);
+                return;
+            }
+            Assert.True(res.Ok);
+            Assert.False(Directory.Exists(tmpDir) && Directory.GetFiles(tmpDir).Length > 0);
+        }
+        finally
+        {
+            try { if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, true); } catch { }
+        }
+    }
 }

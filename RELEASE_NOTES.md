@@ -10,14 +10,14 @@
 ## Download
 
 - **Installer:** [NexPilot-Setup.exe](https://github.com/manikantadev07/NexPilot/releases/latest/download/NexPilot-Setup.exe)
-- **File Size:** `127,981,110` bytes (`122.05 MiB` / `127.98 MB`, compressed self-contained single-file)
+- **File Size:** `127,986,230` bytes (`122.06 MiB` / `127.99 MB`, compressed self-contained single-file)
 - **Code Signature:** `NotSigned` (unsigned personal release)
 - **SHA-256 Checksum (`NexPilot-Setup.exe`):**
   ```
-  5FE30B882A88BD031405E06CEDB40A060530F34F4A22378A9D9FE7A42FC3B6C1
+  E8D41C7812E28D76481868FED90679A5853256A3725E44F9F1B14B3A59133BC5
   ```
 
-*(The embedded standalone app `NexPilot.exe` is `76,127,558` bytes, SHA-256: `59BB7C401E19756AC82E562B304DA56E38A25E214540C2BC6031C7DA72275615`.)*
+*(The embedded standalone app `NexPilot.exe` is `76,132,417` bytes, SHA-256: `61330C3FEC6FAC9053A52B44D898484324362124884CD62724195B3E3CDD1E2D`. Standalone interactive desktop diagnostic tool `NexPilot-DesktopTest.exe` is `75,528,438` bytes, SHA-256: `6FA55C5F4EDF9E2C569588992B70F627D3F82B45C339CEDF40435E108D00427D`.)*
 
 Verify your download in PowerShell before running:
 
@@ -87,4 +87,9 @@ Get-FileHash "$env:USERPROFILE\Downloads\NexPilot-Setup.exe" -Algorithm SHA256
   - **Centralized Desktop Client:** Added `CentralBrainClient`, enabled `"centralManagedMode": true` in `runtime.defaults.json`, hid user-facing API key boxes in `SettingsWindow`, added **`Check Quota`** and **`Delete Account`** controls, and routed Live Voice (via short-lived ephemeral token), Vision, Q&A, Email Drafting, Goal Planning, and Blender script generation through Supabase Edge Functions.
   - **Blender & Verified Software Install Modules:** Added `BlenderAutomation.cs` with strict `SafetyGuard.ValidateBlenderScript` (requires `import bpy`/`from bpy`, blocks `os`/`subprocess`/`urllib`/`eval`/`exec`/`ctypes`/`winreg`/`shutil.rmtree`) and `SafetyGuard.IsValidWingetPackageId` for confirmed `winget` installs.
   - **Setup Docs:** See [docs/CENTRAL_PLATFORM_SETUP.md](docs/CENTRAL_PLATFORM_SETUP.md).
-- **Verification:** `114/114` unit tests pass (`dotnet test`, `114 ms`), `ADMIN_DASHBOARD_JS_OK`, all 3 projects publish with **0 warnings and 0 errors** for `win-x64`. On `--test-desktop` (`Win 11 NT 10.0.26300.0`, `.NET 10.0.15`): `6/8` passed (`AppDiscovery` 111 apps `3542 ms`, `ScreenCapture+Hash` `118 ms` `1920x1080`, `UIA` `8 ms`, `Battery` `0 ms`, `Windows.Media.Ocr` `20 ms`, `SafetyGuard` `0 ms`); `CredentialManager.RoundTrip` returned sandbox `Win32 error 5` and `PhysicalMouseMove` observed concurrent cursor drift (`orig=1453, actual=1390`).
+- **NexPilot V13 — Unified Multi-Provider Cloud AI Gateway, Root-Cause Diagnostics & DPAPI Fallback:**
+  - **Unified 11+ Provider Gateway & Intelligent Router:** Added [`supabase/v13_unified_gateway.sql`](supabase/v13_unified_gateway.sql) (`ai_providers`, `ai_models`, `user_preferences`, `task_sessions`, `conversation_messages`, `record_provider_usage` RPC) and [`supabase/functions/_shared/providers.ts`](supabase/functions/_shared/providers.ts) supporting Google Gemini, Groq, OpenRouter, Mistral AI, Cloudflare Workers AI, NVIDIA NIM, SambaNova, Cohere, Hugging Face Router, OpenAI, and Anthropic Claude — **`FREE_ONLY_MODE` ON by default**, capability-based routing, `Retry-After` cooldown respect, PII redaction, and live model discovery (`admin-api`).
+  - **Upgraded Admin Dashboard:** [`admin-dashboard/index.html`](admin-dashboard/index.html) (`V13_ADMIN_DASHBOARD_JS_OK`) adds provider secret status, health badges, quotas, `FREE_ONLY_MODE` toggle, `Allow Paid Fallback` toggle, `PII Redaction` toggle, model catalog, live model discovery button, and user/global limits.
+  - **DPAPI Credential Fallback & Win32 Integrity Diagnostics:** Upgraded `WindowsCredentialStore` with automatic **Windows DPAPI (`crypt32!CryptProtectData`, CurrentUser)** fallback when Credential Manager denies access (`Win32 error 5`), added `PrivacyRedactor.cs`, upgraded `Win32Interop` (`SendMouseMoveAbsoluteChecked`, `SendScrollChecked`, `GetCurrentProcessIntegrityLevel`, `GetCurrentSessionId`), and built standalone **`NexPilot-DesktopTest.exe`** (`tools/NexPilot.DesktopTest/`).
+  - **Guide:** See [docs/UNIFIED_GATEWAY_GUIDE.md](docs/UNIFIED_GATEWAY_GUIDE.md).
+- **Verification:** `116/116` unit tests pass (`dotnet test`, `412 ms`), `V13_ADMIN_DASHBOARD_JS_OK`, all projects (`NexPilot.Core`, `NexPilot.App`, `NexPilot.Installer`, `NexPilot.DesktopTest`) publish with **0 warnings and 0 errors** for `win-x64`. On `--test-desktop` (`Win 11 NT 10.0.26300.0`, `.NET 10.0.15`, `ProcessIntegrity: Low (RID 4096)`, `SessionId: 6`): **`8 PASSED, 0 FAILED, 2 BLOCKED, 0 NOT TESTED`** (`WindowsDPAPI.RoundTrip` PASSED in `24 ms`; `Win32.PhysicalMouseMove` and `CredentialManager.RoundTrip` accurately classified **`BLOCKED`** due to Low-integrity sandbox UIPI / `Win32 error 5`). Run `NexPilot-DesktopTest.exe` on a normal Medium-integrity desktop to verify live physical mouse/click/drag and CredMan.

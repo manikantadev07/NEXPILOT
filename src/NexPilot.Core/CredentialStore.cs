@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 
 namespace NexPilot.Core;
@@ -10,9 +11,14 @@ public interface ICredentialStore
     void Delete(string target);
 }
 
+public sealed record CredentialDiagnosticResult(bool Ok, int Win32Error, string Backend, string Detail);
+
 /// <summary>
-/// Stores secrets in Windows Credential Manager (e.g., NexPilot/Gemini, NexPilot/GmailOAuth).
-/// Falls back to dev-only GEMINI_API_KEY env var ONLY for reading Gemini key when none is saved.
+/// Stores per-user local secrets (e.g., Supabase session token, Gmail OAuth token) securely in
+/// Windows Credential Manager (advapi32 CredWriteW/CredReadW/CredDeleteW).
+/// Automatically falls back to Windows DPAPI (crypt32 CryptProtectData, CurrentUser scope) when
+/// Credential Manager returns Access Denied (Win32 error 5) in restricted user environments.
+/// Administrator-managed AI provider API keys are NEVER stored here — only in Supabase Edge Function Secrets.
 /// Never logs or prints secret values.
 /// </summary>
 public sealed class WindowsCredentialStore : ICredentialStore
@@ -44,6 +50,20 @@ public sealed class WindowsCredentialStore : ICredentialStore
         [SupabaseAnonKeyTarget] = ["SUPABASE_ANON_KEY"]
     };
 
+    private const uint CRED_TYPE_GENERIC = 1;
+    private const uint CRED_PERSIST_LOCAL_MACHINE = 2;
+    private const uint CRYPTPROTECT_UI_FORBIDDEN = 0x1;
+
+    private readonly string _dpapiDir;
+
+    public WindowsCredentialStore(string? dpapiDirectory = null)
+    {
+        _dpapiDir = dpapiDirectory ?? Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "NexPilot",
+            "secure_store");
+    }
+
     private static string? ReadEnvFallback(string target)
     {
         if (!EnvFallbacks.TryGetValue(target, out var names)) return null;
@@ -54,9 +74,6 @@ public sealed class WindowsCredentialStore : ICredentialStore
         }
         return null;
     }
-
-    private const uint CRED_TYPE_GENERIC = 1;
-    private const uint CRED_PERSIST_LOCAL_MACHINE = 2;
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct CREDENTIAL
@@ -75,6 +92,13 @@ public sealed class WindowsCredentialStore : ICredentialStore
         public string UserName;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DATA_BLOB
+    {
+        public int cbData;
+        public IntPtr pbData;
+    }
+
     [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool CredWriteW([In] ref CREDENTIAL userCredential, uint flags);
 
@@ -86,6 +110,29 @@ public sealed class WindowsCredentialStore : ICredentialStore
 
     [DllImport("advapi32.dll")]
     private static extern void CredFree(IntPtr cred);
+
+    [DllImport("crypt32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool CryptProtectData(
+        ref DATA_BLOB pDataIn,
+        string? szDataDescr,
+        IntPtr pOptionalEntropy,
+        IntPtr pvReserved,
+        IntPtr pPromptStruct,
+        uint dwFlags,
+        out DATA_BLOB pDataOut);
+
+    [DllImport("crypt32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool CryptUnprotectData(
+        ref DATA_BLOB pDataIn,
+        IntPtr ppszDataDescr,
+        IntPtr pOptionalEntropy,
+        IntPtr pvReserved,
+        IntPtr pPromptStruct,
+        uint dwFlags,
+        out DATA_BLOB pDataOut);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr LocalFree(IntPtr hMem);
 
     public string? Read(string target)
     {
@@ -111,6 +158,10 @@ public sealed class WindowsCredentialStore : ICredentialStore
             }
         }
 
+        // Check DPAPI encrypted local fallback (CurrentUser scope)
+        var dpapiVal = ReadDpapi(target);
+        if (!string.IsNullOrEmpty(dpapiVal)) return dpapiVal;
+
         return ReadEnvFallback(target);
     }
 
@@ -119,6 +170,77 @@ public sealed class WindowsCredentialStore : ICredentialStore
         if (!OperatingSystem.IsWindows())
             throw new PlatformNotSupportedException("Windows Credential Manager requires Windows.");
 
+        var credErr = WriteCredentialManagerRaw(target, secret);
+        if (credErr == 0)
+        {
+            DeleteDpapi(target); // Keep single authoritative copy
+            return;
+        }
+
+        // Fall back safely to Windows DPAPI (CurrentUser scope) when Credential Manager denies access (e.g., error 5)
+        var dpapiErr = WriteDpapi(target, secret);
+        if (dpapiErr == 0) return;
+
+        throw new InvalidOperationException(
+            $"Failed to save credential (Credential Manager Win32 error {credErr}; DPAPI Win32 error {dpapiErr}).");
+    }
+
+    public void Delete(string target)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        CredDeleteW(target, CRED_TYPE_GENERIC, 0);
+        DeleteDpapi(target);
+    }
+
+    public CredentialDiagnosticResult TestCredentialManagerOnly(string target, string testValue)
+    {
+        if (!OperatingSystem.IsWindows())
+            return new CredentialDiagnosticResult(false, -1, "CredMan", "Not running on Windows.");
+        int wErr = WriteCredentialManagerRaw(target, testValue);
+        if (wErr != 0)
+            return new CredentialDiagnosticResult(false, wErr, "CredMan", $"CredWriteW failed with Win32 error {wErr}.");
+        try
+        {
+            if (!CredReadW(target, CRED_TYPE_GENERIC, 0, out var ptr))
+                return new CredentialDiagnosticResult(false, Marshal.GetLastWin32Error(), "CredMan", "CredReadW failed.");
+            try
+            {
+                var cred = Marshal.PtrToStructure<CREDENTIAL>(ptr);
+                var bytes = new byte[cred.CredentialBlobSize];
+                Marshal.Copy(cred.CredentialBlob, bytes, 0, bytes.Length);
+                var read = Encoding.UTF8.GetString(bytes).Trim();
+                return new CredentialDiagnosticResult(read == testValue, 0, "CredMan",
+                    read == testValue ? "CredWriteW/CredReadW/CredDeleteW succeeded." : "Read value mismatch.");
+            }
+            finally { CredFree(ptr); }
+        }
+        finally
+        {
+            CredDeleteW(target, CRED_TYPE_GENERIC, 0);
+        }
+    }
+
+    public CredentialDiagnosticResult TestDpapiOnly(string target, string testValue)
+    {
+        if (!OperatingSystem.IsWindows())
+            return new CredentialDiagnosticResult(false, -1, "DPAPI", "Not running on Windows.");
+        try
+        {
+            int wErr = WriteDpapi(target, testValue);
+            if (wErr != 0)
+                return new CredentialDiagnosticResult(false, wErr, "DPAPI", $"CryptProtectData failed with Win32 error {wErr}.");
+            var read = ReadDpapi(target);
+            return new CredentialDiagnosticResult(read == testValue, 0, "DPAPI",
+                read == testValue ? "DPAPI CurrentUser protect/unprotect/cleanup succeeded." : "Read value mismatch.");
+        }
+        finally
+        {
+            DeleteDpapi(target);
+        }
+    }
+
+    private static int WriteCredentialManagerRaw(string target, string secret)
+    {
         var bytes = Encoding.UTF8.GetBytes(secret.Trim());
         var blob = Marshal.AllocHGlobal(bytes.Length);
         try
@@ -133,8 +255,7 @@ public sealed class WindowsCredentialStore : ICredentialStore
                 Persist = CRED_PERSIST_LOCAL_MACHINE,
                 UserName = "NexPilot"
             };
-            if (!CredWriteW(ref cred, 0))
-                throw new InvalidOperationException($"Failed to save credential (Win32 error {Marshal.GetLastWin32Error()}).");
+            return CredWriteW(ref cred, 0) ? 0 : Marshal.GetLastWin32Error();
         }
         finally
         {
@@ -143,9 +264,83 @@ public sealed class WindowsCredentialStore : ICredentialStore
         }
     }
 
-    public void Delete(string target)
+    private string DpapiPathFor(string target)
     {
-        if (!OperatingSystem.IsWindows()) return;
-        CredDeleteW(target, CRED_TYPE_GENERIC, 0);
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(target)))[..24].ToLowerInvariant();
+        return Path.Combine(_dpapiDir, $"{hash}.bin");
+    }
+
+    private int WriteDpapi(string target, string secret)
+    {
+        var plain = Encoding.UTF8.GetBytes(secret.Trim());
+        var inPtr = Marshal.AllocHGlobal(plain.Length);
+        DATA_BLOB outBlob = default;
+        try
+        {
+            Marshal.Copy(plain, 0, inPtr, plain.Length);
+            var inBlob = new DATA_BLOB { cbData = plain.Length, pbData = inPtr };
+            if (!CryptProtectData(ref inBlob, "NexPilot", IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, CRYPTPROTECT_UI_FORBIDDEN, out outBlob))
+                return Marshal.GetLastWin32Error();
+
+            var cipher = new byte[outBlob.cbData];
+            Marshal.Copy(outBlob.pbData, cipher, 0, cipher.Length);
+            Directory.CreateDirectory(_dpapiDir);
+            var path = DpapiPathFor(target);
+            File.WriteAllBytes(path, cipher);
+            return 0;
+        }
+        catch
+        {
+            return -1;
+        }
+        finally
+        {
+            Array.Clear(plain, 0, plain.Length);
+            Marshal.FreeHGlobal(inPtr);
+            if (outBlob.pbData != IntPtr.Zero) LocalFree(outBlob.pbData);
+        }
+    }
+
+    private string? ReadDpapi(string target)
+    {
+        var path = DpapiPathFor(target);
+        if (!File.Exists(path)) return null;
+        byte[] cipher;
+        try { cipher = File.ReadAllBytes(path); } catch { return null; }
+        if (cipher.Length == 0) return null;
+
+        var inPtr = Marshal.AllocHGlobal(cipher.Length);
+        DATA_BLOB outBlob = default;
+        try
+        {
+            Marshal.Copy(cipher, 0, inPtr, cipher.Length);
+            var inBlob = new DATA_BLOB { cbData = cipher.Length, pbData = inPtr };
+            if (!CryptUnprotectData(ref inBlob, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, CRYPTPROTECT_UI_FORBIDDEN, out outBlob))
+                return null;
+
+            var plain = new byte[outBlob.cbData];
+            Marshal.Copy(outBlob.pbData, plain, 0, plain.Length);
+            try { return Encoding.UTF8.GetString(plain).Trim(); }
+            finally { Array.Clear(plain, 0, plain.Length); }
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(inPtr);
+            if (outBlob.pbData != IntPtr.Zero) LocalFree(outBlob.pbData);
+        }
+    }
+
+    private void DeleteDpapi(string target)
+    {
+        try
+        {
+            var path = DpapiPathFor(target);
+            if (File.Exists(path)) File.Delete(path);
+        }
+        catch { }
     }
 }

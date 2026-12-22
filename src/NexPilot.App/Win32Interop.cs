@@ -289,6 +289,11 @@ public static class Win32Interop
 
     public static void SendScroll(string direction, int notches)
     {
+        _ = SendScrollChecked(direction, notches);
+    }
+
+    public static (uint EventsSent, int Win32Error) SendScrollChecked(string direction, int notches)
+    {
         var delta = Math.Clamp(notches, 1, 30) * WHEEL_DELTA;
         var isHoriz = direction is "left" or "right";
         int signed = direction is "down" or "left" ? -delta : delta;
@@ -305,10 +310,17 @@ public static class Win32Interop
                 }
             }
         };
-        SendInput(1, [inp], Marshal.SizeOf<INPUT>());
+        uint sent = SendInput(1, [inp], Marshal.SizeOf<INPUT>());
+        int err = sent == 1 ? 0 : Marshal.GetLastWin32Error();
+        return (sent, err);
     }
 
     public static void SendMouseMoveAbsolute(int screenX, int screenY)
+    {
+        _ = SendMouseMoveAbsoluteChecked(screenX, screenY);
+    }
+
+    public static (uint EventsSent, bool SetCursorOk, int Win32Error) SendMouseMoveAbsoluteChecked(int screenX, int screenY)
     {
         int vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
         int vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
@@ -330,8 +342,84 @@ public static class Win32Interop
                 }
             }
         };
-        SendInput(1, [inp], Marshal.SizeOf<INPUT>());
-        SetCursorPos(screenX, screenY);
+        uint sent = SendInput(1, [inp], Marshal.SizeOf<INPUT>());
+        int sendErr = sent == 1 ? 0 : Marshal.GetLastWin32Error();
+        bool posOk = SetCursorPos(screenX, screenY);
+        int posErr = posOk ? 0 : Marshal.GetLastWin32Error();
+        return (sent, posOk, sendErr != 0 ? sendErr : posErr);
+    }
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool OpenProcessToken(IntPtr ProcessHandle, uint DesiredAccess, out IntPtr TokenHandle);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool GetTokenInformation(IntPtr TokenHandle, int TokenInformationClass, IntPtr TokenInformation, int TokenInformationLength, out int ReturnLength);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern IntPtr GetSidSubAuthority(IntPtr pSid, uint nSubAuthority);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern IntPtr GetSidSubAuthorityCount(IntPtr pSid);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentProcess();
+
+    [DllImport("kernel32.dll")]
+    private static extern bool CloseHandle(IntPtr hObject);
+
+    /// <summary>
+    /// Returns the Windows Mandatory Integrity Level (RID) of the current process:
+    /// Untrusted=0, Low=4096 (0x1000), Medium=8192 (0x2000), High=12288 (0x3000), System=16384 (0x4000).
+    /// Low Integrity processes are blocked by UIPI from injecting input into Medium/High windows.
+    /// </summary>
+    public static (string LevelName, int Rid) GetCurrentProcessIntegrityLevel()
+    {
+        IntPtr token = IntPtr.Zero;
+        IntPtr info = IntPtr.Zero;
+        try
+        {
+            const uint TOKEN_QUERY = 0x0008;
+            const int TokenIntegrityLevel = 25;
+            if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, out token))
+                return ("Unknown", -1);
+
+            GetTokenInformation(token, TokenIntegrityLevel, IntPtr.Zero, 0, out int len);
+            if (len <= 0) return ("Unknown", -1);
+            info = Marshal.AllocHGlobal(len);
+            if (!GetTokenInformation(token, TokenIntegrityLevel, info, len, out _))
+                return ("Unknown", -1);
+
+            IntPtr sidPtr = Marshal.ReadIntPtr(info);
+            IntPtr countPtr = GetSidSubAuthorityCount(sidPtr);
+            byte count = Marshal.ReadByte(countPtr);
+            if (count == 0) return ("Unknown", -1);
+            int rid = Marshal.ReadInt32(GetSidSubAuthority(sidPtr, (uint)(count - 1)));
+            string name = rid switch
+            {
+                < 0x1000 => "Untrusted",
+                < 0x2000 => "Low",
+                < 0x2100 => "Medium",
+                < 0x3000 => "MediumPlus",
+                < 0x4000 => "High",
+                _ => "System"
+            };
+            return (name, rid);
+        }
+        catch
+        {
+            return ("Unknown", -1);
+        }
+        finally
+        {
+            if (info != IntPtr.Zero) Marshal.FreeHGlobal(info);
+            if (token != IntPtr.Zero) CloseHandle(token);
+        }
+    }
+
+    public static int GetCurrentSessionId()
+    {
+        try { return System.Diagnostics.Process.GetCurrentProcess().SessionId; }
+        catch { return -1; }
     }
 
     public static void ClickAtScreenPoint(int screenX, int screenY, string button = "left")

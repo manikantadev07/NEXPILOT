@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <AssemblyName>NexPilot-DesktopTest</AssemblyName>
+    <RootNamespace>NexPilot.DesktopTest</RootNamespace>
+    <Version>1.0.0</Version>
+    <Product>NexPilot Desktop Integration Test Tool</Product>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\NexPilot.Core\NexPilot.Core.csproj" />
+  </ItemGroup>
+</Project>
