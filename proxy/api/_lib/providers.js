@@ -36,7 +36,7 @@ export function getProviderRegistry() {
       freeEligible: true,
       vision: false,
       jsonMode: true,
-      priority: 20
+      priority: 5
     },
     {
       id: "openrouter",
