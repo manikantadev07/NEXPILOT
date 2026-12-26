@@ -79,6 +79,12 @@ public sealed class SettingsStore
             target.PrivacyConsentAccepted = loaded.PrivacyConsentAccepted;
             target.GmailOAuthClientId = loaded.GmailOAuthClientId;
             if (loaded.ProxyUrl is not null) target.ProxyUrl = loaded.ProxyUrl.Trim();
+            if (!string.IsNullOrWhiteSpace(loaded.FirebaseProjectId)) target.FirebaseProjectId = loaded.FirebaseProjectId.Trim();
+            if (!string.IsNullOrWhiteSpace(loaded.FirebaseAuthDomain)) target.FirebaseAuthDomain = loaded.FirebaseAuthDomain.Trim();
+            if (!string.IsNullOrWhiteSpace(loaded.FirebaseAppId)) target.FirebaseAppId = loaded.FirebaseAppId.Trim();
+            target.HasCompletedLogin = loaded.HasCompletedLogin;
+            target.HasCompletedFirstTutorial = loaded.HasCompletedFirstTutorial;
+            if (loaded.TutorialLanguage is "te" or "en") target.TutorialLanguage = loaded.TutorialLanguage;
             target.CentralManagedMode = loaded.CentralManagedMode;
             if (loaded.SupabaseUrl is not null) target.SupabaseUrl = loaded.SupabaseUrl.Trim();
             target.SupabaseCachePublicQa = loaded.SupabaseCachePublicQa;
@@ -130,6 +136,7 @@ public sealed class SettingsStore
         if (string.IsNullOrWhiteSpace(s.LiveModel)) s.LiveModel = "gemini-live-1";
         if (string.IsNullOrWhiteSpace(s.TextModel)) s.TextModel = "gemini-helium";
         if (string.IsNullOrWhiteSpace(s.DefaultLanguage)) s.DefaultLanguage = "te-IN";
+        if (s.TutorialLanguage is not ("te" or "en")) s.TutorialLanguage = "te";
         if (string.IsNullOrWhiteSpace(s.ActiveAiProvider)) s.ActiveAiProvider = "gemini";
         else s.ActiveAiProvider = s.ActiveAiProvider.Trim().ToLowerInvariant();
         if (AiProviderCatalog.Find(s.ActiveAiProvider) is null) s.ActiveAiProvider = "gemini";

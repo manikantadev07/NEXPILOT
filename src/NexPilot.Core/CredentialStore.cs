@@ -49,6 +49,7 @@ public sealed class WindowsCredentialStore : ICredentialStore
         [DeepSeekTarget] = ["DEEPSEEK_API_KEY"],
         [OllamaTarget] = ["OLLAMA_API_KEY"],
         [CustomAiTarget] = ["OPENAI_COMPATIBLE_API_KEY"],
+        [FirebaseApiKeyTarget] = ["FIREBASE_WEB_API_KEY", "FIREBASE_API_KEY"],
         [SupabaseAnonKeyTarget] = ["SUPABASE_ANON_KEY"]
     };
 

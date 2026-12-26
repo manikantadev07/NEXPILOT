@@ -888,4 +888,40 @@ public class NexPilotTests
         Assert.False(GeminiClient.ShouldRetryWithoutThinking(429, "thinking quota exceeded"));
         Assert.False(GeminiClient.ShouldRetryWithoutThinking(400, "API key not valid"));
     }
+
+    [Fact]
+    public void SettingsStorePersistsFirebaseAndTutorialOnboardingFlags()
+    {
+        var tmpDir = Path.Combine(Path.GetTempPath(), $"nexpilot-settings-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmpDir);
+        try
+        {
+            var settingsPath = Path.Combine(tmpDir, "settings.json");
+            var defaultsPath = Path.Combine(tmpDir, "runtime.defaults.json");
+            File.WriteAllText(defaultsPath, "{\"firebaseProjectId\":\"nexpilotdesktop\",\"firebaseAuthDomain\":\"nexpilotdesktop.firebaseapp.com\",\"firebaseAppId\":\"1:509921182180:web:cfb45b537153d8bdac87f1\"}");
+
+            var store = new SettingsStore(settingsPath, defaultsPath);
+            var s = store.Load();
+            Assert.Equal("nexpilotdesktop", s.FirebaseProjectId);
+            Assert.Equal("nexpilotdesktop.firebaseapp.com", s.FirebaseAuthDomain);
+            Assert.False(s.HasCompletedLogin);
+            Assert.False(s.HasCompletedFirstTutorial);
+            Assert.Equal("te", s.TutorialLanguage);
+
+            s.HasCompletedLogin = true;
+            s.HasCompletedFirstTutorial = true;
+            s.TutorialLanguage = "en";
+            store.Save(s);
+
+            var reloaded = store.Load();
+            Assert.Equal("nexpilotdesktop", reloaded.FirebaseProjectId);
+            Assert.True(reloaded.HasCompletedLogin);
+            Assert.True(reloaded.HasCompletedFirstTutorial);
+            Assert.Equal("en", reloaded.TutorialLanguage);
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDir, true); } catch { }
+        }
+    }
 }

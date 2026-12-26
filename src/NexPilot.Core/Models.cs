@@ -146,6 +146,8 @@ public sealed class NexPilotSettings
     public string? GmailOAuthClientSecretKeyName { get; set; }
     public string? ProxyUrl { get; set; }
     public string? FirebaseProjectId { get; set; }
+    public string? FirebaseAuthDomain { get; set; }
+    public string? FirebaseAppId { get; set; }
     public bool HasCompletedLogin { get; set; }
     public bool HasCompletedFirstTutorial { get; set; }
     public string TutorialLanguage { get; set; } = "te"; // "te" | "en"
