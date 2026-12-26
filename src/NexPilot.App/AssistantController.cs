@@ -547,14 +547,22 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             return;
         }
 
+        var streamed = new System.Text.StringBuilder();
+        void OnStreamDelta(string delta)
+        {
+            streamed.Append(delta);
+            _overlay.ShowStreamingReply(streamed.ToString(), isFinal: false);
+        }
+
         var reply = useMulti
-            ? await _multiAi.GenerateTextAsync(active.Profile, active.ApiKey, active.BaseUrl, active.Model, text, "Be brief and helpful. Respond in the user's single language (Telugu or English) in plain spoken sentences.")
+            ? await _multiAi.StreamTextAsync(active.Profile, active.ApiKey, active.BaseUrl, active.Model, text, OnStreamDelta, "Be brief and helpful. Respond in the user's single language (Telugu or English) in plain spoken sentences.")
             : !string.IsNullOrWhiteSpace(gemAuth.ApiKey)
-                ? await _gemini.GenerateTextAsync(gemAuth.ApiKey, _settings.TextModel, text, "Be brief and helpful. Respond in the user's single language (Telugu or English) in plain spoken sentences.")
-                : await _gemini.GenerateTextViaProxyAsync(gemAuth.ProxyUrl!, gemAuth.ProxyToken!, text);
+                ? await _gemini.StreamTextAsync(gemAuth.ApiKey, _settings.TextModel, text, OnStreamDelta, "Be brief and helpful. Respond in the user's single language (Telugu or English) in plain spoken sentences.")
+                : await _gemini.StreamTextViaProxyAsync(gemAuth.ProxyUrl!, gemAuth.ProxyToken!, text, OnStreamDelta);
         if (reply.Ok)
         {
             var answer = reply.Text.Trim();
+            _overlay.ShowStreamingReply(answer, isFinal: true);
             _overlay.SetState(AssistantState.Done, answer);
             _speech.Speak(answer);
             if (sb.Ready && _settings.SupabaseCachePublicQa)
@@ -563,6 +571,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         else
         {
             var err = reply.Error ?? "AI request failed.";
+            _overlay.ShowTransientNote(err, 3200);
             _overlay.SetState(AssistantState.Error, err);
             _speech.Speak(err);
         }
@@ -913,12 +922,21 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         return new ActionResult(true, AssistantState.Done, $"Scrolled {direction}.");
     }
 
-    private async Task MoveHoverAndClickAsync(int px, int py, Rect highlightRect, string button, CancellationToken ct, int steps = 12)
+    private async Task<bool> MoveHoverAndClickAsync(int px, int py, Rect highlightRect, string button, CancellationToken ct, int steps = 12, string? label = null)
     {
         await Win32Interop.MoveMouseSmoothAsync(px, py, ct, steps: steps, stepDelayMs: 6, onStep: (cx, cy) => _cue.FollowCursorAt(cx, cy));
         _cue.ShowHighlightAndRipple(highlightRect);
-        await Task.Delay(30, ct);
+        var verb = button switch { "double" => "Double-clicking", "right" => "Right-clicking", _ => "Clicking" };
+        _overlay.ShowTransientNote(string.IsNullOrWhiteSpace(label) ? $"{verb} here..." : $"{verb} {label}...", 650);
+        // Brief visible preview pause so user sees exactly WHAT is clicked and WHEN (Esc or moving mouse cancels!)
+        await Task.Delay(220, ct);
+        if (Win32Interop.GetCursorPos(out var actual) && SafetyGuard.DidUserMoveMouseManually(px, py, actual.X, actual.Y, tolerancePx: 45))
+        {
+            _overlay.ShowTransientNote("Click cancelled — you moved the mouse.", 1600);
+            return false;
+        }
         Win32Interop.ClickAtScreenPoint(px, py, button);
+        return true;
     }
 
     private static string EnrichVisionTargetDescription(string raw)
@@ -961,7 +979,8 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             var r = tab.Bounds.Value;
             int px = (int)Math.Round(r.Left + r.Width / 2.0);
             int py = (int)Math.Round(r.Top + r.Height / 2.0);
-            await MoveHoverAndClickAsync(px, py, r, "left", ct);
+            if (!await MoveHoverAndClickAsync(px, py, r, "left", ct, label: tab.Message))
+                return new ActionResult(false, AssistantState.Interrupted, "Tab click cancelled because you moved the mouse.");
             return new ActionResult(true, AssistantState.Done, tab.Message);
         }
 
@@ -979,7 +998,8 @@ public sealed class AssistantController : IActionExecutor, IDisposable
                 {
                     int px = shot.ScreenBounds.Left + (int)Math.Round(v.XNorm * shot.ScreenBounds.Width);
                     int py = shot.ScreenBounds.Top + (int)Math.Round(v.YNorm * shot.ScreenBounds.Height);
-                    await MoveHoverAndClickAsync(px, py, new Rect(px - 50, py - 16, 100, 32), "left", ct);
+                    if (!await MoveHoverAndClickAsync(px, py, new Rect(px - 50, py - 16, 100, 32), "left", ct, label: tabName ?? $"tab {index}"))
+                        return new ActionResult(false, AssistantState.Interrupted, "Tab click cancelled because you moved the mouse.");
                     return new ActionResult(true, AssistantState.Done, $"Switched to {(string.IsNullOrWhiteSpace(v.Label) ? tabName ?? $"tab {index}" : v.Label)}.");
                 }
             }
@@ -1021,7 +1041,8 @@ public sealed class AssistantController : IActionExecutor, IDisposable
                 var r = uia.Bounds.Value;
                 int ux = (int)Math.Round(r.Left + r.Width / 2.0);
                 int uy = (int)Math.Round(r.Top + r.Height / 2.0);
-                await MoveHoverAndClickAsync(ux, uy, r, "left", ct);
+                if (!await MoveHoverAndClickAsync(ux, uy, r, "left", ct, label: targetDescription))
+                    return new ActionResult(false, AssistantState.Interrupted, "Click cancelled because you moved the mouse.");
                 return new ActionResult(true, AssistantState.Done, uia.Message.Replace("Found ", "Clicked "));
             }
         }
@@ -1054,9 +1075,11 @@ public sealed class AssistantController : IActionExecutor, IDisposable
 
                 int px = shot.ScreenBounds.Left + (int)Math.Round(vision.XNorm * shot.ScreenBounds.Width);
                 int py = shot.ScreenBounds.Top + (int)Math.Round(vision.YNorm * shot.ScreenBounds.Height);
-                await MoveHoverAndClickAsync(px, py, new Rect(px - 28, py - 22, 56, 44), button, ct);
+                var clickLabel = string.IsNullOrWhiteSpace(vision.Label) ? targetDescription : vision.Label;
+                if (!await MoveHoverAndClickAsync(px, py, new Rect(px - 28, py - 22, 56, 44), button, ct, label: clickLabel))
+                    return new ActionResult(false, AssistantState.Interrupted, "Click cancelled because you moved the mouse.");
                 var verb = button switch { "double" => "Double-clicked", "right" => "Right-clicked", _ => "Clicked" };
-                return new ActionResult(true, AssistantState.Done, $"{verb} {(string.IsNullOrWhiteSpace(vision.Label) ? targetDescription : vision.Label)}.");
+                return new ActionResult(true, AssistantState.Done, $"{verb} {clickLabel}.");
             }
 
             if (attempt == 0 && isYouTubeAction)

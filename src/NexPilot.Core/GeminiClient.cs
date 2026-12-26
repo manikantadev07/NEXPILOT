@@ -320,6 +320,216 @@ public sealed class GeminiClient : IDisposable
     }
 
     /// <summary>
+    /// Extracts incremental token text from Proxy SSE ({"delta":"..."}),
+    /// OpenAI/Groq SSE (choices[0].delta.content), or Gemini SSE (candidates[0].content.parts[].text).
+    /// </summary>
+    public static string ParseSseDeltaText(string? dataPayload)
+    {
+        if (string.IsNullOrWhiteSpace(dataPayload)) return "";
+        var trimmed = dataPayload.Trim();
+        if (trimmed == "[DONE]") return "";
+        try
+        {
+            using var doc = JsonDocument.Parse(trimmed);
+            var root = doc.RootElement;
+            if (root.TryGetProperty("delta", out var d) && d.ValueKind == JsonValueKind.String)
+                return d.GetString() ?? "";
+            if (root.TryGetProperty("choices", out var choices) && choices.ValueKind == JsonValueKind.Array && choices.GetArrayLength() > 0)
+            {
+                var c0 = choices[0];
+                if (c0.TryGetProperty("delta", out var dl) && dl.TryGetProperty("content", out var ct) && ct.ValueKind == JsonValueKind.String)
+                    return ct.GetString() ?? "";
+            }
+            if (root.TryGetProperty("candidates", out var cands) && cands.ValueKind == JsonValueKind.Array && cands.GetArrayLength() > 0)
+            {
+                if (cands[0].TryGetProperty("content", out var content) && content.TryGetProperty("parts", out var parts) && parts.ValueKind == JsonValueKind.Array)
+                {
+                    var sb = new StringBuilder();
+                    foreach (var p in parts.EnumerateArray())
+                    {
+                        if (p.TryGetProperty("text", out var t) && t.ValueKind == JsonValueKind.String)
+                            sb.Append(t.GetString());
+                    }
+                    return sb.ToString();
+                }
+            }
+        }
+        catch { }
+        return "";
+    }
+
+    public async Task<GeminiTextResult> StreamTextAsync(
+        string apiKey,
+        string model,
+        string userPrompt,
+        Action<string> onDelta,
+        string? systemInstruction = null,
+        CancellationToken ct = default,
+        int maxOutputTokens = 512)
+    {
+        if (string.IsNullOrWhiteSpace(apiKey))
+            return new GeminiTextResult(false, "", "Gemini API key is not configured.");
+
+        var url = $"https://generativelanguage.googleapis.com/v1beta/models/{Uri.EscapeDataString(model)}:streamGenerateContent?alt=sse&key={Uri.EscapeDataString(apiKey.Trim())}";
+        string BuildBody(bool disableThinking)
+        {
+            var genConfig = new Dictionary<string, object>
+            {
+                ["maxOutputTokens"] = maxOutputTokens,
+                ["temperature"] = 0.2
+            };
+            if (disableThinking)
+                genConfig["thinkingConfig"] = new { thinkingBudget = 0 };
+            var p = new Dictionary<string, object>
+            {
+                ["contents"] = new[] { new { role = "user", parts = new[] { new { text = userPrompt } } } },
+                ["generationConfig"] = genConfig
+            };
+            if (!string.IsNullOrWhiteSpace(systemInstruction))
+                p["system_instruction"] = new { parts = new[] { new { text = systemInstruction } } };
+            return JsonSerializer.Serialize(p);
+        }
+
+        async Task<(bool RetryWithoutThinking, GeminiTextResult Result)> TryStreamAsync(bool disableThinking)
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, url)
+            {
+                Content = new StringContent(BuildBody(disableThinking), Encoding.UTF8, "application/json")
+            };
+            using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+            if (!resp.IsSuccessStatusCode)
+            {
+                var errBody = await resp.Content.ReadAsStringAsync(ct);
+                var msg = ExtractApiError(errBody) ?? $"HTTP {(int)resp.StatusCode} {resp.ReasonPhrase}";
+                if (disableThinking && ShouldRetryWithoutThinking((int)resp.StatusCode, msg))
+                    return (true, new GeminiTextResult(false, "", msg, (int)resp.StatusCode));
+                return (false, new GeminiTextResult(false, "", msg, (int)resp.StatusCode));
+            }
+
+            var full = new StringBuilder();
+            using var stream = await resp.Content.ReadAsStreamAsync(ct);
+            using var reader = new StreamReader(stream, Encoding.UTF8);
+            while (!ct.IsCancellationRequested)
+            {
+                var line = await reader.ReadLineAsync(ct);
+                if (line is null) break;
+                if (!line.StartsWith("data:", StringComparison.OrdinalIgnoreCase)) continue;
+                var payload = line[5..].Trim();
+                if (payload == "[DONE]") break;
+                var delta = ParseSseDeltaText(payload);
+                if (!string.IsNullOrEmpty(delta))
+                {
+                    full.Append(delta);
+                    onDelta(delta);
+                }
+            }
+            var txt = full.ToString().Trim();
+            if (string.IsNullOrEmpty(txt))
+                return (false, new GeminiTextResult(false, "", "Gemini returned an empty stream.", (int)resp.StatusCode));
+            return (false, new GeminiTextResult(true, txt, HttpStatus: (int)resp.StatusCode));
+        }
+
+        try
+        {
+            var first = await TryStreamAsync(disableThinking: true);
+            if (first.RetryWithoutThinking)
+                return (await TryStreamAsync(disableThinking: false)).Result;
+            return first.Result;
+        }
+        catch (TaskCanceledException)
+        {
+            return new GeminiTextResult(false, "", "Gemini stream timed out.");
+        }
+        catch (Exception ex)
+        {
+            return new GeminiTextResult(false, "", ex.Message);
+        }
+    }
+
+    public async Task<GeminiTextResult> StreamTextViaProxyAsync(
+        string proxyUrl,
+        string proxyToken,
+        string prompt,
+        Action<string> onDelta,
+        CancellationToken ct = default)
+    {
+        if (!IsValidProxyUrl(proxyUrl) || string.IsNullOrWhiteSpace(proxyToken))
+            return new GeminiTextResult(false, "", "Proxy configuration is missing.");
+        if (IsProxyInCooldown)
+            return new GeminiTextResult(false, "", "Cloud AI is temporarily busy. Please try again in a moment.", 503);
+
+        try
+        {
+            var baseUrl = proxyUrl.Trim().TrimEnd('/');
+            using var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/stream")
+            {
+                Content = new StringContent(JsonSerializer.Serialize(new { prompt }), Encoding.UTF8, "application/json")
+            };
+            req.Headers.Add("x-nexpilot-token", proxyToken.Trim());
+            using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+
+            // Graceful zero-error fallback if remote Vercel proxy hasn't deployed /api/stream yet (V14)
+            if (resp.StatusCode == System.Net.HttpStatusCode.NotFound)
+            {
+                var fb = await GenerateTextViaProxyAsync(proxyUrl, proxyToken, prompt, ct);
+                if (fb.Ok && !string.IsNullOrEmpty(fb.Text)) onDelta(fb.Text);
+                return fb;
+            }
+            if (!resp.IsSuccessStatusCode)
+            {
+                var errBody = await resp.Content.ReadAsStringAsync(ct);
+                if ((int)resp.StatusCode is 429 or 502 or 503 or 504)
+                    _proxyCooldownUntilUtc = DateTimeOffset.UtcNow.AddSeconds(10);
+                return new GeminiTextResult(false, "", ExtractApiError(errBody) ?? $"HTTP {(int)resp.StatusCode}", (int)resp.StatusCode);
+            }
+
+            _proxyCooldownUntilUtc = DateTimeOffset.MinValue;
+            var full = new StringBuilder();
+            using var stream = await resp.Content.ReadAsStreamAsync(ct);
+            using var reader = new StreamReader(stream, Encoding.UTF8);
+            string? streamError = null;
+            while (!ct.IsCancellationRequested)
+            {
+                var line = await reader.ReadLineAsync(ct);
+                if (line is null) break;
+                if (!line.StartsWith("data:", StringComparison.OrdinalIgnoreCase)) continue;
+                var payload = line[5..].Trim();
+                if (payload == "[DONE]") break;
+                try
+                {
+                    using var errDoc = JsonDocument.Parse(payload);
+                    if (errDoc.RootElement.TryGetProperty("error", out var errProp) && errProp.ValueKind == JsonValueKind.String)
+                    {
+                        streamError = errProp.GetString();
+                        continue;
+                    }
+                }
+                catch { }
+                var delta = ParseSseDeltaText(payload);
+                if (!string.IsNullOrEmpty(delta))
+                {
+                    full.Append(delta);
+                    onDelta(delta);
+                }
+            }
+            var txt = full.ToString().Trim();
+            if (string.IsNullOrEmpty(txt))
+                return new GeminiTextResult(false, "", streamError ?? "Cloud AI returned an empty response.", (int)resp.StatusCode);
+            return new GeminiTextResult(true, txt, HttpStatus: (int)resp.StatusCode);
+        }
+        catch (TaskCanceledException)
+        {
+            _proxyCooldownUntilUtc = DateTimeOffset.UtcNow.AddSeconds(8);
+            return new GeminiTextResult(false, "", "Cloud AI took too long. Please try again.");
+        }
+        catch (Exception ex)
+        {
+            _proxyCooldownUntilUtc = DateTimeOffset.UtcNow.AddSeconds(8);
+            return new GeminiTextResult(false, "", ex.Message);
+        }
+    }
+
+    /// <summary>
     /// Drafts an email (including English drafting from Telugu instructions) using gemini-helium.
     /// Never sends emails — returns structured To / Subject / Body only.
     /// </summary>

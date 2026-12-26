@@ -150,11 +150,17 @@ export function getProviderRegistry() {
   ];
 }
 
-function isSecretSet(p) {
+export function isSecretSet(p) {
   const key = process.env[p.secretEnv]?.trim();
   if (!key) return false;
   if (p.extraEnv && !process.env[p.extraEnv]?.trim()) return false;
   return true;
+}
+
+export function markProviderCooldown(providerId, retryMs) {
+  if (providerId && retryMs > 0) {
+    cooldownUntil.set(providerId, Date.now() + retryMs);
+  }
 }
 
 export function getConfiguredStatusMap() {
@@ -167,7 +173,7 @@ export function getConfiguredStatusMap() {
   return map;
 }
 
-function parseRetryAfterMs(resp) {
+export function parseRetryAfterMs(resp) {
   const hdr = resp.headers.get("retry-after");
   if (!hdr) return resp.status === 429 ? 60_000 : 0;
   const num = Number(hdr);
@@ -177,7 +183,7 @@ function parseRetryAfterMs(resp) {
   return resp.status === 429 ? 60_000 : 0;
 }
 
-function selectRoutes({ needsVision = false, fastMode = false, preferGemini = false } = {}) {
+export function selectRoutes({ needsVision = false, fastMode = false, preferGemini = false } = {}) {
   const freeOnly = (process.env.FREE_ONLY_MODE ?? "true").trim().toLowerCase() !== "false";
   const allowPaidFallback = (process.env.ALLOW_PAID_FALLBACK ?? "false").trim().toLowerCase() === "true";
   const now = Date.now();

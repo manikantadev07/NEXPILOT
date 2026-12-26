@@ -13,6 +13,7 @@ public partial class OverlayWindow : Window
 {
     private readonly DispatcherTimer _waveTimer;
     private readonly DispatcherTimer _autoResetTimer;
+    private readonly DispatcherTimer _noteHideTimer;
     private float _micLevel;
     private double _wavePhase;
     private bool _reducedMotion;
@@ -47,6 +48,13 @@ public partial class OverlayWindow : Window
                 else
                     SetState(AssistantState.Ready, "");
             }
+        };
+
+        _noteHideTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+        _noteHideTimer.Tick += (_, _) =>
+        {
+            _noteHideTimer.Stop();
+            NotePill.Visibility = Visibility.Collapsed;
         };
 
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += (_, _) => Dispatcher.BeginInvoke(PositionOnCurrentMonitor);
@@ -139,6 +147,42 @@ public partial class OverlayWindow : Window
         _micLevel = Math.Clamp(level, 0f, 1f);
     }
 
+    public void ShowTransientNote(string message, int autoHideMs = 1500)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (string.IsNullOrWhiteSpace(message))
+            {
+                _noteHideTimer.Stop();
+                NotePill.Visibility = Visibility.Collapsed;
+                return;
+            }
+            NoteText.Text = message.Length > 260 ? message[..260] + "..." : message;
+            NotePill.Opacity = 1;
+            NotePill.Visibility = Visibility.Visible;
+            _noteHideTimer.Stop();
+            _noteHideTimer.Interval = TimeSpan.FromMilliseconds(Math.Clamp(autoHideMs, 400, 12000));
+            _noteHideTimer.Start();
+        });
+    }
+
+    public void ShowStreamingReply(string partialText, bool isFinal)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (string.IsNullOrWhiteSpace(partialText)) return;
+            NoteText.Text = partialText.Length > 420 ? partialText[..420] + "..." : partialText;
+            NotePill.Opacity = 1;
+            NotePill.Visibility = Visibility.Visible;
+            _noteHideTimer.Stop();
+            if (isFinal)
+            {
+                _noteHideTimer.Interval = TimeSpan.FromSeconds(4.5);
+                _noteHideTimer.Start();
+            }
+        });
+    }
+
     public void ShowDraftReview(EmailReviewDraft? draft)
     {
         Dispatcher.Invoke(() =>
@@ -163,13 +207,17 @@ public partial class OverlayWindow : Window
             _state = state;
             _autoResetTimer.Stop();
 
-            // Compact Orb + mini input + mic bar ONLY (no outer wave rings, no extra text pills!)
+            // Compact Orb + mini input + mic bar (NotePill stays hidden unless streaming reply / pre-click preview is active)
             ReadyBar.BeginAnimation(OpacityProperty, null);
             ReadyBar.Opacity = 1;
             ReadyBar.Visibility = Visibility.Visible;
             ListeningPill.Visibility = Visibility.Collapsed;
             StatusPill.Visibility = Visibility.Collapsed;
-            NotePill.Visibility = Visibility.Collapsed;
+            if (state is AssistantState.Ready or AssistantState.Listening or AssistantState.Interrupted)
+            {
+                _noteHideTimer.Stop();
+                NotePill.Visibility = Visibility.Collapsed;
+            }
 
             OuterRing.Visibility = Visibility.Collapsed;
             InnerRing.Visibility = Visibility.Collapsed;

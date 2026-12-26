@@ -1007,4 +1007,16 @@ public class NexPilotTests
         if (expectedType == ActionType.CreateBlenderScene)
             Assert.True(p.ClearExisting);
     }
+
+    [Theory]
+    [InlineData("{\"delta\":\"Hello \"}", "Hello ")]
+    [InlineData("{\"choices\":[{\"delta\":{\"content\":\"Groq fast!\"}}]}", "Groq fast!")]
+    [InlineData("{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"నమస్కారం!\"}]}}]}", "నమస్కారం!")]
+    [InlineData("[DONE]", "")]
+    [InlineData("not-json", "")]
+    [InlineData("", "")]
+    public void ParsesSseStreamingChunksAcrossProxyGroqAndGemini(string payload, string expected)
+    {
+        Assert.Equal(expected, GeminiClient.ParseSseDeltaText(payload));
+    }
 }

@@ -219,11 +219,12 @@
                 </StackPanel>
             </Border>
 
-            <!-- Restrained status message toast when needed (Done / Interrupted / Error) -->
-            <Border x:Name="NotePill" MaxWidth="540" Margin="0,8,0,0" Padding="14,6"
-                    CornerRadius="14" Background="#E6FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1"
+            <!-- Transient dark obsidian pill for streamed AI replies & transparent pre-click indicators -->
+            <Border x:Name="NotePill" MaxWidth="500" Margin="0,8,0,0" Padding="14,7"
+                    CornerRadius="14" Background="#E60D141F" BorderBrush="#334155" BorderThickness="1"
+                    Effect="{StaticResource CapsuleShadow}"
                     Visibility="Collapsed">
-                <TextBlock x:Name="NoteText" FontSize="12.5" Foreground="#334155" TextWrapping="Wrap" TextAlignment="Center"/>
+                <TextBlock x:Name="NoteText" FontSize="12.5" Foreground="#F1F5F9" TextWrapping="Wrap" TextAlignment="Center"/>
             </Border>
         </StackPanel>
     </Grid>

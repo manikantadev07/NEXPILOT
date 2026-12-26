@@ -259,6 +259,95 @@ public sealed class MultiProviderAiClient : IDisposable
         }
     }
 
+    /// <summary>
+    /// Streams token deltas in real time via OpenAI-compatible SSE (`stream: true`) for
+    /// Groq, OpenAI, OpenRouter, DeepSeek, Ollama, and Custom providers (~150-300ms first token).
+    /// </summary>
+    public async Task<GeminiTextResult> StreamTextAsync(
+        AiProviderProfile profile,
+        string? apiKey,
+        string? baseUrl,
+        string? model,
+        string userPrompt,
+        Action<string> onDelta,
+        string? systemInstruction = null,
+        CancellationToken ct = default,
+        int maxTokens = 512)
+    {
+        if (profile.Kind == AiProviderKind.Anthropic)
+        {
+            var res = await GenerateTextAsync(profile, apiKey, baseUrl, model, userPrompt, systemInstruction, ct, maxTokens);
+            if (res.Ok && !string.IsNullOrEmpty(res.Text)) onDelta(res.Text);
+            return res;
+        }
+
+        var effectiveUrl = string.IsNullOrWhiteSpace(baseUrl) ? profile.DefaultBaseUrl : baseUrl.Trim();
+        var effectiveModel = string.IsNullOrWhiteSpace(model) ? profile.DefaultModel : model.Trim();
+        if (!IsValidProviderBaseUrl(effectiveUrl))
+            return new GeminiTextResult(false, "", "Provider URL must use https:// (or http://localhost for local AI).");
+        if (profile.RequiresKey && string.IsNullOrWhiteSpace(apiKey))
+            return new GeminiTextResult(false, "", $"{profile.DisplayName} API key is not configured.");
+
+        var msgs = new List<object>();
+        if (!string.IsNullOrWhiteSpace(systemInstruction))
+            msgs.Add(new { role = "system", content = systemInstruction });
+        msgs.Add(new { role = "user", content = userPrompt });
+
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, BuildChatEndpoint(effectiveUrl))
+            {
+                Content = new StringContent(JsonSerializer.Serialize(new
+                {
+                    model = effectiveModel,
+                    stream = true,
+                    max_tokens = maxTokens,
+                    temperature = 0.2,
+                    messages = msgs
+                }), Encoding.UTF8, "application/json")
+            };
+            if (!string.IsNullOrWhiteSpace(apiKey))
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey.Trim());
+
+            using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+            if (!resp.IsSuccessStatusCode)
+            {
+                var errBody = await resp.Content.ReadAsStringAsync(ct);
+                return new GeminiTextResult(false, "", ExtractError(errBody) ?? $"HTTP {(int)resp.StatusCode} {resp.ReasonPhrase}", (int)resp.StatusCode);
+            }
+
+            var full = new StringBuilder();
+            using var stream = await resp.Content.ReadAsStreamAsync(ct);
+            using var reader = new StreamReader(stream, Encoding.UTF8);
+            while (!ct.IsCancellationRequested)
+            {
+                var line = await reader.ReadLineAsync(ct);
+                if (line is null) break;
+                if (!line.StartsWith("data:", StringComparison.OrdinalIgnoreCase)) continue;
+                var payload = line[5..].Trim();
+                if (payload == "[DONE]") break;
+                var delta = GeminiClient.ParseSseDeltaText(payload);
+                if (!string.IsNullOrEmpty(delta))
+                {
+                    full.Append(delta);
+                    onDelta(delta);
+                }
+            }
+            var txt = full.ToString().Trim();
+            if (string.IsNullOrEmpty(txt))
+                return new GeminiTextResult(false, "", $"{profile.DisplayName} returned an empty stream.", (int)resp.StatusCode);
+            return new GeminiTextResult(true, txt, HttpStatus: (int)resp.StatusCode);
+        }
+        catch (TaskCanceledException)
+        {
+            return new GeminiTextResult(false, "", $"{profile.DisplayName} stream timed out.");
+        }
+        catch (Exception ex)
+        {
+            return new GeminiTextResult(false, "", ex.Message);
+        }
+    }
+
     public async Task<(bool Ok, string To, string Subject, string Body, string? Error)> DraftEmailAsync(
         AiProviderProfile profile,
         string? apiKey,
