@@ -954,4 +954,37 @@ public class NexPilotTests
         Assert.Equal("a@b.com", ok.Session.Email);
         Assert.Equal(5000, ok.Session.ExpiresAtUnix);
     }
+
+    [Theory]
+    [InlineData("new tab", ActionType.PressKey, "ctrl+t")]
+    [InlineData("open new tab", ActionType.PressKey, "ctrl+t")]
+    [InlineData("న్యూ ట్యాబ్ ఓపెన్ చెయ్", ActionType.PressKey, "ctrl+t")]
+    [InlineData("reopen closed tab", ActionType.PressKey, "ctrl+shift+t")]
+    [InlineData("close all tabs", ActionType.PressKey, "ctrl+shift+w")]
+    [InlineData("ట్యాబ్స్ అన్నీ క్లోజ్ చెయ్", ActionType.PressKey, "ctrl+shift+w")]
+    [InlineData("ట్యాబ్ క్లోజ్ చెయ్", ActionType.PressKey, "ctrl+w")]
+    [InlineData("scroll reels", ActionType.Scroll, "down")]
+    [InlineData("next reel", ActionType.Scroll, "down")]
+    [InlineData("previous reel", ActionType.Scroll, "up")]
+    [InlineData("రీల్స్ స్క్రోల్ చెయ్", ActionType.Scroll, "down")]
+    [InlineData("కిందకి స్క్రోల్ చెయ్", ActionType.Scroll, "down")]
+    [InlineData("పైకి స్క్రోల్ చెయ్", ActionType.Scroll, "up")]
+    [InlineData("search and install Blender", ActionType.SearchInstallApp, "blender")]
+    [InlineData("search VS Code and install", ActionType.SearchInstallApp, "vs code")]
+    [InlineData("క్రోమ్ ఓపెన్ చెయ్", ActionType.OpenApp, "Google Chrome")]
+    [InlineData("నోట్పాడ్ క్లోజ్ చెయ్", ActionType.WindowAction, "close")]
+    public void ParsesFastV7StyleLocalCommandsWithoutAi(string input, ActionType expectedType, string expectedDetail)
+    {
+        var p = CommandParser.TryParseLocal(input, 1);
+        Assert.NotNull(p);
+        Assert.Equal(expectedType, p.Type);
+        var actual = expectedType switch
+        {
+            ActionType.Scroll => p.Direction,
+            ActionType.WindowAction => p.Direction,
+            _ => p.Target
+        };
+        Assert.Equal(expectedDetail, actual, ignoreCase: true);
+        Assert.Null(ActionDispatcher.ValidateProposal(p));
+    }
 }

@@ -603,6 +603,7 @@ public static class Win32Interop
             case "ctrl+shift+z": SendChord(0x11, 0x5A, withShift: true); return true;
             case "ctrl+shift+s": SendChord(0x11, 0x53, withShift: true); return true;
             case "ctrl+shift+t": SendChord(0x11, 0x54, withShift: true); return true;
+            case "ctrl+shift+w": SendChord(0x11, 0x57, withShift: true); return true;
             case "ctrl+tab": SendChord(0x11, 0x09); return true;
             case "ctrl+shift+tab": SendChord(0x11, 0x09, withShift: true); return true;
             case "ctrl+space": SendChord(0x11, 0x20); return true;

@@ -1,6 +1,7 @@
 using System.IO;
 using System.Media;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
@@ -23,7 +24,6 @@ public partial class LaunchWindow : Window
     private bool _passwordVisible;
 
     public event Action? StartRequested;
-    public event Action? SettingsRequested;
     public event Action<NexPilotSettings>? SettingsUpdated;
 
     public LaunchWindow(NexPilotSettings settings, ICredentialStore creds, bool autoAdvanceSplash = true)
@@ -36,7 +36,6 @@ public partial class LaunchWindow : Window
         QuickProviderCombo.DisplayMemberPath = nameof(AiProviderProfile.DisplayName);
         QuickProviderCombo.SelectedValuePath = nameof(AiProviderProfile.Id);
         QuickProviderCombo.SelectedValue = AiProviderCatalog.GetOrDefault(settings.ActiveAiProvider).Id;
-        ApplyTutorialLanguage();
 
         _typeTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(42) };
         _typeTimer.Tick += (_, _) =>
@@ -85,7 +84,6 @@ public partial class LaunchWindow : Window
         SplashSubtitleText.Text = "";
         _typeIndex = 0;
 
-        // Orb drops from top and bounces smoothly into place!
         SplashOrbTranslate.Y = -170;
         var drop = new DoubleAnimation(-170, 0, TimeSpan.FromMilliseconds(620))
         {
@@ -115,8 +113,8 @@ public partial class LaunchWindow : Window
                 bw.Write(36 + samples * 2);
                 bw.Write(System.Text.Encoding.ASCII.GetBytes("WAVEfmt "));
                 bw.Write(16);
-                bw.Write((short)1); // PCM
-                bw.Write((short)1); // mono
+                bw.Write((short)1);
+                bw.Write((short)1);
                 bw.Write(sampleRate);
                 bw.Write(sampleRate * 2);
                 bw.Write((short)2);
@@ -144,7 +142,7 @@ public partial class LaunchWindow : Window
         SplashScreen.Visibility = Visibility.Collapsed;
         LoginScreen.Visibility = Visibility.Collapsed;
         StartScreen.Visibility = Visibility.Collapsed;
-        QuickApiPanel.Visibility = Visibility.Collapsed;
+        InternalSettingsScreen.Visibility = Visibility.Collapsed;
         MoreMenuBtn.Visibility = Visibility.Collapsed;
         MoreMenuDivider.Visibility = Visibility.Collapsed;
 
@@ -160,56 +158,63 @@ public partial class LaunchWindow : Window
             case "login":
                 LoginScreen.Visibility = Visibility.Visible;
                 break;
+            case "settings":
+                LoadInternalSettingsUi();
+                StartScreen.Visibility = Visibility.Visible;
+                InternalSettingsScreen.Visibility = Visibility.Visible;
+                MoreMenuBtn.Visibility = Visibility.Visible;
+                MoreMenuDivider.Visibility = Visibility.Visible;
+                break;
             default:
                 StartScreen.Visibility = Visibility.Visible;
                 MoreMenuBtn.Visibility = Visibility.Visible;
                 MoreMenuDivider.Visibility = Visibility.Visible;
-                RefreshTutorialGate();
                 break;
         }
     }
 
-    private void RefreshTutorialGate()
-    {
-        bool unlocked = _settings.HasCompletedFirstTutorial;
-        StartRingBtn.Opacity = unlocked ? 1.0 : 0.45;
-        TutorialCoachBanner.Visibility = unlocked ? Visibility.Collapsed : Visibility.Visible;
-        if (!unlocked)
-        {
-            TutorialCoachText.Text = _settings.TutorialLanguage == "en"
-                ? "Step 1: Click ••• above → Tutorials → tap Lesson 1 to unlock Start."
-                : "మొదటి దశ: పైన ఉన్న ••• క్లిక్ చేసి → Tutorials → Lesson 1 చూడండి (Start అన్‌లాక్ అవుతుంది).";
-        }
-    }
+    public void OpenInternalSettings() => ShowScreen("settings");
 
-    private void ApplyTutorialLanguage()
-    {
-        bool isTe = _settings.TutorialLanguage != "en";
-        var blue = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(14, 144, 255));
-        var dark = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(22, 32, 47));
-        LangTeBtn.Background = isTe ? blue : dark;
-        LangEnBtn.Background = isTe ? dark : blue;
+    // Kept for verify-launch-ui screenshot compatibility
+    public void OpenTutorialsForPreview() => ShowScreen("settings");
 
-        Tut1Title.Text = isTe ? "1. యాప్స్ ఓపెన్ & క్లోజ్ (మొదట తప్పనిసరి)" : "1. Open & Close Apps (Required First)";
-        Tut1Desc.Text = isTe
-            ? "ఓపెన్, క్లోజ్, స్క్రోల్, వాల్యూమ్ — ఉచితంగా 1-2 సెకన్లలో. ఇది క్లిక్ చేస్తే Start అన్‌లాక్!"
-            : "Open/close apps, scroll, volume in 1-2s. Click to unlock Start!";
-        Tut2Title.Text = isTe ? "2. మెయిల్ ట్రాన్స్‌లేట్ & డ్రాఫ్ట్" : "2. Email Translate & Draft";
-        Tut2Desc.Text = isTe
-            ? "తెలుగులో చెబితే ఇంగ్లీష్ / హిందీలోకి మార్చి మెయిల్ డ్రాఫ్ట్ (కన్ఫర్మ్ తర్వాతే సెండ్)."
-            : "Speak in Telugu to draft English/Hindi emails (always confirms before send).";
-        Tut3Title.Text = isTe ? "3. బ్లెండర్, యూనిటీ & Linux గైడ్" : "3. 3D Blender, Unity & Linux Guide";
-        Tut3Desc.Text = isTe
-            ? "3D మోడల్స్, సాఫ్ట్‌వేర్ ఇన్‌స్టాల్ సెర్చ్ & Linux ప్రాక్టీస్ లెసన్స్."
-            : "3D models, Microsoft Store/winget search, and beginner Linux tutor.";
-        RefreshTutorialGate();
+    private void LoadInternalSettingsUi()
+    {
+        SetStartWithWindows.IsChecked = _settings.StartWithWindows;
+        SetShowOnDesktop.IsChecked = _settings.ShowOnDesktop;
+        SetListenOnLaunch.IsChecked = _settings.ListenOnLaunch;
+        SetReducedMotion.IsChecked = _settings.ReducedMotion;
+        SetVoiceShortcutBox.Text = _settings.VoiceShortcut;
+        SetStopShortcutBox.Text = _settings.StopShortcut;
+        SetBrowserChrome.IsChecked = _settings.PreferredBrowser != "edge";
+        SetBrowserEdge.IsChecked = _settings.PreferredBrowser == "edge";
+        SetGmailVisible.IsChecked = _settings.GmailMode != "api";
+        SetGmailApi.IsChecked = _settings.GmailMode == "api";
+        SetLangTe.IsChecked = _settings.DefaultLanguage.StartsWith("te", StringComparison.OrdinalIgnoreCase);
+        SetLangEn.IsChecked = !SetLangTe.IsChecked.GetValueOrDefault();
+        SetAddressBookBox.Text = string.Join(Environment.NewLine, _settings.AddressBook.Select(kv => $"{kv.Key} = {kv.Value}"));
+
+        var fbSessRaw = _creds.Read(WindowsCredentialStore.FirebaseSessionTarget);
+        var fbSess = string.IsNullOrWhiteSpace(fbSessRaw) ? null : FirebaseAuthClient.ParseAuthResponse(fbSessRaw);
+        InternalAccountText.Text = fbSess is not null
+            ? (string.IsNullOrWhiteSpace(fbSess.Email) ? fbSess.UserId : fbSess.Email)
+            : "Signed out";
+
+        var devices = AudioService.ListInputDevices();
+        SetMicCombo.ItemsSource = devices.Select(d => d.Name).ToList();
+        if (!string.IsNullOrEmpty(_settings.SelectedMicDevice) && SetMicCombo.Items.Contains(_settings.SelectedMicDevice))
+            SetMicCombo.SelectedItem = _settings.SelectedMicDevice;
+        else if (SetMicCombo.Items.Count > 0)
+            SetMicCombo.SelectedIndex = 0;
+
+        QuickProviderCombo.SelectedValue = AiProviderCatalog.GetOrDefault(_settings.ActiveAiProvider).Id;
+        InternalSettingsStatus.Text = "";
     }
 
     private void AdvanceAfterSplash()
     {
         var fbRaw = _creds.Read(WindowsCredentialStore.FirebaseSessionTarget);
         var fbSess = string.IsNullOrWhiteSpace(fbRaw) ? null : FirebaseAuthClient.ParseAuthResponse(fbRaw);
-        // Once logged in, NEVER show Login Screen again — Splash -> glowing Start ring!
         if (_settings.HasCompletedLogin || fbSess is not null)
             ShowScreen("start");
         else
@@ -366,106 +371,23 @@ public partial class LaunchWindow : Window
         }
     }
 
-    private void SkipToStart_Click(object sender, RoutedEventArgs e) => ShowScreen("start");
-
     private void StartNexPilot_Click(object sender, RoutedEventArgs e)
     {
-        if (!_settings.HasCompletedFirstTutorial)
-        {
-            // Enforce mandatory first tutorial click! Open ••• directly on Tutorials tab.
-            QuickApiPanel.Visibility = Visibility.Visible;
-            ShowQuickTab(showTutorials: true);
-            TutorialCoachBanner.Visibility = Visibility.Visible;
-            PlaySubtleTone(460, 70, 0.16);
-            return;
-        }
         Hide();
         StartRequested?.Invoke();
     }
 
-    public void OpenTutorialsForPreview()
-    {
-        ShowScreen("start");
-        QuickApiPanel.Visibility = Visibility.Visible;
-        ShowQuickTab(showTutorials: true);
-        TutorialLesson1_Click(this, new RoutedEventArgs());
-    }
-
     private void MoreMenuBtn_Click(object sender, RoutedEventArgs e)
     {
-        QuickApiPanel.Visibility = QuickApiPanel.Visibility == Visibility.Visible
-            ? Visibility.Collapsed
-            : Visibility.Visible;
-        if (QuickApiPanel.Visibility == Visibility.Visible)
-            ShowQuickTab(showTutorials: !_settings.HasCompletedFirstTutorial);
+        if (InternalSettingsScreen.Visibility == Visibility.Visible)
+            ShowScreen("start");
+        else
+            ShowScreen("settings");
     }
 
-    private void ShowQuickTab(bool showTutorials)
-    {
-        var blue = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(14, 144, 255));
-        var dark = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(22, 32, 47));
-        TutorialsTabPanel.Visibility = showTutorials ? Visibility.Visible : Visibility.Collapsed;
-        CustomApiTabPanel.Visibility = showTutorials ? Visibility.Collapsed : Visibility.Visible;
-        TabTutorialsBtn.Background = showTutorials ? blue : dark;
-        TabCustomApiBtn.Background = showTutorials ? dark : blue;
-    }
+    private void CloseInternalSettings_Click(object sender, RoutedEventArgs e) => ShowScreen("start");
 
-    private void TabTutorials_Click(object sender, RoutedEventArgs e) => ShowQuickTab(showTutorials: true);
-    private void TabCustomApi_Click(object sender, RoutedEventArgs e) => ShowQuickTab(showTutorials: false);
-
-    private void TutorialLangTe_Click(object sender, RoutedEventArgs e)
-    {
-        _settings.TutorialLanguage = "te";
-        ApplyTutorialLanguage();
-        SettingsUpdated?.Invoke(_settings);
-    }
-
-    private void TutorialLangEn_Click(object sender, RoutedEventArgs e)
-    {
-        _settings.TutorialLanguage = "en";
-        ApplyTutorialLanguage();
-        SettingsUpdated?.Invoke(_settings);
-    }
-
-    private void TutorialLesson1_Click(object sender, RoutedEventArgs e)
-    {
-        bool isTe = _settings.TutorialLanguage != "en";
-        TutorialPreviewCard.Visibility = Visibility.Visible;
-        TutorialPreviewTitle.Text = isTe ? "లెసన్ 1: బేసిక్ వాయిస్ కమాండ్స్ (Start అన్‌లాక్ అయింది!)" : "Lesson 1: Voice Basics (Start Unlocked!)";
-        TutorialPreviewSteps.Text = isTe
-            ? "• 'Open Chrome' / 'క్రోమ్ ఓపెన్ చేయి'\n• 'Close Notepad' / 'స్క్రోల్ డౌన్'\n• 'Volume up' / 'బ్యాటరీ ఎంత'\n• 'Stop' / 'ఆపు' — వెంటనే ఆగుతుంది."
-            : "• Say 'Open Chrome' or 'Close Notepad'\n• Say 'Scroll down' or 'Volume up'\n• Say 'Battery status'\n• Say 'Stop' anytime to cancel instantly.";
-
-        if (!_settings.HasCompletedFirstTutorial)
-        {
-            _settings.HasCompletedFirstTutorial = true;
-            RefreshTutorialGate();
-            PlaySubtleTone(880, 90, 0.16);
-            SettingsUpdated?.Invoke(_settings);
-        }
-    }
-
-    private void TutorialLesson2_Click(object sender, RoutedEventArgs e)
-    {
-        bool isTe = _settings.TutorialLanguage != "en";
-        TutorialPreviewCard.Visibility = Visibility.Visible;
-        TutorialPreviewTitle.Text = isTe ? "లెసన్ 2: మెయిల్ ట్రాన్స్‌లేషన్ & సేఫ్ సెండ్" : "Lesson 2: Email Translation & Safe Send";
-        TutorialPreviewSteps.Text = isTe
-            ? "• 'రేపు లీవ్ కావాలని ఇంగ్లీష్‌లో మెయిల్ రాయి'\n• 'హిందీలో మెయిల్ డ్రాఫ్ట్ చేయి'\n• స్క్రీన్‌పై ప్రివ్యూ చూశాక మాత్రమే 'Send now' అనండి."
-            : "• 'Draft an email in English asking for leave tomorrow'\n• 'Translate from Telugu to Hindi and draft mail'\n• Review draft visibly, then say 'Send now'.";
-    }
-
-    private void TutorialLesson3_Click(object sender, RoutedEventArgs e)
-    {
-        bool isTe = _settings.TutorialLanguage != "en";
-        TutorialPreviewCard.Visibility = Visibility.Visible;
-        TutorialPreviewTitle.Text = isTe ? "లెసన్ 3: 3D, ఇన్‌స్టాల్ & Linux ట్యూటర్" : "Lesson 3: 3D Studio, Install & Linux Tutor";
-        TutorialPreviewSteps.Text = isTe
-            ? "• 'బ్లెండర్‌లో కారు మోడల్ తయారు చేయి'\n• 'Install Blender' / 'Download ChatGPT'\n• 'Learn Kali Linux' → 'linux practice pwd'"
-            : "• 'Create a car in Blender' / 'Create racing game in Unity'\n• 'Install Blender' (opens Store + official link)\n• 'Learn Kali Linux' → 'linux practice pwd'";
-    }
-
-    private void QuickProviderCombo_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    private void QuickProviderCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         var p = QuickProviderCombo.SelectedItem as AiProviderProfile;
         if (p is null) return;
@@ -503,19 +425,54 @@ public partial class LaunchWindow : Window
         if (!string.IsNullOrWhiteSpace(key) && !string.IsNullOrEmpty(profile.CredentialTarget))
             _creds.Write(profile.CredentialTarget, key);
 
-        // Auto-select provider + default model (user NEVER has to type a model name!)
         _settings.CentralManagedMode = false;
         _settings.ActiveAiProvider = profile.Id;
         _settings.ProviderModels[profile.Id] = profile.DefaultModel;
         if (profile.Id == "gemini") _settings.TextModel = profile.DefaultModel;
         QuickApiKeyBox.Clear();
-        QuickApiStatus.Text = $"Saved securely! Active: {profile.DisplayName} (auto model).";
+        QuickApiStatus.Text = $"Saved! Active: {profile.DisplayName} (auto model).";
         SettingsUpdated?.Invoke(_settings);
     }
 
-    private void OpenFullSettings_Click(object sender, RoutedEventArgs e)
+    private void InternalSignOut_Click(object sender, RoutedEventArgs e)
     {
-        QuickApiPanel.Visibility = Visibility.Collapsed;
-        SettingsRequested?.Invoke();
+        _creds.Delete(WindowsCredentialStore.FirebaseSessionTarget);
+        _settings.HasCompletedLogin = false;
+        InternalAccountText.Text = "Signed out";
+        SettingsUpdated?.Invoke(_settings);
+        ShowScreen("login");
+    }
+
+    private void SaveInternalSettings_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.StartWithWindows = SetStartWithWindows.IsChecked == true;
+        _settings.ShowOnDesktop = SetShowOnDesktop.IsChecked == true;
+        _settings.ListenOnLaunch = SetListenOnLaunch.IsChecked == true;
+        _settings.ReducedMotion = SetReducedMotion.IsChecked == true;
+        if (!string.IsNullOrWhiteSpace(SetVoiceShortcutBox.Text))
+            _settings.VoiceShortcut = SetVoiceShortcutBox.Text.Trim();
+        if (!string.IsNullOrWhiteSpace(SetStopShortcutBox.Text))
+            _settings.StopShortcut = SetStopShortcutBox.Text.Trim();
+        _settings.PreferredBrowser = SetBrowserEdge.IsChecked == true ? "edge" : "chrome";
+        _settings.GmailMode = SetGmailApi.IsChecked == true ? "api" : "visible";
+        _settings.DefaultLanguage = SetLangEn.IsChecked == true ? "en-US" : "te-IN";
+        _settings.SelectedMicDevice = SetMicCombo.SelectedItem as string;
+
+        var ab = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var line in SetAddressBookBox.Text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var idx = line.IndexOf('=');
+            if (idx > 0)
+            {
+                var name = line[..idx].Trim();
+                var email = line[(idx + 1)..].Trim();
+                if (!string.IsNullOrEmpty(name) && email.Contains('@')) ab[name] = email;
+            }
+        }
+        _settings.AddressBook = ab;
+
+        SettingsUpdated?.Invoke(_settings);
+        InternalSettingsStatus.Text = "Saved!";
+        ShowScreen("start");
     }
 }

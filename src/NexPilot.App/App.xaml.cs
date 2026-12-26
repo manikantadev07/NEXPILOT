@@ -104,11 +104,17 @@ public partial class App : System.Windows.Application
             if (_settings.ListenOnLaunch)
                 _ = _controller.ToggleVoiceAsync();
         };
-        _launchWindow.SettingsRequested += () => OpenSettings(false);
         _launchWindow.SettingsUpdated += updated =>
         {
             _settings = updated;
             _settingsStore.Save(_settings);
+            _overlay.SetReducedMotion(_settings.ReducedMotion);
+            var exe = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "NexPilot.exe");
+            var ico = Path.Combine(AppContext.BaseDirectory, "Assets", "nexpilot.ico");
+            try { Win32Interop.SetStartWithWindows(_settings.StartWithWindows, exe); } catch { }
+            try { Win32Interop.SetDesktopShortcut(_settings.ShowOnDesktop, exe, ico); } catch { }
+            UnregisterHotkeys();
+            RegisterHotkeys();
         };
         _launchWindow.Show();
     }
@@ -156,6 +162,13 @@ public partial class App : System.Windows.Application
 
     private void OpenSettings(bool openSetup)
     {
+        if (_launchWindow is not null)
+        {
+            _launchWindow.OpenInternalSettings();
+            _launchWindow.Show();
+            _launchWindow.Activate();
+            return;
+        }
         if (_settingsWindow is not null && _settingsWindow.IsVisible)
         {
             if (openSetup) _settingsWindow.OpenSetupSection();

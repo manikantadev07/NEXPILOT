@@ -184,25 +184,39 @@ public static partial class CommandParser
             lower.Contains("స్క్రీన్ మీద ఏముంది", StringComparison.OrdinalIgnoreCase))
             return new ActionProposal(id, ActionType.ReadScreenText, generation);
 
-        // Scroll Telugu / English
-        if (lower.Contains("కొంచెం పైకి", StringComparison.OrdinalIgnoreCase) || Regex.IsMatch(lower, @"^scroll\s+up\s+(a\s+(little(\s+bit)?|bit))$", RegexOptions.IgnoreCase))
+        // Scroll Telugu / English (including Reels / Shorts / feed swipe & చెయ్ spelling!)
+        if (lower.Contains("కొంచెం పైకి", StringComparison.OrdinalIgnoreCase) || Regex.IsMatch(lower, @"^scroll\s+up\s+(a\s+(little(\s+bit)?|bit)|gently|slightly)$", RegexOptions.IgnoreCase))
             return new ActionProposal(id, ActionType.Scroll, generation, Direction: "up", Amount: 2);
         if (lower.Contains("కొంచెం కిందకి", StringComparison.OrdinalIgnoreCase) || lower.Contains("కొంచెం క్రిందకి", StringComparison.OrdinalIgnoreCase) ||
-            Regex.IsMatch(lower, @"^scroll\s+down\s+(a\s+(little(\s+bit)?|bit))$", RegexOptions.IgnoreCase))
+            Regex.IsMatch(lower, @"^scroll\s+down\s+(a\s+(little(\s+bit)?|bit)|gently|slightly)$", RegexOptions.IgnoreCase))
             return new ActionProposal(id, ActionType.Scroll, generation, Direction: "down", Amount: 2);
 
-        if (Regex.IsMatch(lower, @"^(keep\s+scrolling|scroll\s+continuously)\s+(down|up)$", RegexOptions.IgnoreCase))
+        if (Regex.IsMatch(lower, @"^(?:keep\s+scrolling|scroll\s+continuously)(?:\s+(?:the\s+)?(?:reels?|shorts?|feed|page))?(?:\s+(down|up))?$", RegexOptions.IgnoreCase) ||
+            lower.Contains("రీల్స్ స్క్రోల్", StringComparison.OrdinalIgnoreCase))
         {
             var dir = lower.EndsWith("up", StringComparison.OrdinalIgnoreCase) ? "up" : "down";
-            return new ActionProposal(id, ActionType.Scroll, generation, Direction: dir, Amount: 3, Continuous: true);
+            return new ActionProposal(id, ActionType.Scroll, generation, Direction: dir, Amount: 4, Continuous: true);
         }
 
-        if (lower.Equals("పైకి స్క్రోల్ చేయి", StringComparison.OrdinalIgnoreCase) || lower.Equals("పైకి", StringComparison.OrdinalIgnoreCase) ||
+        if (Regex.IsMatch(lower, @"^(?:next\s+(?:reel|short|video)|swipe\s+up|scroll\s+(?:down\s+)?(?:the\s+)?(?:reels?|shorts?|feed))$", RegexOptions.IgnoreCase) ||
+            lower.Contains("నెక్స్ట్ రీల్", StringComparison.OrdinalIgnoreCase) || lower.Contains("తదుపరి రీల్", StringComparison.OrdinalIgnoreCase) ||
+            lower.Contains("నెక్స్ట్ షార్ట్", StringComparison.OrdinalIgnoreCase))
+            return new ActionProposal(id, ActionType.Scroll, generation, Direction: "down", Amount: 6);
+
+        if (Regex.IsMatch(lower, @"^(?:(?:previous|prev)\s+(?:reel|short|video)|swipe\s+down|scroll\s+up\s+(?:the\s+)?(?:reels?|shorts?|feed))$", RegexOptions.IgnoreCase) ||
+            lower.Contains("ముందు రీల్", StringComparison.OrdinalIgnoreCase) || lower.Contains("పాత రీల్", StringComparison.OrdinalIgnoreCase))
+            return new ActionProposal(id, ActionType.Scroll, generation, Direction: "up", Amount: 6);
+
+        if (lower.Equals("పైకి స్క్రోల్ చేయి", StringComparison.OrdinalIgnoreCase) || lower.Equals("పైకి స్క్రోల్ చెయ్", StringComparison.OrdinalIgnoreCase) ||
+            lower.Equals("పైకి స్క్రోల్", StringComparison.OrdinalIgnoreCase) || lower.Equals("పైకి", StringComparison.OrdinalIgnoreCase) ||
             lower.Equals("పైకి వెళ్ళు", StringComparison.OrdinalIgnoreCase) || lower.Equals("page up", StringComparison.OrdinalIgnoreCase))
             return new ActionProposal(id, ActionType.Scroll, generation, Direction: "up", Amount: lower.Contains("page") ? 8 : 4);
 
-        if (lower.Equals("కిందకి స్క్రోల్ చేయి", StringComparison.OrdinalIgnoreCase) || lower.Equals("క్రిందకి స్క్రోల్ చేయి", StringComparison.OrdinalIgnoreCase) ||
-            lower.Equals("కిందకి", StringComparison.OrdinalIgnoreCase) || lower.Equals("page down", StringComparison.OrdinalIgnoreCase))
+        if (lower.Equals("కిందకి స్క్రోల్ చేయి", StringComparison.OrdinalIgnoreCase) || lower.Equals("కిందకి స్క్రోల్ చెయ్", StringComparison.OrdinalIgnoreCase) ||
+            lower.Equals("క్రిందకి స్క్రోల్ చేయి", StringComparison.OrdinalIgnoreCase) || lower.Equals("క్రిందకి స్క్రోల్ చెయ్", StringComparison.OrdinalIgnoreCase) ||
+            lower.Equals("కిందకి స్క్రోల్", StringComparison.OrdinalIgnoreCase) || lower.Equals("స్క్రోల్ చెయ్", StringComparison.OrdinalIgnoreCase) ||
+            lower.Equals("స్క్రోల్ చేయి", StringComparison.OrdinalIgnoreCase) || lower.Equals("కిందకి", StringComparison.OrdinalIgnoreCase) ||
+            lower.Equals("page down", StringComparison.OrdinalIgnoreCase))
             return new ActionProposal(id, ActionType.Scroll, generation, Direction: "down", Amount: lower.Contains("page") ? 8 : 4);
 
         var scrollMatch = Regex.Match(lower, @"^scroll\s+(up|down)(?:\s+(\d{1,2}))?(?:\s+(pages?|times|lines|notches))?$", RegexOptions.IgnoreCase);
@@ -293,8 +307,8 @@ public static partial class CommandParser
             return new ActionProposal(id, ActionType.ClickNamedControl, generation, Target: target);
         }
 
-        // Telugu "<app> ఓపెన్ చేయి" / "<app> తెరువు" / "<app> స్టార్ట్ చేయి" / "<app> లాంచ్ చేయి"
-        var teOpen = Regex.Match(lower, @"^(.+?)\s+(?:యాప్\s*)?(?:ఓపెన్\s*చేయి|ఓపెన్\s*చేయండి|ఓపెన్|తెరువు|తెరవండి|స్టార్ట్\s*చేయి|లాంచ్\s*చేయి)$", RegexOptions.IgnoreCase);
+        // Telugu "<app> ఓపెన్ చేయి/చెయ్" / "<app> తెరువు" / "<app> స్టార్ట్ చేయి" / "<app> లాంచ్ చేయి"
+        var teOpen = Regex.Match(lower, @"^(.+?)\s+(?:యాప్\s*)?(?:ఓపెన్\s*చేయి|ఓపెన్\s*చెయ్|ఓపెన్\s*చేయండి|ఓపెన్|తెరువు|తెరవండి|స్టార్ట్\s*చేయి|స్టార్ట్\s*చెయ్|లాంచ్\s*చేయి|లాంచ్\s*చెయ్)$", RegexOptions.IgnoreCase);
         if (teOpen.Success)
         {
             return ResolveOpenTarget(id, teOpen.Groups[1].Value.Trim(), generation);
@@ -405,7 +419,46 @@ public static partial class CommandParser
             lower.Contains("లైనక్స్ ప్రాక్టీస్", StringComparison.OrdinalIgnoreCase))
             return new ActionProposal(id, ActionType.LinuxLesson, generation, Text: lower.Contains("next") ? "__NEXT__" : "__START__");
 
+        // Instant browser tab shortcuts (new tab, reopen tab, close tab, close all tabs — zero API call!)
+        if (Regex.IsMatch(lower, @"^(?:open\s+(?:a\s+)?)?new\s+tab$", RegexOptions.IgnoreCase) ||
+            lower.Equals("న్యూ ట్యాబ్", StringComparison.OrdinalIgnoreCase) ||
+            lower.Equals("కొత్త ట్యాబ్", StringComparison.OrdinalIgnoreCase) ||
+            lower.Contains("న్యూ ట్యాబ్ ఓపెన్", StringComparison.OrdinalIgnoreCase) ||
+            lower.Contains("కొత్త ట్యాబ్ ఓపెన్", StringComparison.OrdinalIgnoreCase))
+            return new ActionProposal(id, ActionType.PressKey, generation, Target: "ctrl+t");
+
+        if (Regex.IsMatch(lower, @"^reopen\s+(?:the\s+)?(?:last\s+|closed\s+)?tab$", RegexOptions.IgnoreCase) ||
+            lower.Contains("పాత ట్యాబ్ తెరువు", StringComparison.OrdinalIgnoreCase) ||
+            lower.Contains("క్లోజ్ చేసిన ట్యాబ్", StringComparison.OrdinalIgnoreCase))
+            return new ActionProposal(id, ActionType.PressKey, generation, Target: "ctrl+shift+t");
+
+        if (Regex.IsMatch(lower, @"^close\s+all\s+(?:the\s+)?tabs$", RegexOptions.IgnoreCase) ||
+            lower.Contains("ట్యాబ్స్ అన్నీ క్లోజ్", StringComparison.OrdinalIgnoreCase) ||
+            lower.Contains("అన్ని ట్యాబ్స్ క్లోజ్", StringComparison.OrdinalIgnoreCase) ||
+            lower.Contains("అన్ని ట్యాబ్స్ మూసే", StringComparison.OrdinalIgnoreCase))
+            return new ActionProposal(id, ActionType.PressKey, generation, Target: "ctrl+shift+w");
+
+        if (lower.Contains("ట్యాబ్ క్లోజ్", StringComparison.OrdinalIgnoreCase) ||
+            lower.Contains("ఈ ట్యాబ్ మూసివేయి", StringComparison.OrdinalIgnoreCase))
+            return new ActionProposal(id, ActionType.PressKey, generation, Target: "ctrl+w");
+
         // Safe software install / download search (Microsoft Store + official web download + winget hint — NEVER silent install!)
+        var searchInstall = Regex.Match(lower, @"^(?:please\s+)?(?:search|find)(?:\s+for)?\s+(?:and\s+)?(?:install|download)\s+(?:the\s+)?(.+?)(?:\s+(?:app|software|program|on\s+windows|in\s+store|from\s+store))?$", RegexOptions.IgnoreCase);
+        if (searchInstall.Success)
+        {
+            var target = searchInstall.Groups[1].Value.Trim().Trim('"', '\'');
+            if (!string.IsNullOrWhiteSpace(target) && !target.Contains("3d model", StringComparison.OrdinalIgnoreCase))
+                return new ActionProposal(id, ActionType.SearchInstallApp, generation, Target: target);
+        }
+
+        var searchAndInstall = Regex.Match(lower, @"^(?:please\s+)?(?:search|find)\s+(?:for\s+)?(.+?)\s+and\s+(?:install|download)(?:\s+it)?(?:\s+(?:on\s+windows|in\s+store|from\s+store))?$", RegexOptions.IgnoreCase);
+        if (searchAndInstall.Success)
+        {
+            var target = searchAndInstall.Groups[1].Value.Trim().Trim('"', '\'');
+            if (!string.IsNullOrWhiteSpace(target) && !target.Contains("3d model", StringComparison.OrdinalIgnoreCase))
+                return new ActionProposal(id, ActionType.SearchInstallApp, generation, Target: target);
+        }
+
         var enInstall = Regex.Match(lower, @"^(?:please\s+)?(?:install|download|get|setup)\s+(?:the\s+)?(.+?)(?:\s+(?:app|software|program|on\s+windows|in\s+store|from\s+store))?$", RegexOptions.IgnoreCase);
         if (enInstall.Success)
         {
@@ -414,7 +467,7 @@ public static partial class CommandParser
                 return new ActionProposal(id, ActionType.SearchInstallApp, generation, Target: target);
         }
 
-        var teInstall = Regex.Match(lower, @"^(.+?)\s+(?:యాప్\s*)?(?:ఇన్స్టాల్\s*చేయి|ఇన్‌స్టాల్\s*చేయి|ఇన్స్టాల్|డౌన్లోడ్\s*చేయి|డౌన్‌లోడ్\s*చేయి)$", RegexOptions.IgnoreCase);
+        var teInstall = Regex.Match(lower, @"^(.+?)\s+(?:యాప్\s*)?(?:వెతికి\s*)?(?:ఇన్స్టాల్\s*చేయి|ఇన్స్టాల్\s*చెయ్|ఇన్‌స్టాల్\s*చేయి|ఇన్‌స్టాల్\s*చెయ్|ఇన్స్టాల్|డౌన్లోడ్\s*చేయి|డౌన్లోడ్\s*చెయ్|డౌన్‌లోడ్\s*చేయి|డౌన్‌లోడ్\s*చెయ్)$", RegexOptions.IgnoreCase);
         if (teInstall.Success)
         {
             var target = teInstall.Groups[1].Value.Trim().Trim('"', '\'');
@@ -506,7 +559,7 @@ public static partial class CommandParser
             return new ActionProposal(id, ActionType.WindowAction, generation, Direction: "restore",
                 Target: string.IsNullOrEmpty(t) || t is "window" or "app" ? null : NormalizeAppAlias(t));
         }
-        var teClose = Regex.Match(lower, @"^(.+?)\s+(?:క్లోజ్\s*చేయి|మూసివేయి|మూయ్)$", RegexOptions.IgnoreCase);
+        var teClose = Regex.Match(lower, @"^(.+?)\s+(?:క్లోజ్\s*చేయి|క్లోజ్\s*చెయ్|క్లోజ్\s*చేయండి|మూసివేయి|మూసేయ్|మూయ్)$", RegexOptions.IgnoreCase);
         if (teClose.Success)
         {
             var t = teClose.Groups[1].Value.Trim();

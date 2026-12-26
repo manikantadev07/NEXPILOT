@@ -60,7 +60,7 @@ public sealed class ActionDispatcher
         // Safe editing / browser / 3D app chords (Chrome, Edge, VN, Premiere Pro, CapCut, DaVinci, Blender, Unity, Unreal Engine, Office)
         "ctrl+a", "ctrl+b", "ctrl+c", "ctrl+d", "ctrl+e", "ctrl+f", "ctrl+g", "ctrl+i", "ctrl+k", "ctrl+l",
         "ctrl+n", "ctrl+o", "ctrl+p", "ctrl+r", "ctrl+s", "ctrl+t", "ctrl+u", "ctrl+v", "ctrl+w", "ctrl+x", "ctrl+y", "ctrl+z",
-        "ctrl+shift+z", "ctrl+shift+s", "ctrl+shift+t", "ctrl+tab", "ctrl+shift+tab", "ctrl+space",
+        "ctrl+shift+z", "ctrl+shift+s", "ctrl+shift+t", "ctrl+shift+w", "ctrl+tab", "ctrl+shift+tab", "ctrl+space",
         "ctrl+plus", "ctrl+minus", "ctrl+0", "ctrl+1", "ctrl+2", "ctrl+3", "ctrl+4", "ctrl+5", "ctrl+6", "ctrl+7", "ctrl+8", "ctrl+9",
         "shift+a", "shift+d", "alt+a", "alt+enter", "alt+tab", "alt+left", "alt+right"
     };
