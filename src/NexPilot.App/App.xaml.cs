@@ -333,6 +333,10 @@ public partial class App : System.Windows.Application
         lw.OpenTutorialsForPreview();
         lw.UpdateLayout();
         SaveWin(lw, "05-Start-Tutorials.png", true);
+
+        lw.OpenOnboardingForPreview();
+        lw.UpdateLayout();
+        SaveWin(lw, "06-Onboarding-Video.png", true);
         lw.Close();
 
         var ov = new OverlayWindow();

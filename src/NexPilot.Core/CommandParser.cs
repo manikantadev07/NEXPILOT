@@ -41,7 +41,12 @@ public static partial class CommandParser
         ["pixlr"] = "https://pixlr.com/express/",
         ["polyhaven"] = "https://polyhaven.com/models",
         ["sketchfab"] = "https://sketchfab.com/features/free-3d-models",
-        ["pixabay sfx"] = "https://pixabay.com/sound-effects/"
+        ["pixabay sfx"] = "https://pixabay.com/sound-effects/",
+        ["swiggy"] = "https://www.swiggy.com",
+        ["స్విగ్గీ"] = "https://www.swiggy.com",
+        ["zomato"] = "https://www.zomato.com",
+        ["జొమాటో"] = "https://www.zomato.com",
+        ["జోమాటో"] = "https://www.zomato.com"
     };
 
     private static readonly Dictionary<string, string> AppAliases = new(StringComparer.OrdinalIgnoreCase)
@@ -364,6 +369,18 @@ public static partial class CommandParser
             return new ActionProposal(id, ActionType.Import3DAsset, generation, Target: impMatch.Groups[2].Value.ToLowerInvariant(), Text: impMatch.Groups[1].Value.Trim());
 
         // Blender scene/model creation (English + Telugu + chained "open blender and create ...")
+        // Blender scene/model creation & background rendering (English + Telugu)
+        var bRender = Regex.Match(raw, @"^(?:render\s+(.+?)\s+(?:in|with|using)\s+blender|blender\s+render\s+(.+))$", RegexOptions.IgnoreCase);
+        if (bRender.Success)
+        {
+            var prompt = (bRender.Groups[1].Success ? bRender.Groups[1].Value : bRender.Groups[2].Value).Trim();
+            return new ActionProposal(id, ActionType.CreateBlenderScene, generation, Text: prompt, ClearExisting: true);
+        }
+
+        var bTeRender = Regex.Match(raw, @"బ్లెండర్[\u200c\u200d]?(?:లో|లొ)\s+(.+?)\s+రెండర్\s*(?:చేయి|చెయ్|చేయండి)?", RegexOptions.IgnoreCase);
+        if (bTeRender.Success)
+            return new ActionProposal(id, ActionType.CreateBlenderScene, generation, Text: bTeRender.Groups[1].Value.Trim(), ClearExisting: true);
+
         var bEn1 = Regex.Match(raw, @"(?:open\s+blender\s+(?:and|,)\s+)?(?:create|make|build|design|generate|model)\s+(?:a\s+|an\s+|the\s+)?(.+?)\s+(?:in|with|using)\s+blender\b", RegexOptions.IgnoreCase);
         if (bEn1.Success)
             return new ActionProposal(id, ActionType.CreateBlenderScene, generation, Text: bEn1.Groups[1].Value.Trim(), ClearExisting: lower.Contains("render only") || lower.Contains("background"));
@@ -495,6 +512,36 @@ public static partial class CommandParser
             var q = Unquote(sfxTe.Groups[1].Value.Trim());
             if (!string.IsNullOrWhiteSpace(q))
                 return new ActionProposal(id, ActionType.OpenSite, generation, Target: "Pixabay SFX", Url: $"https://pixabay.com/sound-effects/search/{Uri.EscapeDataString(q)}/");
+        }
+
+        // Food delivery search/open shortcuts (Swiggy & Zomato — ALWAYS stops before payment/order placement!)
+        var foodEn = Regex.Match(lower, @"^(?:order|search|find|get|browse)\s+(?:for\s+)?(.+?)\s+(?:on|in|from)\s+(swiggy|zomato)$", RegexOptions.IgnoreCase);
+        if (foodEn.Success)
+        {
+            var item = Unquote(foodEn.Groups[1].Value.Trim());
+            var svc = foodEn.Groups[2].Value.ToLowerInvariant();
+            if (!string.IsNullOrWhiteSpace(item))
+            {
+                var url = svc == "swiggy"
+                    ? $"https://www.swiggy.com/search?query={Uri.EscapeDataString(item)}"
+                    : $"https://www.zomato.com/search?q={Uri.EscapeDataString(item)}";
+                return new ActionProposal(id, ActionType.OpenSite, generation, Target: svc == "swiggy" ? "Swiggy" : "Zomato", Url: url);
+            }
+        }
+
+        var foodTe = Regex.Match(lower, @"^(swiggy|zomato|స్విగ్గీ|జొమాటో|జోమాటో)[\u200c\u200d]?(?:లో|lo)\s+(.+?)\s+(?:ఆర్డర్\s*చేయి|ఆర్డర్\s*చెయ్|ఆర్డర్|సెర్చ్\s*చేయి|సెర్చ్\s*చెయ్|వెతుకు|చూడు|order\s*chey[iy]?|search\s*chey[iy]?)$", RegexOptions.IgnoreCase);
+        if (foodTe.Success)
+        {
+            var svcRaw = foodTe.Groups[1].Value.ToLowerInvariant();
+            var item = Unquote(foodTe.Groups[2].Value.Trim());
+            bool isSwiggy = svcRaw is "swiggy" or "స్విగ్గీ";
+            if (!string.IsNullOrWhiteSpace(item))
+            {
+                var url = isSwiggy
+                    ? $"https://www.swiggy.com/search?query={Uri.EscapeDataString(item)}"
+                    : $"https://www.zomato.com/search?q={Uri.EscapeDataString(item)}";
+                return new ActionProposal(id, ActionType.OpenSite, generation, Target: isSwiggy ? "Swiggy" : "Zomato", Url: url);
+            }
         }
 
         // WhatsApp Web safe draft-only trigger (never silently sends!)

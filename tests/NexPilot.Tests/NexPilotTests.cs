@@ -987,4 +987,24 @@ public class NexPilotTests
         Assert.Equal(expectedDetail, actual, ignoreCase: true);
         Assert.Null(ActionDispatcher.ValidateProposal(p));
     }
+
+    [Theory]
+    [InlineData("open swiggy", ActionType.OpenSite, "https://www.swiggy.com")]
+    [InlineData("స్విగ్గీ ఓపెన్ చెయ్", ActionType.OpenSite, "https://www.swiggy.com")]
+    [InlineData("order biryani on swiggy", ActionType.OpenSite, "https://www.swiggy.com/search?query=biryani")]
+    [InlineData("search pizza on zomato", ActionType.OpenSite, "https://www.zomato.com/search?q=pizza")]
+    [InlineData("జొమాటోలో బిర్యానీ ఆర్డర్ చెయ్", ActionType.OpenSite, "https://www.zomato.com/search?q=")]
+    [InlineData("render sports car in blender", ActionType.CreateBlenderScene, "sports car")]
+    [InlineData("blender render sci-fi helmet", ActionType.CreateBlenderScene, "sci-fi helmet")]
+    [InlineData("బ్లెండర్‌లో కారు రెండర్ చెయ్", ActionType.CreateBlenderScene, "కారు")]
+    public void ParsesSwiggyZomatoAndBlenderRenderCommands(string input, ActionType expectedType, string expectedContains)
+    {
+        var p = CommandParser.TryParseLocal(input, 1);
+        Assert.NotNull(p);
+        Assert.Equal(expectedType, p.Type);
+        var actual = expectedType == ActionType.OpenSite ? (p.Url ?? "") : (p.Text ?? "");
+        Assert.Contains(expectedContains, actual, StringComparison.OrdinalIgnoreCase);
+        if (expectedType == ActionType.CreateBlenderScene)
+            Assert.True(p.ClearExisting);
+    }
 }

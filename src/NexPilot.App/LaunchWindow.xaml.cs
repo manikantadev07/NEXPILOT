@@ -22,6 +22,8 @@ public partial class LaunchWindow : Window
     private int _typeIndex;
     private bool _isSignUpMode;
     private bool _passwordVisible;
+    private bool _onboardingPlaying;
+    private bool _onboardingLoaded;
 
     public event Action? StartRequested;
     public event Action<NexPilotSettings>? SettingsUpdated;
@@ -143,6 +145,8 @@ public partial class LaunchWindow : Window
         LoginScreen.Visibility = Visibility.Collapsed;
         StartScreen.Visibility = Visibility.Collapsed;
         InternalSettingsScreen.Visibility = Visibility.Collapsed;
+        OnboardingVideoScreen.Visibility = Visibility.Collapsed;
+        StopOnboardingVideo();
         MoreMenuBtn.Visibility = Visibility.Collapsed;
         MoreMenuDivider.Visibility = Visibility.Collapsed;
 
@@ -157,6 +161,11 @@ public partial class LaunchWindow : Window
                 break;
             case "login":
                 LoginScreen.Visibility = Visibility.Visible;
+                break;
+            case "onboarding":
+                StartScreen.Visibility = Visibility.Visible;
+                OnboardingVideoScreen.Visibility = Visibility.Visible;
+                LoadAndPlayOnboardingVideo();
                 break;
             case "settings":
                 LoadInternalSettingsUi();
@@ -175,8 +184,130 @@ public partial class LaunchWindow : Window
 
     public void OpenInternalSettings() => ShowScreen("settings");
 
+    public void OpenOnboardingForPreview() => ShowScreen("onboarding");
+
     // Kept for verify-launch-ui screenshot compatibility
     public void OpenTutorialsForPreview() => ShowScreen("settings");
+
+    private static string? FindOnboardingVideoPath()
+    {
+        var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        var candidates = new[]
+        {
+            Path.Combine(appData, "NexPilot", "onboarding.mp4"),
+            Path.Combine(AppContext.BaseDirectory, "Assets", "onboarding.mp4"),
+            Path.Combine(AppContext.BaseDirectory, "onboarding.mp4")
+        };
+        return candidates.FirstOrDefault(File.Exists);
+    }
+
+    private void LoadAndPlayOnboardingVideo()
+    {
+        var videoPath = FindOnboardingVideoPath();
+        if (videoPath is not null)
+        {
+            try
+            {
+                OnboardingPlaceholder.Visibility = Visibility.Collapsed;
+                OnboardingMedia.Visibility = Visibility.Visible;
+                OnboardingControlsBar.Visibility = Visibility.Visible;
+                OnboardingMedia.Source = new Uri(videoPath, UriKind.Absolute);
+                OnboardingMedia.Position = TimeSpan.Zero;
+                OnboardingMedia.Play();
+                _onboardingLoaded = true;
+                _onboardingPlaying = true;
+                OnboardingPlayPauseBtn.Content = "Pause";
+                OnboardingStatusText.Text = $"Playing {Path.GetFileName(videoPath)}";
+                return;
+            }
+            catch { }
+        }
+        _onboardingLoaded = false;
+        _onboardingPlaying = false;
+        OnboardingMedia.Visibility = Visibility.Collapsed;
+        OnboardingControlsBar.Visibility = Visibility.Collapsed;
+        OnboardingPlaceholder.Visibility = Visibility.Visible;
+        OnboardingStatusText.Text = "Shown only once for first-time setup";
+    }
+
+    private void StopOnboardingVideo()
+    {
+        try
+        {
+            if (_onboardingLoaded)
+            {
+                OnboardingMedia.Stop();
+                _onboardingPlaying = false;
+            }
+        }
+        catch { }
+    }
+
+    private void OnboardingMedia_MediaEnded(object sender, RoutedEventArgs e)
+    {
+        _onboardingPlaying = false;
+        OnboardingPlayPauseBtn.Content = "Play";
+        OnboardingStatusText.Text = "Video finished — click Paste API Key or Skip & Start.";
+    }
+
+    private void OnboardingMedia_MediaFailed(object sender, ExceptionRoutedEventArgs e)
+    {
+        _onboardingLoaded = false;
+        _onboardingPlaying = false;
+        OnboardingMedia.Visibility = Visibility.Collapsed;
+        OnboardingControlsBar.Visibility = Visibility.Collapsed;
+        OnboardingPlaceholder.Visibility = Visibility.Visible;
+        OnboardingStatusText.Text = "Could not play onboarding.mp4 — showing quick setup steps.";
+    }
+
+    private void OnboardingPlayPause_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_onboardingLoaded) return;
+        if (_onboardingPlaying)
+        {
+            OnboardingMedia.Pause();
+            _onboardingPlaying = false;
+            OnboardingPlayPauseBtn.Content = "Play";
+        }
+        else
+        {
+            OnboardingMedia.Play();
+            _onboardingPlaying = true;
+            OnboardingPlayPauseBtn.Content = "Pause";
+        }
+    }
+
+    private void OnboardingReplay_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_onboardingLoaded) return;
+        OnboardingMedia.Position = TimeSpan.Zero;
+        OnboardingMedia.Play();
+        _onboardingPlaying = true;
+        OnboardingPlayPauseBtn.Content = "Pause";
+    }
+
+    private void OnboardingMute_Click(object sender, RoutedEventArgs e)
+    {
+        OnboardingMedia.IsMuted = !OnboardingMedia.IsMuted;
+        OnboardingMuteBtn.Content = OnboardingMedia.IsMuted ? "Unmute" : "Mute";
+    }
+
+    private void OnboardingPasteKey_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.HasCompletedFirstTutorial = true;
+        SettingsUpdated?.Invoke(_settings);
+        ShowScreen("settings");
+        Dispatcher.BeginInvoke(() => QuickApiKeyBox.Focus());
+    }
+
+    private void OnboardingSkipStart_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.HasCompletedFirstTutorial = true;
+        SettingsUpdated?.Invoke(_settings);
+        StopOnboardingVideo();
+        Hide();
+        StartRequested?.Invoke();
+    }
 
     private void LoadInternalSettingsUi()
     {
@@ -373,6 +504,11 @@ public partial class LaunchWindow : Window
 
     private void StartNexPilot_Click(object sender, RoutedEventArgs e)
     {
+        if (!_settings.HasCompletedFirstTutorial)
+        {
+            ShowScreen("onboarding");
+            return;
+        }
         Hide();
         StartRequested?.Invoke();
     }
