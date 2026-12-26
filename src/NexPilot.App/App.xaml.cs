@@ -22,6 +22,7 @@ public partial class App : System.Windows.Application
     private AudioService _audio = null!;
     private OfflineSpeechService _speech = null!;
     private OverlayWindow _overlay = null!;
+    private LaunchWindow? _launchWindow;
     private CueWindow _cue = null!;
     private AssistantController _controller = null!;
     private SettingsWindow? _settingsWindow;
@@ -35,6 +36,12 @@ public partial class App : System.Windows.Application
         if (e.Args.Length == 2 && e.Args[0] == "--verify-render")
         {
             VerifyRenderStates(e.Args[1]);
+            Shutdown(0);
+            return;
+        }
+        if (e.Args.Length == 2 && e.Args[0] == "--verify-launch-ui")
+        {
+            VerifyLaunchUi(e.Args[1]);
             Shutdown(0);
             return;
         }
@@ -84,16 +91,25 @@ public partial class App : System.Windows.Application
         _overlay.CancelDraftClicked += () => _controller.Dispatcher.InvalidatePendingDraft("Email draft cancelled");
 
         SetupTrayIcon();
-        _overlay.Show();
         RegisterHotkeys();
-
-        // Friendly non-blocking voice greeting on launch (persistent pre-warmed offline Windows TTS)
         _speech.WarmUpAsync();
-        _speech.Speak("Hi, tell me what do you want.");
 
-        // Explicit opt-in only: listen on launch ONLY if user enabled it in Settings.
-        if (_settings.ListenOnLaunch)
-            _ = _controller.ToggleVoiceAsync();
+        // New V15 flow: Splash -> Sign In -> glowing Start ring -> click Start launches floating Orb + mini input/mic!
+        _launchWindow = new LaunchWindow(_settings, _creds, autoAdvanceSplash: true);
+        _launchWindow.StartRequested += () =>
+        {
+            _overlay.Show();
+            _speech.Speak("Hi, tell me what do you want.");
+            if (_settings.ListenOnLaunch)
+                _ = _controller.ToggleVoiceAsync();
+        };
+        _launchWindow.SettingsRequested += () => OpenSettings(false);
+        _launchWindow.SettingsUpdated += updated =>
+        {
+            _settings = updated;
+            _settingsStore.Save(_settings);
+        };
+        _launchWindow.Show();
     }
 
     private static void SpeakGreetingOffline(string text)
@@ -120,6 +136,7 @@ public partial class App : System.Windows.Application
             : System.Drawing.SystemIcons.Application;
 
         var menu = new System.Windows.Forms.ContextMenuStrip();
+        menu.Items.Add("Show Start Screen", null, (_, _) => Dispatcher.Invoke(() => { _launchWindow?.ShowScreen("start"); _launchWindow?.Show(); _launchWindow?.Activate(); }));
         menu.Items.Add("Show NexPilot", null, (_, _) => Dispatcher.Invoke(() => _overlay.ShowAndFocusInput()));
         menu.Items.Add("Settings", null, (_, _) => Dispatcher.Invoke(() => OpenSettings(false)));
         menu.Items.Add("Setup & Diagnostics", null, (_, _) => Dispatcher.Invoke(() => OpenSettings(true)));
@@ -248,6 +265,64 @@ public partial class App : System.Windows.Application
         sw.UpdateLayout();
         SaveWindowPng(sw, "04-Settings-rendered.png");
         sw.Close();
+    }
+
+    private static void VerifyLaunchUi(string outDir)
+    {
+        Directory.CreateDirectory(outDir);
+        void SaveWin(Window w, string file, bool darkBg)
+        {
+            w.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Render);
+            int width = Math.Max(1, (int)Math.Ceiling(w.ActualWidth));
+            int height = Math.Max(1, (int)Math.Ceiling(w.ActualHeight));
+            var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap(width, height, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+            var dv = new System.Windows.Media.DrawingVisual();
+            using (var dc = dv.RenderOpen())
+            {
+                dc.DrawRectangle(
+                    new System.Windows.Media.SolidColorBrush(darkBg
+                        ? System.Windows.Media.Color.FromRgb(7, 10, 16)
+                        : System.Windows.Media.Color.FromRgb(18, 28, 42)),
+                    null,
+                    new Rect(0, 0, width, height));
+                dc.DrawRectangle(
+                    new System.Windows.Media.VisualBrush(w)
+                    {
+                        Stretch = System.Windows.Media.Stretch.None,
+                        AlignmentX = System.Windows.Media.AlignmentX.Left,
+                        AlignmentY = System.Windows.Media.AlignmentY.Top
+                    },
+                    null,
+                    new Rect(0, 0, width, height));
+            }
+            rtb.Render(dv);
+            var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+            enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(rtb));
+            using var fs = File.Create(Path.Combine(outDir, file));
+            enc.Save(fs);
+        }
+
+        var lw = new LaunchWindow(new NexPilotSettings(), new WindowsCredentialStore(), autoAdvanceSplash: false);
+        lw.Show();
+        lw.ShowScreen("splash");
+        lw.UpdateLayout();
+        SaveWin(lw, "01-Splash.png", true);
+
+        lw.ShowScreen("login");
+        lw.UpdateLayout();
+        SaveWin(lw, "02-Login.png", true);
+
+        lw.ShowScreen("start");
+        lw.UpdateLayout();
+        SaveWin(lw, "03-Start.png", true);
+        lw.Close();
+
+        var ov = new OverlayWindow();
+        ov.Show();
+        ov.SetState(AssistantState.Ready, "");
+        ov.UpdateLayout();
+        SaveWin(ov, "04-Overlay-Compact.png", false);
+        ov.Close();
     }
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)

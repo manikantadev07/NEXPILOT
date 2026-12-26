@@ -1,6 +1,6 @@
 {
   "appName": "NexPilot",
-  "version": "14.0.0",
+  "version": "15.0.0",
   "liveModel": "gemini-live-1",
   "textModel": "gemini-helium",
   "proxyUrl": "https://nexpilot-proxy.vercel.app",

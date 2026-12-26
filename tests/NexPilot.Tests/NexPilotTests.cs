@@ -753,6 +753,18 @@ public class NexPilotTests
         }
     }
 
+    [Theory]
+    [InlineData("AIzaSy" + "12345678901234567890123", "gemini")]
+    [InlineData("gsk_" + "12345678901234567890123", "groq")]
+    [InlineData("sk-or-" + "v1-123456789012345678", "openrouter")]
+    [InlineData("sk-ant-" + "api03-12345678901234", "anthropic")]
+    [InlineData("sk-" + "proj-123456789012345678", "openai")]
+    [InlineData("short", null)]
+    public void DetectsProviderFromApiKeyPrefix(string key, string? expected)
+    {
+        Assert.Equal(expected, AiProviderCatalog.DetectProviderIdFromKey(key));
+    }
+
     [Fact]
     public void PrivacyRedactorMasksKeysCardsPhonesAndPasswords()
     {

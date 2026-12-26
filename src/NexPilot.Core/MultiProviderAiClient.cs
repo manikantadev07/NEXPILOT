@@ -145,6 +145,22 @@ public static class AiProviderCatalog
     }
 
     public static AiProviderProfile GetOrDefault(string? id) => Find(id) ?? All[0];
+
+    /// <summary>
+    /// Automatically detects provider ID from common API key prefixes so users never have to type a model name.
+    /// Returns null if the prefix is unknown or ambiguous.
+    /// </summary>
+    public static string? DetectProviderIdFromKey(string? apiKey)
+    {
+        var k = apiKey?.Trim() ?? "";
+        if (k.Length < 8) return null;
+        if (k.StartsWith("AIza", StringComparison.Ordinal)) return "gemini";
+        if (k.StartsWith("gsk_", StringComparison.Ordinal)) return "groq";
+        if (k.StartsWith("sk-or-", StringComparison.Ordinal)) return "openrouter";
+        if (k.StartsWith("sk-ant-", StringComparison.Ordinal)) return "anthropic";
+        if (k.StartsWith("sk-", StringComparison.Ordinal)) return "openai";
+        return null;
+    }
 }
 
 /// <summary>

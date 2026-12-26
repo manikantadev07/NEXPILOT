@@ -9,7 +9,7 @@
     <AssemblyName>NexPilot</AssemblyName>
     <RootNamespace>NexPilot.App</RootNamespace>
     <ApplicationIcon>Assets\nexpilot.ico</ApplicationIcon>
-    <Version>14.0.0</Version>
+    <Version>15.0.0</Version>
     <Product>NexPilot</Product>
     <Company>NexPilot</Company>
     <Description>NexPilot Windows Voice Assistant</Description>

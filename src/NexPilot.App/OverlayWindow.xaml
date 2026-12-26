@@ -28,20 +28,18 @@
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <!-- ── Cloudy white-to-azure Orb (72×72 @ top=21, Orb-ONLY floating UI with breathing/listening animation) ── -->
-        <Grid Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" Width="136" Height="136" Margin="-32">
-            <!-- Two delicate cyan listening rings (02-Listening.png) -->
-            <Ellipse x:Name="OuterRing" Width="116" Height="116" Stroke="#6638BDF8" StrokeThickness="1.6"
-                     Fill="#1438BDF8" Opacity="0" RenderTransformOrigin="0.5,0.5" IsHitTestVisible="False">
-                <Ellipse.RenderTransform><ScaleTransform x:Name="OuterRingScale" ScaleX="0.88" ScaleY="0.88"/></Ellipse.RenderTransform>
+        <!-- ── Exact cloudy white-to-azure Orb (NO outer wave rings — only smooth breathing pulse!) ── -->
+        <Grid Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" Width="96" Height="96" Margin="-12">
+            <!-- Wave rings permanently hidden per user request -->
+            <Ellipse x:Name="OuterRing" Width="1" Height="1" Visibility="Collapsed" Opacity="0" IsHitTestVisible="False">
+                <Ellipse.RenderTransform><ScaleTransform x:Name="OuterRingScale" ScaleX="1" ScaleY="1"/></Ellipse.RenderTransform>
             </Ellipse>
-            <Ellipse x:Name="InnerRing" Width="96" Height="96" Stroke="#AA38BDF8" StrokeThickness="1.8"
-                     Fill="#1E7DD3FC" Opacity="0" RenderTransformOrigin="0.5,0.5" IsHitTestVisible="False">
-                <Ellipse.RenderTransform><ScaleTransform x:Name="InnerRingScale" ScaleX="0.90" ScaleY="0.90"/></Ellipse.RenderTransform>
+            <Ellipse x:Name="InnerRing" Width="1" Height="1" Visibility="Collapsed" Opacity="0" IsHitTestVisible="False">
+                <Ellipse.RenderTransform><ScaleTransform x:Name="InnerRingScale" ScaleX="1" ScaleY="1"/></Ellipse.RenderTransform>
             </Ellipse>
 
             <!-- Actual Orb Button (left-click: toggle listening, right-click: menu) -->
-            <Button x:Name="OrbButton" Width="72" Height="72" Cursor="Hand" Click="OrbButton_Click"
+            <Button x:Name="OrbButton" Width="68" Height="68" Cursor="Hand" Click="OrbButton_Click"
                     RenderTransformOrigin="0.5,0.5"
                     Background="Transparent" BorderThickness="0" ToolTip="NexPilot (Click to listen, Right-click for menu)">
                 <Button.RenderTransform>
@@ -58,55 +56,41 @@
                 </Button.ContextMenu>
                 <Button.Template>
                     <ControlTemplate TargetType="Button">
-                        <Grid Width="72" Height="72" Effect="{StaticResource OrbShadow}">
+                        <Grid Width="68" Height="68" Effect="{StaticResource OrbShadow}">
                             <Image Source="pack://application:,,,/Assets/nexpilot-orb.png"
                                    RenderOptions.BitmapScalingMode="HighQuality"
                                    Stretch="Uniform"/>
-                            <!-- Subtle state ring tint (coral on error, blue while working) -->
-                            <Ellipse x:Name="OrbAccentRing" Stroke="Transparent" StrokeThickness="2.5" Margin="1"/>
+                            <Ellipse x:Name="OrbAccentRing" Stroke="Transparent" StrokeThickness="2" Margin="1"/>
                         </Grid>
                     </ControlTemplate>
                 </Button.Template>
             </Button>
         </Grid>
 
-        <!-- ── On-demand panels (ALL collapsed by default for clean Orb-only voice assistant!) ── -->
+        <!-- ── Compact Skydive-style mini input + mic bar directly below Orb ── -->
         <StackPanel Grid.Row="3" HorizontalAlignment="Center">
 
-            <!-- Optional typing bar (ONLY shown when user clicks Right-click Orb -> Type command) -->
-            <Border x:Name="ReadyBar" Width="708" Height="70" Margin="0,4,0,0"
-                    CornerRadius="35"
-                    Background="#E8F8FAFC"
-                    BorderBrush="#CCFFFFFF" BorderThickness="1.2"
+            <Border x:Name="ReadyBar" Width="288" Height="42" Margin="0,2,0,0"
+                    CornerRadius="21"
+                    Background="#E00D141F"
+                    BorderBrush="#334155" BorderThickness="1"
                     Effect="{StaticResource CapsuleShadow}"
-                    Visibility="Collapsed">
-                <Grid Margin="26,0,22,0">
+                    Visibility="Visible">
+                <Grid Margin="16,0,6,0">
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
 
-                    <!-- NexPilot brand -->
-                    <TextBlock Grid.Column="0" Text="NexPilot"
-                               FontSize="20" FontWeight="SemiBold" Foreground="#111827"
-                               VerticalAlignment="Center" Margin="0,0,16,0"/>
-
-                    <!-- Thin vertical separator -->
-                    <Border Grid.Column="1" Width="1.2" Height="26" Background="#B8C0CC"
-                            VerticalAlignment="Center" Margin="0,0,16,0"/>
-
-                    <!-- Ask anything input + blue caret -->
-                    <Grid Grid.Column="2" VerticalAlignment="Center">
-                        <TextBlock x:Name="PlaceholderText" Text="Ask anything"
-                                   FontSize="20" FontWeight="Normal" Foreground="#64748B"
+                    <!-- Minimal compact input -->
+                    <Grid Grid.Column="0" VerticalAlignment="Center">
+                        <TextBlock x:Name="PlaceholderText" Text="Ask anything..."
+                                   FontSize="13" FontWeight="Normal" Foreground="#7C8EA6"
                                    IsHitTestVisible="False" VerticalAlignment="Center"/>
                         <TextBox x:Name="CommandBox"
                                  Background="Transparent" BorderThickness="0"
-                                 FontSize="20" Foreground="#0F172A"
-                                 CaretBrush="#0A66FF"
+                                 FontSize="13" Foreground="#F1F5F9"
+                                 CaretBrush="#38BDF8"
                                  VerticalContentAlignment="Center"
                                  GotFocus="CommandBox_GotFocus"
                                  LostFocus="CommandBox_LostFocus"
@@ -114,44 +98,24 @@
                                  KeyDown="CommandBox_KeyDown"/>
                     </Grid>
 
-                    <!-- Black outline Mic icon -->
-                    <Button x:Name="MicButton" Grid.Column="3" Width="40" Height="40" Margin="8,0,4,0"
-                            Background="Transparent" BorderThickness="0" Cursor="Hand"
+                    <!-- Compact Mic button right beside the input -->
+                    <Button x:Name="MicButton" Grid.Column="1" Width="32" Height="32"
+                            Background="#162235" BorderBrush="#2D405C" BorderThickness="1" Cursor="Hand"
                             Click="MicButton_Click" ToolTip="Speak (Ctrl+Alt+Space)">
                         <Button.Template>
                             <ControlTemplate TargetType="Button">
-                                <Border x:Name="Bg" CornerRadius="20" Background="Transparent">
-                                    <Canvas Width="22" Height="24" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                        <Rectangle Canvas.Left="7" Canvas.Top="1" Width="8" Height="13" RadiusX="4" RadiusY="4"
-                                                   Stroke="#111827" StrokeThickness="1.75" Fill="Transparent"/>
-                                        <Path Data="M4,11 A7,7 0 0 0 18,11" Stroke="#111827" StrokeThickness="1.75" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
-                                        <Line X1="11" Y1="18" X2="11" Y2="22" Stroke="#111827" StrokeThickness="1.75" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
-                                        <Line X1="7.5" Y1="22" X2="14.5" Y2="22" Stroke="#111827" StrokeThickness="1.75" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                <Border x:Name="Bg" CornerRadius="16" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
+                                    <Canvas Width="16" Height="18" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                        <Rectangle Canvas.Left="5" Canvas.Top="1" Width="6" Height="9" RadiusX="3" RadiusY="3"
+                                                   Stroke="#7DD3FC" StrokeThickness="1.5" Fill="Transparent"/>
+                                        <Path Data="M3,8 A5,5 0 0 0 13,8" Stroke="#7DD3FC" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                        <Line X1="8" Y1="13" X2="8" Y2="16" Stroke="#7DD3FC" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                        <Line X1="5.5" Y1="16" X2="10.5" Y2="16" Stroke="#7DD3FC" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
                                     </Canvas>
                                 </Border>
                                 <ControlTemplate.Triggers>
                                     <Trigger Property="IsMouseOver" Value="True">
-                                        <Setter TargetName="Bg" Property="Background" Value="#14000000"/>
-                                    </Trigger>
-                                </ControlTemplate.Triggers>
-                            </ControlTemplate>
-                        </Button.Template>
-                    </Button>
-
-                    <!-- Black outline X icon (cancels active work & hides overlay) -->
-                    <Button x:Name="CloseButton" Grid.Column="4" Width="40" Height="40"
-                            Background="Transparent" BorderThickness="0" Cursor="Hand"
-                            Click="CloseButton_Click" ToolTip="Hide NexPilot (Esc)">
-                        <Button.Template>
-                            <ControlTemplate TargetType="Button">
-                                <Border x:Name="Bg" CornerRadius="20" Background="Transparent">
-                                    <Path Data="M6,6 L18,18 M18,6 L6,18" Width="24" Height="24"
-                                          Stroke="#111827" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                                          Stretch="None" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                </Border>
-                                <ControlTemplate.Triggers>
-                                    <Trigger Property="IsMouseOver" Value="True">
-                                        <Setter TargetName="Bg" Property="Background" Value="#14000000"/>
+                                        <Setter TargetName="Bg" Property="Background" Value="#1E3A5F"/>
                                     </Trigger>
                                 </ControlTemplate.Triggers>
                             </ControlTemplate>
