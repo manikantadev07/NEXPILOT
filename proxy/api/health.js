@@ -7,7 +7,7 @@ export async function GET() {
   return jsonResponse({
     ok: true,
     service: "nexpilot-proxy",
-    version: "14.0.0",
+    version: "16.0.0",
     configuredCount,
     proxyAuthToken: Boolean(process.env.NEXPILOT_PROXY_TOKEN?.trim()),
     configured

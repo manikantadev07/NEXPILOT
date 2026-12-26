@@ -18,12 +18,36 @@ public sealed record VisionTargetResult(
 
 public sealed class GeminiClient : IDisposable
 {
-    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(25) };
+    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(14) };
+    private DateTimeOffset _proxyCooldownUntilUtc = DateTimeOffset.MinValue;
+
+    public bool IsProxyInCooldown => DateTimeOffset.UtcNow < _proxyCooldownUntilUtc;
 
     public void Dispose() => _http.Dispose();
 
     public static bool IsValidProxyUrl(string? url) =>
         Uri.TryCreate(url?.Trim(), UriKind.Absolute, out var u) && u.Scheme == Uri.UriSchemeHttps && string.IsNullOrEmpty(u.UserInfo);
+
+    public static bool ShouldRetryWithoutThinking(int statusCode, string? errorMessage) =>
+        statusCode == 400 && !string.IsNullOrWhiteSpace(errorMessage) &&
+        (errorMessage.Contains("thinking", StringComparison.OrdinalIgnoreCase) ||
+         errorMessage.Contains("unknown name", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Pre-warms DNS, TLS keep-alive, and Vercel serverless isolate on startup so the first user command is instant.
+    /// </summary>
+    public async Task WarmUpProxyAsync(string? proxyUrl, CancellationToken ct = default)
+    {
+        if (!IsValidProxyUrl(proxyUrl)) return;
+        try
+        {
+            using var warmCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            warmCts.CancelAfter(TimeSpan.FromSeconds(5));
+            using var resp = await _http.GetAsync($"{proxyUrl!.Trim().TrimEnd('/')}/api/health", warmCts.Token);
+            if (resp.IsSuccessStatusCode) _proxyCooldownUntilUtc = DateTimeOffset.MinValue;
+        }
+        catch { }
+    }
 
     public async Task<GeminiTextResult> TestProxyHealthAsync(string proxyUrl, string proxyToken, CancellationToken ct = default)
     {
@@ -57,6 +81,8 @@ public sealed class GeminiClient : IDisposable
     {
         if (!IsValidProxyUrl(proxyUrl) || string.IsNullOrWhiteSpace(proxyToken))
             return new GeminiTextResult(false, "", "Proxy configuration is missing.");
+        if (IsProxyInCooldown)
+            return new GeminiTextResult(false, "", "Cloud AI is temporarily busy. Please try again in a moment.", 503);
         try
         {
             var baseUrl = proxyUrl.Trim().TrimEnd('/');
@@ -68,13 +94,24 @@ public sealed class GeminiClient : IDisposable
             using var resp = await _http.SendAsync(req, ct);
             var body = await resp.Content.ReadAsStringAsync(ct);
             if (!resp.IsSuccessStatusCode)
+            {
+                if ((int)resp.StatusCode is 429 or 502 or 503 or 504)
+                    _proxyCooldownUntilUtc = DateTimeOffset.UtcNow.AddSeconds(10);
                 return new GeminiTextResult(false, "", ExtractApiError(body) ?? $"HTTP {(int)resp.StatusCode}", (int)resp.StatusCode);
+            }
+            _proxyCooldownUntilUtc = DateTimeOffset.MinValue;
             using var doc = JsonDocument.Parse(body);
             var txt = doc.RootElement.TryGetProperty("text", out var t) ? t.GetString() ?? "" : "";
             return new GeminiTextResult(true, txt, HttpStatus: (int)resp.StatusCode);
         }
+        catch (TaskCanceledException)
+        {
+            _proxyCooldownUntilUtc = DateTimeOffset.UtcNow.AddSeconds(8);
+            return new GeminiTextResult(false, "", "Cloud AI took too long. Please try again.");
+        }
         catch (Exception ex)
         {
+            _proxyCooldownUntilUtc = DateTimeOffset.UtcNow.AddSeconds(8);
             return new GeminiTextResult(false, "", ex.Message);
         }
     }
@@ -214,43 +251,63 @@ public sealed class GeminiClient : IDisposable
             return new GeminiTextResult(false, "", "Gemini API key is not configured.");
 
         var url = $"https://generativelanguage.googleapis.com/v1beta/models/{Uri.EscapeDataString(model)}:generateContent?key={Uri.EscapeDataString(apiKey.Trim())}";
-        var genConfig = new Dictionary<string, object>
+        string BuildPayloadJson(bool disableThinking)
         {
-            ["maxOutputTokens"] = maxOutputTokens,
-            ["temperature"] = responseMimeType == "application/json" ? 0.0 : 0.2
-        };
-        if (!string.IsNullOrWhiteSpace(responseMimeType))
-            genConfig["responseMimeType"] = responseMimeType;
-        if (responseSchema is not null)
-            genConfig["responseSchema"] = responseSchema;
-
-        var payload = new Dictionary<string, object>
-        {
-            ["contents"] = new[]
+            var genConfig = new Dictionary<string, object>
             {
-                new { role = "user", parts = new[] { new { text = userPrompt } } }
-            },
-            ["generationConfig"] = genConfig
-        };
-        if (!string.IsNullOrWhiteSpace(systemInstruction))
-        {
-            payload["system_instruction"] = new { parts = new[] { new { text = systemInstruction } } };
+                ["maxOutputTokens"] = maxOutputTokens,
+                ["temperature"] = responseMimeType == "application/json" ? 0.0 : 0.2
+            };
+            if (disableThinking)
+                genConfig["thinkingConfig"] = new { thinkingBudget = 0 };
+            if (!string.IsNullOrWhiteSpace(responseMimeType))
+                genConfig["responseMimeType"] = responseMimeType;
+            if (responseSchema is not null)
+                genConfig["responseSchema"] = responseSchema;
+
+            var p = new Dictionary<string, object>
+            {
+                ["contents"] = new[]
+                {
+                    new { role = "user", parts = new[] { new { text = userPrompt } } }
+                },
+                ["generationConfig"] = genConfig
+            };
+            if (!string.IsNullOrWhiteSpace(systemInstruction))
+                p["system_instruction"] = new { parts = new[] { new { text = systemInstruction } } };
+            return JsonSerializer.Serialize(p);
         }
 
         try
         {
-            using var content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
+            using var content = new StringContent(BuildPayloadJson(disableThinking: true), Encoding.UTF8, "application/json");
             using var resp = await _http.PostAsync(url, content, ct);
             var body = await resp.Content.ReadAsStringAsync(ct);
-            if (!resp.IsSuccessStatusCode)
+            HttpResponseMessage finalResp = resp;
+            if (!resp.IsSuccessStatusCode && ShouldRetryWithoutThinking((int)resp.StatusCode, ExtractApiError(body)))
             {
-                var safeErr = ExtractApiError(body) ?? $"HTTP {(int)resp.StatusCode} {resp.ReasonPhrase}";
-                return new GeminiTextResult(false, "", safeErr, (int)resp.StatusCode);
+                using var retryContent = new StringContent(BuildPayloadJson(disableThinking: false), Encoding.UTF8, "application/json");
+                using var retryResp = await _http.PostAsync(url, retryContent, ct);
+                body = await retryResp.Content.ReadAsStringAsync(ct);
+                if (!retryResp.IsSuccessStatusCode)
+                {
+                    var retryErr = ExtractApiError(body) ?? $"HTTP {(int)retryResp.StatusCode} {retryResp.ReasonPhrase}";
+                    return new GeminiTextResult(false, "", retryErr, (int)retryResp.StatusCode);
+                }
+                var retryText = ExtractCandidateText(body);
+                if (string.IsNullOrWhiteSpace(retryText))
+                    return new GeminiTextResult(false, "", "Gemini returned an empty response.", (int)retryResp.StatusCode);
+                return new GeminiTextResult(true, retryText, HttpStatus: (int)retryResp.StatusCode);
+            }
+            if (!finalResp.IsSuccessStatusCode)
+            {
+                var safeErr = ExtractApiError(body) ?? $"HTTP {(int)finalResp.StatusCode} {finalResp.ReasonPhrase}";
+                return new GeminiTextResult(false, "", safeErr, (int)finalResp.StatusCode);
             }
             var text = ExtractCandidateText(body);
             if (string.IsNullOrWhiteSpace(text))
-                return new GeminiTextResult(false, "", "Gemini returned an empty response.", (int)resp.StatusCode);
-            return new GeminiTextResult(true, text, HttpStatus: (int)resp.StatusCode);
+                return new GeminiTextResult(false, "", "Gemini returned an empty response.", (int)finalResp.StatusCode);
+            return new GeminiTextResult(true, text, HttpStatus: (int)finalResp.StatusCode);
         }
         catch (TaskCanceledException)
         {
@@ -279,7 +336,7 @@ public sealed class GeminiClient : IDisposable
 
         var sys = """
             You draft emails for the NexPilot Windows assistant. Return ONLY valid JSON with keys "to", "subject", "body".
-            If the user speaks in Telugu and asks for an English email, write clean natural English in subject and body.
+            Translate cleanly to whichever target language the user asks (e.g., Telugu to English, Hindi, Tamil, Kannada, Malayalam, etc.) in subject and body.
             If the user dictates a spoken email address (e.g. "v krishna 9299 at gmail dot com" or "v krishna 9299 gmail"), normalize it into the exact address in "to" ONLY if unambiguous; if uncertain or missing and not in the address book, leave "to" empty "". Never invent unrelated addresses.
             """;
         var emailSchema = new
@@ -367,38 +424,57 @@ public sealed class GeminiClient : IDisposable
             },
             required = new[] { "found", "x", "y", "label", "isHighRisk" }
         };
-        var payload = new Dictionary<string, object>
+        string BuildVisionJson(bool disableThinking)
         {
-            ["system_instruction"] = new { parts = new[] { new { text = sys } } },
-            ["contents"] = new[]
+            var gc = new Dictionary<string, object>
             {
-                new
-                {
-                    role = "user",
-                    parts = new object[]
-                    {
-                        new { text = $"Locate: {targetDescription}" },
-                        new { inlineData = new { mimeType = "image/jpeg", data = Convert.ToBase64String(jpegBytes) } }
-                    }
-                }
-            },
-            ["generationConfig"] = new Dictionary<string, object>
-            {
-                ["maxOutputTokens"] = 1024,
+                ["maxOutputTokens"] = 320,
                 ["temperature"] = 0.0,
                 ["responseMimeType"] = "application/json",
                 ["responseSchema"] = schema
-            }
-        };
+            };
+            if (disableThinking)
+                gc["thinkingConfig"] = new { thinkingBudget = 0 };
+            var p = new Dictionary<string, object>
+            {
+                ["system_instruction"] = new { parts = new[] { new { text = sys } } },
+                ["contents"] = new[]
+                {
+                    new
+                    {
+                        role = "user",
+                        parts = new object[]
+                        {
+                            new { text = $"Locate: {targetDescription}" },
+                            new { inlineData = new { mimeType = "image/jpeg", data = Convert.ToBase64String(jpegBytes) } }
+                        }
+                    }
+                },
+                ["generationConfig"] = gc
+            };
+            return JsonSerializer.Serialize(p);
+        }
 
         try
         {
-            using var content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
+            using var content = new StringContent(BuildVisionJson(disableThinking: true), Encoding.UTF8, "application/json");
             using var resp = await _http.PostAsync(url, content, ct);
             var body = await resp.Content.ReadAsStringAsync(ct);
-            if (!resp.IsSuccessStatusCode)
+            bool ok = resp.IsSuccessStatusCode;
+            int code = (int)resp.StatusCode;
+            string reason = resp.ReasonPhrase ?? "";
+            if (!ok && ShouldRetryWithoutThinking(code, ExtractApiError(body)))
             {
-                var safeErr = ExtractApiError(body) ?? $"HTTP {(int)resp.StatusCode} {resp.ReasonPhrase}";
+                using var retryContent = new StringContent(BuildVisionJson(disableThinking: false), Encoding.UTF8, "application/json");
+                using var retryResp = await _http.PostAsync(url, retryContent, ct);
+                body = await retryResp.Content.ReadAsStringAsync(ct);
+                ok = retryResp.IsSuccessStatusCode;
+                code = (int)retryResp.StatusCode;
+                reason = retryResp.ReasonPhrase ?? "";
+            }
+            if (!ok)
+            {
+                var safeErr = ExtractApiError(body) ?? $"HTTP {code} {reason}";
                 return new VisionTargetResult(false, false, 0, 0, "", false, safeErr);
             }
             var rawText = ExtractCandidateText(body);
@@ -484,6 +560,7 @@ public sealed class GeminiClient : IDisposable
 /// </summary>
 public sealed class GeminiLiveSession : IAsyncDisposable
 {
+    private static readonly HttpClient SharedTokenHttp = new() { Timeout = TimeSpan.FromSeconds(8) };
     private ClientWebSocket? _ws;
     private CancellationTokenSource? _cts;
     private Task? _recvTask;
@@ -525,11 +602,10 @@ public sealed class GeminiLiveSession : IAsyncDisposable
         string targetModel = model;
         try
         {
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
             var baseUrl = proxyUrl.Trim().TrimEnd('/');
             using var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/token");
             req.Headers.Add("x-nexpilot-token", proxyToken.Trim());
-            using var resp = await http.SendAsync(req, ct);
+            using var resp = await SharedTokenHttp.SendAsync(req, ct);
             var body = await resp.Content.ReadAsStringAsync(ct);
             if (!resp.IsSuccessStatusCode)
                 return (false, $"Proxy auth HTTP {(int)resp.StatusCode}: {body}");

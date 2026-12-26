@@ -19,9 +19,12 @@ export async function POST(request) {
   const useGoogleSearch = process.env.GOOGLE_SEARCH_GROUNDING === "true" && !webContext;
 
   const res = await runSilentFailover({
-    systemPrompt: "Reply concisely in the user's single language (Telugu, English, Hindi, Tamil, Kannada, Malayalam, etc.) in plain spoken sentences.",
+    systemPrompt: "Reply in 1-2 short natural spoken sentences in the user's single language (Telugu, English, Hindi, Tamil, Kannada, Malayalam, etc.). No filler.",
     userPrompt: prompt + webContext,
-    maxTokens: 512,
+    maxTokens: 280,
+    timeoutMs: 6000,
+    fastMode: true,
+    cacheable: !webContext && !useGoogleSearch,
     enableGoogleSearch: useGoogleSearch
   });
 

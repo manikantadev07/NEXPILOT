@@ -141,10 +141,13 @@
                 </StackPanel>
             </Grid>
 
-            <!-- ═══ SCREEN 1: SPLASH (Exact match to Image 1) ═══ -->
+            <!-- ═══ SCREEN 1: SPLASH (Bouncing Orb + Letter-by-letter reveal + sound!) ═══ -->
             <Grid x:Name="SplashScreen" Visibility="Visible">
                 <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                     <Grid Width="210" Height="210" HorizontalAlignment="Center">
+                        <Grid.RenderTransform>
+                            <TranslateTransform x:Name="SplashOrbTranslate" Y="0"/>
+                        </Grid.RenderTransform>
                         <Ellipse Width="250" Height="250" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="-20">
                             <Ellipse.Fill>
                                 <RadialGradientBrush>
@@ -159,10 +162,10 @@
                                RenderOptions.BitmapScalingMode="HighQuality"
                                HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Grid>
-                    <TextBlock Text="NexPilot" FontSize="44" FontWeight="Bold" Foreground="#F8FAFC"
-                               HorizontalAlignment="Center" Margin="0,20,0,2"/>
-                    <TextBlock Text="D E S K T O P" FontSize="15" FontWeight="Medium" Foreground="#4A9CFF"
-                               HorizontalAlignment="Center"/>
+                    <TextBlock x:Name="SplashTitleText" Text="NexPilot" FontSize="44" FontWeight="Bold" Foreground="#F8FAFC"
+                               HorizontalAlignment="Center" Margin="0,20,0,2" MinHeight="58"/>
+                    <TextBlock x:Name="SplashSubtitleText" Text="D E S K T O P" FontSize="15" FontWeight="Medium" Foreground="#4A9CFF"
+                               HorizontalAlignment="Center" MinHeight="22"/>
                 </StackPanel>
             </Grid>
 
@@ -260,17 +263,13 @@
                                     Content="Sign up" FontSize="11.5" FontWeight="SemiBold" Foreground="#F8FAFC"
                                     Cursor="Hand" Click="ToggleAuthMode_Click"/>
                         </StackPanel>
-
-                        <Button Background="Transparent" BorderThickness="0" Margin="0,10,0,0"
-                                Content="Continue with Vercel Proxy / Local →" FontSize="11" Foreground="#4A9CFF"
-                                Cursor="Hand" HorizontalAlignment="Center" Click="SkipToStart_Click"/>
                     </StackPanel>
                 </Border>
             </Grid>
 
             <!-- ═══ SCREEN 3: GLOWING START RING (Exact match to Image 3) ═══ -->
             <Grid x:Name="StartScreen" Visibility="Collapsed">
-                <Button Width="326" Height="326" Background="Transparent" BorderThickness="0"
+                <Button x:Name="StartRingBtn" Width="326" Height="326" Background="Transparent" BorderThickness="0"
                         Cursor="Hand" Click="StartNexPilot_Click" HorizontalAlignment="Center" VerticalAlignment="Center">
                     <Button.Template>
                         <ControlTemplate TargetType="Button">
@@ -324,32 +323,106 @@
                     </Button.Template>
                 </Button>
 
-                <!-- Quick Custom API Auto-Detect Popup (opens via '...' button top right) -->
-                <Border x:Name="QuickApiPanel" Visibility="Collapsed" Width="340"
+                <!-- Mandatory First-Run Coach Banner (shows ONLY until user opens Tutorials & clicks #1!) -->
+                <Border x:Name="TutorialCoachBanner" Visibility="Collapsed"
+                        HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,34"
+                        CornerRadius="20" Background="#E6101B2D" BorderBrush="#38BDF8" BorderThickness="1.2"
+                        Padding="18,9" Panel.ZIndex="25">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock x:Name="TutorialCoachText" Text="First step: click ••• above → Tutorials → tap Lesson 1 to unlock Start."
+                                   FontSize="12" FontWeight="SemiBold" Foreground="#BAE6FD" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Border>
+
+                <!-- Quick Menu Popup (opens via '•••' button top right): Tutorials + Custom API Key -->
+                <Border x:Name="QuickApiPanel" Visibility="Collapsed" Width="360"
                         HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,48,16,0"
-                        CornerRadius="14" Background="#F00D141F" BorderBrush="#26364B" BorderThickness="1"
-                        Padding="18,16" Panel.ZIndex="30">
+                        CornerRadius="14" Background="#F50D141F" BorderBrush="#26364B" BorderThickness="1"
+                        Padding="16,14" Panel.ZIndex="30">
                     <StackPanel>
-                        <Grid Margin="0,0,0,10">
-                            <TextBlock Text="Custom API Key" FontSize="14.5" FontWeight="Bold" Foreground="#F8FAFC"/>
-                            <Border HorizontalAlignment="Right" CornerRadius="10" Background="#0D281E" BorderBrush="#15803D" BorderThickness="1" Padding="8,2">
-                                <TextBlock x:Name="QuickDetectBadge" Text="Model: Auto" FontSize="10.5" Foreground="#4ADE80"/>
-                            </Border>
+                        <!-- Tab Strip: Tutorials | Custom API Key -->
+                        <Grid Margin="0,0,0,12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Button x:Name="TabTutorialsBtn" Grid.Column="0" Content="Tutorials" Height="30" Margin="0,0,4,0"
+                                    Background="#0E90FF" Foreground="#FFFFFF" BorderThickness="0" FontSize="12" FontWeight="SemiBold"
+                                    Cursor="Hand" Click="TabTutorials_Click"/>
+                            <Button x:Name="TabCustomApiBtn" Grid.Column="1" Content="Custom API Key" Height="30" Margin="4,0,0,0"
+                                    Background="#16202F" Foreground="#CBD5E1" BorderBrush="#2A394D" BorderThickness="1" FontSize="12" FontWeight="Medium"
+                                    Cursor="Hand" Click="TabCustomApi_Click"/>
                         </Grid>
-                        <TextBlock Text="Just pick provider &amp; paste key — model is chosen automatically." FontSize="11" Foreground="#8FA1B8" TextWrapping="Wrap" Margin="0,0,0,10"/>
 
-                        <TextBlock Text="API Provider" FontSize="11" Foreground="#94A3B8" Margin="0,0,0,4"/>
-                        <ComboBox x:Name="QuickProviderCombo" Height="32" Margin="0,0,0,10" SelectionChanged="QuickProviderCombo_SelectionChanged"/>
+                        <!-- SECTION A: Interactive Tutorials (Telugu / English) -->
+                        <StackPanel x:Name="TutorialsTabPanel" Visibility="Visible">
+                            <Grid Margin="0,0,0,10">
+                                <TextBlock Text="Quick Start Tutorials" FontSize="13.5" FontWeight="Bold" Foreground="#F8FAFC" VerticalAlignment="Center"/>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                    <Button x:Name="LangTeBtn" Content="తెలుగు" Padding="9,3" FontSize="11" FontWeight="SemiBold"
+                                            Background="#0E90FF" Foreground="#FFFFFF" BorderThickness="0" Margin="0,0,4,0"
+                                            Cursor="Hand" Click="TutorialLangTe_Click"/>
+                                    <Button x:Name="LangEnBtn" Content="English" Padding="9,3" FontSize="11" FontWeight="Medium"
+                                            Background="#16202F" Foreground="#CBD5E1" BorderBrush="#2A394D" BorderThickness="1"
+                                            Cursor="Hand" Click="TutorialLangEn_Click"/>
+                                </StackPanel>
+                            </Grid>
 
-                        <TextBlock Text="Paste API Key" FontSize="11" Foreground="#94A3B8" Margin="0,0,0,4"/>
-                        <PasswordBox x:Name="QuickApiKeyBox" Style="{StaticResource DarkPasswordBox}" Height="34" PasswordChanged="QuickApiKeyBox_PasswordChanged" Margin="0,0,0,10"/>
+                            <Button x:Name="TutLesson1Btn" Margin="0,0,0,7" Padding="11,9" HorizontalContentAlignment="Left"
+                                    Background="#112238" BorderBrush="#38BDF8" BorderThickness="1.2" Cursor="Hand" Click="TutorialLesson1_Click">
+                                <StackPanel>
+                                    <TextBlock x:Name="Tut1Title" Text="1. Open &amp; Close Apps (Required First)" FontSize="12" FontWeight="SemiBold" Foreground="#7DD3FC"/>
+                                    <TextBlock x:Name="Tut1Desc" Text="యాప్ ఓపెన్, క్లోజ్, స్క్రోల్ ఎలా చేయాలో చూడండి — స్టార్ట్ అన్‌లాక్ అవుతుంది." FontSize="10.5" Foreground="#94A3B8" TextWrapping="Wrap"/>
+                                </StackPanel>
+                            </Button>
 
-                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                            <Button Style="{StaticResource PrimaryBlueBtn}" Content="Save &amp; Connect" Height="34" Padding="14,6" Click="QuickSaveKey_Click"/>
-                            <Button Content="All Settings" Height="34" Padding="12,6" Margin="8,0,0,0" Background="#16202F" Foreground="#E2E8F0"
-                                    BorderBrush="#2A394D" BorderThickness="1" Cursor="Hand" Click="OpenFullSettings_Click"/>
+                            <Button x:Name="TutLesson2Btn" Margin="0,0,0,7" Padding="11,9" HorizontalContentAlignment="Left"
+                                    Background="#0F1725" BorderBrush="#263345" BorderThickness="1" Cursor="Hand" Click="TutorialLesson2_Click">
+                                <StackPanel>
+                                    <TextBlock x:Name="Tut2Title" Text="2. Email Translate &amp; Draft" FontSize="12" FontWeight="SemiBold" Foreground="#E2E8F0"/>
+                                    <TextBlock x:Name="Tut2Desc" Text="తెలుగులో చెబితే ఇంగ్లీష్ / హిందీలోకి మార్చి మెయిల్ డ్రాఫ్ట్." FontSize="10.5" Foreground="#94A3B8" TextWrapping="Wrap"/>
+                                </StackPanel>
+                            </Button>
+
+                            <Button x:Name="TutLesson3Btn" Margin="0,0,0,8" Padding="11,9" HorizontalContentAlignment="Left"
+                                    Background="#0F1725" BorderBrush="#263345" BorderThickness="1" Cursor="Hand" Click="TutorialLesson3_Click">
+                                <StackPanel>
+                                    <TextBlock x:Name="Tut3Title" Text="3. 3D Blender, Unity &amp; Install Guide" FontSize="12" FontWeight="SemiBold" Foreground="#E2E8F0"/>
+                                    <TextBlock x:Name="Tut3Desc" Text="బ్లెండర్ మోడల్, యూనిటీ ప్రాజెక్ట్ &amp; Linux ప్రాక్టీస్ గైడ్." FontSize="10.5" Foreground="#94A3B8" TextWrapping="Wrap"/>
+                                </StackPanel>
+                            </Button>
+
+                            <Border x:Name="TutorialPreviewCard" Visibility="Collapsed" Background="#0A1220" BorderBrush="#1E3A5F" BorderThickness="1" CornerRadius="10" Padding="11,9">
+                                <StackPanel>
+                                    <TextBlock x:Name="TutorialPreviewTitle" FontSize="11.5" FontWeight="Bold" Foreground="#38BDF8" TextWrapping="Wrap" Margin="0,0,0,3"/>
+                                    <TextBlock x:Name="TutorialPreviewSteps" FontSize="10.8" Foreground="#E2E8F0" TextWrapping="Wrap" LineHeight="16"/>
+                                </StackPanel>
+                            </Border>
                         </StackPanel>
-                        <TextBlock x:Name="QuickApiStatus" FontSize="11" Foreground="#7DD3FC" TextWrapping="Wrap"/>
+
+                        <!-- SECTION B: Custom API Auto-Detect -->
+                        <StackPanel x:Name="CustomApiTabPanel" Visibility="Collapsed">
+                            <Grid Margin="0,0,0,10">
+                                <TextBlock Text="Custom API Key" FontSize="14" FontWeight="Bold" Foreground="#F8FAFC"/>
+                                <Border HorizontalAlignment="Right" CornerRadius="10" Background="#0D281E" BorderBrush="#15803D" BorderThickness="1" Padding="8,2">
+                                    <TextBlock x:Name="QuickDetectBadge" Text="Model: Auto" FontSize="10.5" Foreground="#4ADE80"/>
+                                </Border>
+                            </Grid>
+                            <TextBlock Text="Just pick provider &amp; paste key — model is chosen automatically." FontSize="11" Foreground="#8FA1B8" TextWrapping="Wrap" Margin="0,0,0,10"/>
+
+                            <TextBlock Text="API Provider" FontSize="11" Foreground="#94A3B8" Margin="0,0,0,4"/>
+                            <ComboBox x:Name="QuickProviderCombo" Height="32" Margin="0,0,0,10" SelectionChanged="QuickProviderCombo_SelectionChanged"/>
+
+                            <TextBlock Text="Paste API Key" FontSize="11" Foreground="#94A3B8" Margin="0,0,0,4"/>
+                            <PasswordBox x:Name="QuickApiKeyBox" Style="{StaticResource DarkPasswordBox}" Height="34" PasswordChanged="QuickApiKeyBox_PasswordChanged" Margin="0,0,0,10"/>
+
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                <Button Style="{StaticResource PrimaryBlueBtn}" Content="Save &amp; Connect" Height="34" Padding="14,6" Click="QuickSaveKey_Click"/>
+                                <Button Content="All Settings" Height="34" Padding="12,6" Margin="8,0,0,0" Background="#16202F" Foreground="#E2E8F0"
+                                        BorderBrush="#2A394D" BorderThickness="1" Cursor="Hand" Click="OpenFullSettings_Click"/>
+                            </StackPanel>
+                            <TextBlock x:Name="QuickApiStatus" FontSize="11" Foreground="#7DD3FC" TextWrapping="Wrap"/>
+                        </StackPanel>
                     </StackPanel>
                 </Border>
             </Grid>

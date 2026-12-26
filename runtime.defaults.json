@@ -1,9 +1,10 @@
 {
   "appName": "NexPilot",
-  "version": "15.0.0",
+  "version": "16.0.0",
   "liveModel": "gemini-live-1",
   "textModel": "gemini-helium",
   "proxyUrl": "https://nexpilot-proxy.vercel.app",
+  "firebaseProjectId": "",
   "centralManagedMode": false,
   "enableAutonomousGoals": true,
   "maxAgentSteps": 12,

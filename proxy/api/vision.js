@@ -29,7 +29,9 @@ export async function POST(request) {
     userPrompt: `Locate: ${targetDescription}`,
     imageBase64,
     jsonMode: true,
-    maxTokens: 512,
+    maxTokens: 320,
+    timeoutMs: 7000,
+    fastMode: true,
     responseSchema: {
       type: "OBJECT",
       properties: {

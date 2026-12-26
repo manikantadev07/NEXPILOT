@@ -34,7 +34,14 @@ public static partial class CommandParser
         ["canva"] = "https://www.canva.com",
         ["కాన్వా"] = "https://www.canva.com",
         ["photopea"] = "https://www.photopea.com",
-        ["ఫోటోపీ"] = "https://www.photopea.com"
+        ["ఫోటోపీ"] = "https://www.photopea.com",
+        ["whatsapp web"] = "https://web.whatsapp.com",
+        ["వాట్సాప్ వెబ్"] = "https://web.whatsapp.com",
+        ["chatgpt"] = "https://chatgpt.com",
+        ["pixlr"] = "https://pixlr.com/express/",
+        ["polyhaven"] = "https://polyhaven.com/models",
+        ["sketchfab"] = "https://sketchfab.com/features/free-3d-models",
+        ["pixabay sfx"] = "https://pixabay.com/sound-effects/"
     };
 
     private static readonly Dictionary<string, string> AppAliases = new(StringComparer.OrdinalIgnoreCase)
@@ -156,9 +163,12 @@ public static partial class CommandParser
         var lower = raw.TrimEnd('.', '!', '?').Trim();
 
         // If the user gave a chained multi-step instruction (e.g. "Open Chrome, search GitHub, open my repo"),
-        // EXCEPT direct Blender/Unity creation phrases which have dedicated ultra-fast local handlers!
+        // EXCEPT direct Blender/Unity/Linux/Install phrases which have dedicated ultra-fast local handlers!
         var studioAction = TryParse3DStudioCommand(id, raw, lower, generation);
         if (studioAction is not null) return studioAction;
+
+        var v16Action = TryParseV16ProductivityCommand(id, raw, lower, generation);
+        if (v16Action is not null) return v16Action;
 
         if (IsLikelyMultiStepGoal(lower))
             return new ActionProposal(id, ActionType.RunAgentGoal, generation, Text: raw);
@@ -352,7 +362,7 @@ public static partial class CommandParser
         if (bEn3.Success)
             return new ActionProposal(id, ActionType.CreateBlenderScene, generation, Text: bEn3.Groups[1].Value.Trim(), ClearExisting: lower.Contains("render only") || lower.Contains("background"));
 
-        var bTe = Regex.Match(raw, @"బ్లెండర్[\u200c\u200d]?(?:లో|లొ)?\s+(.+?)\s+(?:మోడల్\s*)?(?:తయారు\s*చేయి|డిజైన్\s*చేయి|క్రియేట్\s*చేయి|చేయి|బిల్డ్\s*చేయి)", RegexOptions.IgnoreCase);
+        var bTe = Regex.Match(raw, @"బ్లెండర్[\u200c\u200d]?(?:లో|లొ)\s+(.+?)\s+(?:మోడల్\s*)?(?:తయారు\s*చేయి|డిజైన్\s*చేయి|క్రియేట్\s*చేయి|చేయి|బిల్డ్\s*చేయి)", RegexOptions.IgnoreCase);
         if (bTe.Success)
             return new ActionProposal(id, ActionType.CreateBlenderScene, generation, Text: bTe.Groups[1].Value.Trim());
 
@@ -369,9 +379,75 @@ public static partial class CommandParser
         if (uEn3.Success)
             return new ActionProposal(id, ActionType.CreateUnityProject, generation, Text: uEn3.Groups[1].Value.Trim());
 
-        var uTe = Regex.Match(raw, @"యూనిటీ[\u200c\u200d]?(?:లో|లొ)?\s+(.+?)\s+(?:గేమ్\s*|యాప్\s*|మోడల్\s*|ప్రాజెక్ట్\s*)?(?:తయారు\s*చేయి|డిజైన్\s*చేయి|క్రియేట్\s*చేయి|చేయి|బిల్డ్\s*చేయి)", RegexOptions.IgnoreCase);
+        var uTe = Regex.Match(raw, @"యూనిటీ[\u200c\u200d]?(?:లో|లొ)\s+(.+?)\s+(?:గేమ్\s*|యాప్\s*|మోడల్\s*|ప్రాజెక్ట్\s*)?(?:తయారు\s*చేయి|డిజైన్\s*చేయి|క్రియేట్\s*చేయి|చేయి|బిల్డ్\s*చేయి)", RegexOptions.IgnoreCase);
         if (uTe.Success)
             return new ActionProposal(id, ActionType.CreateUnityProject, generation, Text: uTe.Groups[1].Value.Trim());
+
+        return null;
+    }
+
+    private static ActionProposal? TryParseV16ProductivityCommand(string id, string raw, string lower, long generation)
+    {
+        // Taskbar / open windows listing (instant, zero API)
+        if (Regex.IsMatch(lower, @"^(?:list|show|what)\s+(?:are\s+)?(?:the\s+)?(?:open|running|taskbar)\s+(?:apps?|windows?)$", RegexOptions.IgnoreCase) ||
+            lower.Contains("ఓపెన్ యాప్స్", StringComparison.OrdinalIgnoreCase) ||
+            lower.Contains("ఏ యాప్స్ ఓపెన్", StringComparison.OrdinalIgnoreCase))
+            return new ActionProposal(id, ActionType.WindowAction, generation, Direction: "list");
+
+        // Safe interactive Linux basics tutor (read-only lessons — zero arbitrary shell execution!)
+        var linuxPractice = Regex.Match(raw, @"^(?:linux\s+practice|practice\s+linux|check\s+linux)\s+(.+)$", RegexOptions.IgnoreCase);
+        if (linuxPractice.Success)
+            return new ActionProposal(id, ActionType.LinuxLesson, generation, Text: linuxPractice.Groups[1].Value.Trim());
+
+        if (Regex.IsMatch(lower, @"^(?:learn|teach(?:\s+me)?|start|practice|next)\s+(?:kali\s+)?linux(?:\s+(?:commands?|basics?|lesson|guide))?$", RegexOptions.IgnoreCase) ||
+            Regex.IsMatch(lower, @"^(?:kali\s+linux|linux)\s+(?:guide|tutorial|lesson|commands?|basics?|next)$", RegexOptions.IgnoreCase) ||
+            lower.Contains("లైనక్స్ నేర్పు", StringComparison.OrdinalIgnoreCase) ||
+            lower.Contains("లైనక్స్ ప్రాక్టీస్", StringComparison.OrdinalIgnoreCase))
+            return new ActionProposal(id, ActionType.LinuxLesson, generation, Text: lower.Contains("next") ? "__NEXT__" : "__START__");
+
+        // Safe software install / download search (Microsoft Store + official web download + winget hint — NEVER silent install!)
+        var enInstall = Regex.Match(lower, @"^(?:please\s+)?(?:install|download|get|setup)\s+(?:the\s+)?(.+?)(?:\s+(?:app|software|program|on\s+windows|in\s+store|from\s+store))?$", RegexOptions.IgnoreCase);
+        if (enInstall.Success)
+        {
+            var target = enInstall.Groups[1].Value.Trim().Trim('"', '\'');
+            if (!string.IsNullOrWhiteSpace(target) && !target.Contains("3d model", StringComparison.OrdinalIgnoreCase))
+                return new ActionProposal(id, ActionType.SearchInstallApp, generation, Target: target);
+        }
+
+        var teInstall = Regex.Match(lower, @"^(.+?)\s+(?:యాప్\s*)?(?:ఇన్స్టాల్\s*చేయి|ఇన్‌స్టాల్\s*చేయి|ఇన్స్టాల్|డౌన్లోడ్\s*చేయి|డౌన్‌లోడ్\s*చేయి)$", RegexOptions.IgnoreCase);
+        if (teInstall.Success)
+        {
+            var target = teInstall.Groups[1].Value.Trim().Trim('"', '\'');
+            if (!string.IsNullOrWhiteSpace(target) && !target.Contains("మోడల్", StringComparison.OrdinalIgnoreCase))
+                return new ActionProposal(id, ActionType.SearchInstallApp, generation, Target: target);
+        }
+
+        // Creative shortcuts: YouTube thumbnail maker & free sound effects (SFX) search
+        if (Regex.IsMatch(lower, @"\b(?:create|make|design|open)\s+(?:a\s+|youtube\s+)?thumbnail\b", RegexOptions.IgnoreCase) ||
+            lower.Contains("థంబ్ నెయిల్", StringComparison.OrdinalIgnoreCase) ||
+            lower.Contains("థంబ్‌నెయిల్", StringComparison.OrdinalIgnoreCase))
+            return new ActionProposal(id, ActionType.OpenSite, generation, Target: "Canva Thumbnails", Url: "https://www.canva.com/create/youtube-thumbnails/");
+
+        var sfxEn = Regex.Match(lower, @"^(?:find|search|download|get|free)?\s*(?:sound\s+effects?|sfx)\s+(?:for\s+)?(.+)$", RegexOptions.IgnoreCase);
+        if (sfxEn.Success)
+        {
+            var q = Unquote(sfxEn.Groups[1].Value.Trim());
+            if (!string.IsNullOrWhiteSpace(q))
+                return new ActionProposal(id, ActionType.OpenSite, generation, Target: "Pixabay SFX", Url: $"https://pixabay.com/sound-effects/search/{Uri.EscapeDataString(q)}/");
+        }
+
+        var sfxTe = Regex.Match(lower, @"^(.+?)\s+(?:సౌండ్\s*ఎఫెక్ట్|సౌండ్\s*ఎఫెక్ట్స్)(?:\s*(?:వెతుకు|డౌన్లోడ్|ఇవ్వు))?$", RegexOptions.IgnoreCase);
+        if (sfxTe.Success)
+        {
+            var q = Unquote(sfxTe.Groups[1].Value.Trim());
+            if (!string.IsNullOrWhiteSpace(q))
+                return new ActionProposal(id, ActionType.OpenSite, generation, Target: "Pixabay SFX", Url: $"https://pixabay.com/sound-effects/search/{Uri.EscapeDataString(q)}/");
+        }
+
+        // WhatsApp Web safe draft-only trigger (never silently sends!)
+        if (Regex.IsMatch(lower, @"^(?:open\s+)?whatsapp\s+web$", RegexOptions.IgnoreCase) ||
+            lower.Contains("వాట్సాప్ వెబ్", StringComparison.OrdinalIgnoreCase))
+            return new ActionProposal(id, ActionType.OpenSite, generation, Target: "WhatsApp Web", Url: "https://web.whatsapp.com");
 
         return null;
     }

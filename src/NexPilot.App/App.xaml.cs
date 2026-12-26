@@ -93,6 +93,7 @@ public partial class App : System.Windows.Application
         SetupTrayIcon();
         RegisterHotkeys();
         _speech.WarmUpAsync();
+        _ = _controller.WarmUpProxyAsync();
 
         // New V15 flow: Splash -> Sign In -> glowing Start ring -> click Start launches floating Orb + mini input/mic!
         _launchWindow = new LaunchWindow(_settings, _creds, autoAdvanceSplash: true);
@@ -315,6 +316,10 @@ public partial class App : System.Windows.Application
         lw.ShowScreen("start");
         lw.UpdateLayout();
         SaveWin(lw, "03-Start.png", true);
+
+        lw.OpenTutorialsForPreview();
+        lw.UpdateLayout();
+        SaveWin(lw, "05-Start-Tutorials.png", true);
         lw.Close();
 
         var ov = new OverlayWindow();

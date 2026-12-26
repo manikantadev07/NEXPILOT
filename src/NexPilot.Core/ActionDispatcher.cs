@@ -21,6 +21,8 @@ public interface IActionExecutor
     Task<ActionResult> ExecuteCreateUnityProjectAsync(string prompt, CancellationToken ct);
     Task<ActionResult> ExecuteSearch3DAssetsAsync(string query, CancellationToken ct);
     Task<ActionResult> ExecuteImport3DAssetAsync(string targetApp, string? query, CancellationToken ct);
+    Task<ActionResult> ExecuteSearchInstallAppAsync(string appQuery, CancellationToken ct);
+    Task<ActionResult> ExecuteLinuxLessonAsync(string input, CancellationToken ct);
     Task<ActionResult> ExecuteTypeTextAsync(string text, ExecutionContextSnapshot ctx, CancellationToken ct, bool clearExisting = false, bool pressEnter = false);
     Task<ActionResult> ExecutePressKeyAsync(string keyName, ExecutionContextSnapshot ctx, CancellationToken ct);
     Task<ActionResult> ExecuteSearchYouTubeAsync(string query, ExecutionContextSnapshot ctx, CancellationToken ct);
@@ -95,6 +97,8 @@ public sealed class ActionDispatcher
         ActionType.CreateUnityProject => "create_unity_project",
         ActionType.Search3DAssets => "search_3d_assets",
         ActionType.Import3DAsset => "import_3d_asset",
+        ActionType.SearchInstallApp => "search_install_app",
+        ActionType.LinuxLesson => "linux_lesson",
         ActionType.TypeText => "type_text",
         ActionType.PressKey => "press_key",
         ActionType.SearchYouTube => "search_youtube",
@@ -202,8 +206,8 @@ public sealed class ActionDispatcher
                 return null;
 
             case ActionType.WindowAction:
-                if (p.Direction is not ("minimize" or "maximize" or "restore" or "close"))
-                    return "Window action must be minimize, maximize, restore, or close.";
+                if (p.Direction is not ("minimize" or "maximize" or "restore" or "close" or "list"))
+                    return "Window action must be minimize, maximize, restore, close, or list.";
                 if (p.Target is { Length: > 120 })
                     return "Invalid window target.";
                 return null;
@@ -291,6 +295,16 @@ public sealed class ActionDispatcher
             case ActionType.Import3DAsset:
                 if (string.IsNullOrWhiteSpace(p.Target) || p.Target.Length > 60)
                     return "Target 3D application is required (blender or unity).";
+                return null;
+
+            case ActionType.SearchInstallApp:
+                if (string.IsNullOrWhiteSpace(p.Target) || p.Target.Length > 100 || ContainsShellMetachars(p.Target))
+                    return "Invalid app name to search or install.";
+                return null;
+
+            case ActionType.LinuxLesson:
+                if ((p.Text?.Length ?? 0) > 200)
+                    return "Linux practice input is too long.";
                 return null;
 
             case ActionType.TypeText:
@@ -512,6 +526,18 @@ public sealed class ActionDispatcher
                     var i3Res = await _executor.ExecuteImport3DAssetAsync(proposal.Target!, proposal.Text, ct);
                     StateChanged?.Invoke(i3Res.State, i3Res.Message);
                     return i3Res;
+
+                case ActionType.SearchInstallApp:
+                    StateChanged?.Invoke(AssistantState.Opening, $"Finding {proposal.Target}");
+                    var instRes = await _executor.ExecuteSearchInstallAppAsync(proposal.Target!, ct);
+                    StateChanged?.Invoke(instRes.State, instRes.Message);
+                    return instRes;
+
+                case ActionType.LinuxLesson:
+                    StateChanged?.Invoke(AssistantState.Thinking, "Linux tutor");
+                    var lRes = await _executor.ExecuteLinuxLessonAsync(proposal.Text ?? "", ct);
+                    StateChanged?.Invoke(lRes.State, lRes.Message);
+                    return lRes;
 
                 case ActionType.TypeText:
                     StateChanged?.Invoke(AssistantState.Typing, "Typing");

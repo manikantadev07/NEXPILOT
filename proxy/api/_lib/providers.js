@@ -1,12 +1,15 @@
-// NexPilot V14 — Standalone Vercel Multi-Provider AI Router (Zero Supabase required!)
-// Reads ALL provider API keys directly from Vercel Environment Variables (`process.env`).
-// Silently rotates across configured providers on timeout/429/error — NEVER exposes provider names,
-// model IDs, or tier exhaustion messages to end users (all diagnostics go strictly to Vercel server logs).
+// NexPilot V16 — Standalone Vercel Multi-Provider AI Router (Zero Supabase required!)
+// Optimized for lowest latency: fast-route ordering (Groq/SambaNova ahead of Gemini for text),
+// Gemini thinkingBudget=0 with safe 400 fallback, micro response cache, tight per-endpoint timeouts,
+// and silent rotation across configured providers without leaking provider/model/tier names.
 
 import { extractCandidateText, redactSensitiveInput } from "./security.js";
 
 const cooldownUntil = new Map(); // providerId -> epochMs
-const PER_PROVIDER_TIMEOUT_MS = 9000;
+const fastTextCache = new Map(); // normalizedPrompt -> { text, expiresAt }
+const MAX_CACHE_ENTRIES = 64;
+const CACHE_TTL_MS = 5 * 60_000;
+const DEFAULT_PROVIDER_TIMEOUT_MS = 7000;
 const MAX_SILENT_ATTEMPTS = 3;
 
 export function getProviderRegistry() {
@@ -174,50 +177,111 @@ function parseRetryAfterMs(resp) {
   return resp.status === 429 ? 60_000 : 0;
 }
 
-function selectRoutes({ needsVision = false } = {}) {
+function selectRoutes({ needsVision = false, fastMode = false, preferGemini = false } = {}) {
   const freeOnly = (process.env.FREE_ONLY_MODE ?? "true").trim().toLowerCase() !== "false";
   const allowPaidFallback = (process.env.ALLOW_PAID_FALLBACK ?? "false").trim().toLowerCase() === "true";
   const now = Date.now();
+
+  const fastOrder = {
+    groq: 5,
+    sambanova: 8,
+    gemini: 10,
+    cloudflare: 15,
+    mistral: 25,
+    openrouter: 30,
+    nvidia: 40,
+    cohere: 50,
+    huggingface: 60,
+    openai: 100,
+    anthropic: 110
+  };
 
   return getProviderRegistry()
     .filter((p) => isSecretSet(p))
     .filter((p) => (cooldownUntil.get(p.id) ?? 0) <= now)
     .filter((p) => !needsVision || p.vision)
     .filter((p) => !freeOnly || allowPaidFallback || p.freeEligible)
-    .sort((a, b) => a.priority - b.priority);
+    .sort((a, b) => {
+      if (preferGemini) {
+        if (a.id === "gemini") return -1;
+        if (b.id === "gemini") return 1;
+      }
+      if (fastMode) return (fastOrder[a.id] ?? a.priority) - (fastOrder[b.id] ?? b.priority);
+      return a.priority - b.priority;
+    });
 }
 
-async function callSingleProvider(provider, { systemPrompt, userPrompt, jsonMode = false, responseSchema = null, imageBase64 = "", maxTokens = 800, enableGoogleSearch = false }) {
+function getCachedText(key) {
+  const hit = fastTextCache.get(key);
+  if (!hit) return "";
+  if (Date.now() >= hit.expiresAt) {
+    fastTextCache.delete(key);
+    return "";
+  }
+  return hit.text;
+}
+
+function setCachedText(key, text) {
+  if (!key || !text || text.length > 1500) return;
+  if (fastTextCache.size >= MAX_CACHE_ENTRIES) {
+    const oldest = fastTextCache.keys().next().value;
+    if (oldest) fastTextCache.delete(oldest);
+  }
+  fastTextCache.set(key, { text, expiresAt: Date.now() + CACHE_TTL_MS });
+}
+
+export function shouldRetryWithoutThinking(status, errorText) {
+  if (status !== 400 || !errorText) return false;
+  return /thinking|thinkingConfig|thinkingBudget|unknown name/i.test(errorText);
+}
+
+async function callSingleProvider(provider, { systemPrompt, userPrompt, jsonMode = false, responseSchema = null, imageBase64 = "", maxTokens = 512, enableGoogleSearch = false, fastMode = false, timeoutMs = DEFAULT_PROVIDER_TIMEOUT_MS }) {
   const secret = process.env[provider.secretEnv].trim();
   const model = (process.env[provider.modelEnv] || provider.defaultModel).trim();
   const ac = new AbortController();
-  const timer = setTimeout(() => ac.abort(), PER_PROVIDER_TIMEOUT_MS);
+  const timer = setTimeout(() => ac.abort(), timeoutMs);
   const started = Date.now();
 
   try {
     if (provider.kind === "gemini") {
       const parts = [{ text: userPrompt }];
       if (imageBase64) parts.push({ inlineData: { mimeType: "image/jpeg", data: imageBase64 } });
-      const genConfig = { maxOutputTokens: maxTokens, temperature: jsonMode ? 0.0 : 0.2 };
-      if (jsonMode) {
-        genConfig.responseMimeType = "application/json";
-        if (responseSchema) genConfig.responseSchema = responseSchema;
-      }
-      const body = {
-        system_instruction: { parts: [{ text: systemPrompt }] },
-        contents: [{ role: "user", parts }],
-        generationConfig: genConfig
+      const buildBody = (includeThinkingOff) => {
+        const genConfig = { maxOutputTokens: maxTokens, temperature: jsonMode ? 0.0 : 0.2 };
+        if (includeThinkingOff) {
+          genConfig.thinkingConfig = { thinkingBudget: 0 };
+        }
+        if (jsonMode) {
+          genConfig.responseMimeType = "application/json";
+          if (responseSchema) genConfig.responseSchema = responseSchema;
+        }
+        const b = {
+          system_instruction: { parts: [{ text: systemPrompt }] },
+          contents: [{ role: "user", parts }],
+          generationConfig: genConfig
+        };
+        if (enableGoogleSearch && !jsonMode && !imageBase64) {
+          b.tools = [{ google_search: {} }];
+        }
+        return b;
       };
-      if (enableGoogleSearch && !jsonMode && !imageBase64) {
-        body.tools = [{ google_search: {} }];
+
+      const url = `${provider.baseUrl}/models/${encodeURIComponent(model)}:generateContent`;
+      const sendGemini = async (includeThinkingOff) => {
+        const r = await fetch(url, {
+          method: "POST",
+          signal: ac.signal,
+          headers: { "content-type": "application/json", "x-goog-api-key": secret },
+          body: JSON.stringify(buildBody(includeThinkingOff))
+        });
+        const j = await r.json().catch(() => ({}));
+        return { r, j };
+      };
+
+      let { r: resp, j: raw } = await sendGemini(fastMode && !enableGoogleSearch);
+      if (!resp.ok && fastMode && shouldRetryWithoutThinking(resp.status, raw?.error?.message || "")) {
+        ({ r: resp, j: raw } = await sendGemini(false));
       }
-      const resp = await fetch(`${provider.baseUrl}/models/${encodeURIComponent(model)}:generateContent`, {
-        method: "POST",
-        signal: ac.signal,
-        headers: { "content-type": "application/json", "x-goog-api-key": secret },
-        body: JSON.stringify(body)
-      });
-      const raw = await resp.json().catch(() => ({}));
       if (!resp.ok) {
         return { ok: false, status: resp.status, retryMs: parseRetryAfterMs(resp), ms: Date.now() - started };
       }
@@ -305,17 +369,31 @@ async function callSingleProvider(provider, { systemPrompt, userPrompt, jsonMode
 }
 
 export async function runSilentFailover(opts) {
-  const routes = selectRoutes({ needsVision: Boolean(opts.imageBase64) });
+  const safePrompt = opts.skipRedaction ? opts.userPrompt : redactSensitiveInput(opts.userPrompt);
+  const canCache = Boolean(opts.cacheable) && !opts.imageBase64 && !opts.jsonMode && !safePrompt.includes("[REDACTED_");
+  const cacheKey = canCache ? safePrompt.trim().toLowerCase() : "";
+  if (cacheKey) {
+    const cached = getCachedText(cacheKey);
+    if (cached) {
+      return { ok: true, text: cached, status: 200, cached: true };
+    }
+  }
+
+  const routes = selectRoutes({
+    needsVision: Boolean(opts.imageBase64),
+    fastMode: Boolean(opts.fastMode),
+    preferGemini: Boolean(opts.enableGoogleSearch)
+  });
   if (routes.length === 0) {
     console.error("nexpilot-proxy: no eligible provider configured or all in cooldown.");
     return { ok: false, status: 503, error: "Cloud AI is temporarily busy. Local controls and browser search are ready." };
   }
 
-  const safePrompt = opts.skipRedaction ? opts.userPrompt : redactSensitiveInput(opts.userPrompt);
   for (const provider of routes.slice(0, MAX_SILENT_ATTEMPTS)) {
     const res = await callSingleProvider(provider, { ...opts, userPrompt: safePrompt });
     if (res.ok) {
       console.info(`nexpilot-proxy: ok provider=${provider.id} ms=${res.ms}`);
+      if (cacheKey) setCachedText(cacheKey, res.text);
       return { ok: true, text: res.text, status: 200 };
     }
     if (res.retryMs > 0) {
@@ -330,10 +408,11 @@ export async function runSilentFailover(opts) {
 export async function fetchFastWebContext(query) {
   const wantsWeb = /\b(latest|today|news|weather|price|score|search|current|2025|2026|2027|who is|what is the)\b/i.test(query);
   if (!wantsWeb) return "";
+  if (!process.env.TAVILY_API_KEY?.trim() && !process.env.BRAVE_API_KEY?.trim()) return "";
 
   const safeQuery = redactSensitiveInput(query);
   const ac = new AbortController();
-  const timer = setTimeout(() => ac.abort(), 1800);
+  const timer = setTimeout(() => ac.abort(), 1200);
 
   try {
     if (process.env.TAVILY_API_KEY?.trim()) {

@@ -191,6 +191,21 @@ public static class Win32Interop
         return match;
     }
 
+    public static List<string> ListVisibleWindowTitles(int maxItems = 12)
+    {
+        var list = new List<string>();
+        EnumWindows((hwnd, _) =>
+        {
+            if (list.Count >= maxItems) return false;
+            if (!IsWindowVisible(hwnd)) return true;
+            var title = GetWindowTitle(hwnd).Trim();
+            if (title.Length >= 2 && !title.Equals("Program Manager", StringComparison.OrdinalIgnoreCase))
+                list.Add(title.Length > 48 ? title[..48] + "..." : title);
+            return true;
+        }, IntPtr.Zero);
+        return list;
+    }
+
     [DllImport("user32.dll")]
     public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
 
@@ -446,7 +461,7 @@ public static class Win32Interop
     /// and dispatches real MOUSEEVENTF_MOVE events so Chromium/YouTube/Unity/Unreal
     /// fire hover states and wake hidden controls.
     /// </summary>
-    public static async Task MoveMouseSmoothAsync(int targetX, int targetY, CancellationToken ct, int steps = 18, int stepDelayMs = 11, Action<int, int>? onStep = null)
+    public static async Task MoveMouseSmoothAsync(int targetX, int targetY, CancellationToken ct, int steps = 12, int stepDelayMs = 6, Action<int, int>? onStep = null)
     {
         if (!GetCursorPos(out var start))
         {
@@ -478,10 +493,10 @@ public static class Win32Interop
         }
     }
 
-    public static async Task DragMouseSmoothAsync(int startX, int startY, int endX, int endY, CancellationToken ct, int steps = 18, Action<int, int>? onStep = null)
+    public static async Task DragMouseSmoothAsync(int startX, int startY, int endX, int endY, CancellationToken ct, int steps = 14, Action<int, int>? onStep = null)
     {
-        await MoveMouseSmoothAsync(startX, startY, ct, steps: 12, stepDelayMs: 9, onStep: onStep);
-        await Task.Delay(35, ct);
+        await MoveMouseSmoothAsync(startX, startY, ct, steps: 9, stepDelayMs: 6, onStep: onStep);
+        await Task.Delay(20, ct);
         SendInput(1, [new INPUT { type = INPUT_MOUSE, u = new InputUnion { mi = new MOUSEINPUT { dwFlags = MOUSEEVENTF_LEFTDOWN, dwExtraInfo = OurTag } } }], Marshal.SizeOf<INPUT>());
         try
         {
@@ -494,7 +509,7 @@ public static class Win32Interop
                 int cy = (int)Math.Round(startY + (endY - startY) * eased);
                 SendMouseMoveAbsolute(cx, cy);
                 onStep?.Invoke(cx, cy);
-                await Task.Delay(10, ct);
+                await Task.Delay(6, ct);
             }
         }
         finally
@@ -628,9 +643,9 @@ public static class Win32Interop
         if (clearExisting)
         {
             SendChord(0x11, 0x41); // Ctrl+A
-            await Task.Delay(15, ct);
+            await Task.Delay(8, ct);
             SendVk(0x08); // Backspace
-            await Task.Delay(15, ct);
+            await Task.Delay(8, ct);
         }
 
         var normalized = text.Replace("\r\n", "\n");
@@ -666,8 +681,8 @@ public static class Win32Interop
                     batch.Add(KeyUnicode(ch, false));
                     batch.Add(KeyUnicode(ch, true));
                 }
-                // Batch up to 12 chars / 24 key events per SendInput for snappy speed while keeping Telugu clusters intact
-                if (batch.Count >= 24 || elem.Length > 1)
+                // Batch up to 16 chars / 32 key events per SendInput for instant typing while preserving Telugu clusters
+                if (batch.Count >= 32 || elem.Length > 1)
                 {
                     FlushBatch();
                     onProgress?.Invoke(built.Append(elem).ToString());
@@ -682,7 +697,7 @@ public static class Win32Interop
 
         if (pressEnter)
         {
-            await Task.Delay(25, ct);
+            await Task.Delay(12, ct);
             SendVk(0x0D);
         }
     }

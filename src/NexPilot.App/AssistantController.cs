@@ -25,6 +25,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
     private readonly GeminiLiveSession _live = new();
     private DateTimeOffset _supabaseCacheCooldownUntilUtc = DateTimeOffset.MinValue;
     private volatile IReadOnlyList<SupabaseWorkflow> _cachedWorkflows = Array.Empty<SupabaseWorkflow>();
+    private int _linuxLessonIndex;
     private volatile bool _alwaysListening;
     private volatile bool _userStopped;
     private DateTimeOffset _lastLiveAudioUtc = DateTimeOffset.MinValue;
@@ -109,6 +110,8 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         if (!string.IsNullOrWhiteSpace(msg) && st is AssistantState.Error or AssistantState.Done or AssistantState.WaitingConfirmation)
             _speech.Speak(msg);
     }
+
+    public Task WarmUpProxyAsync() => _gemini.WarmUpProxyAsync(_settings.ProxyUrl);
 
     public void StopAll(string reason = "Stopped")
     {
@@ -598,20 +601,68 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         };
     }
 
-    public Task<ActionResult> ExecuteOpenAppAsync(string appName, CancellationToken ct)
+    public async Task<ActionResult> ExecuteOpenAppAsync(string appName, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var entry = _apps.Resolve(appName);
-        if (entry is null)
-            return Task.FromResult(new ActionResult(false, AssistantState.Error, $"App '{appName}' was not found on this PC.", "not_found"));
+        if (entry is not null)
+        {
+            if (_apps.TryFocusExistingWindow(entry.Name))
+                return new ActionResult(true, AssistantState.Done, $"Focused {entry.Name}.");
 
-        if (_apps.TryFocusExistingWindow(entry.Name))
-            return Task.FromResult(new ActionResult(true, AssistantState.Done, $"Focused {entry.Name}."));
+            if (_apps.TryLaunch(entry, out var err))
+                return new ActionResult(true, AssistantState.Done, $"Opened {entry.Name}.");
 
-        if (_apps.TryLaunch(entry, out var err))
-            return Task.FromResult(new ActionResult(true, AssistantState.Done, $"Opened {entry.Name}."));
+            return new ActionResult(false, AssistantState.Error, $"Could not open {entry.Name}: {err}", "launch_failed");
+        }
 
-        return Task.FromResult(new ActionResult(false, AssistantState.Error, $"Could not open {entry.Name}: {err}", "launch_failed"));
+        // Never dead-end: automatically open Microsoft Store search & guide install!
+        return await ExecuteSearchInstallAppAsync(appName, ct);
+    }
+
+    public async Task<ActionResult> ExecuteSearchInstallAppAsync(string appQuery, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var info = LinuxTutor.ResolveInstallEntry(appQuery);
+        try
+        {
+            Process.Start(new ProcessStartInfo($"ms-windows-store://search/?query={Uri.EscapeDataString(info.StoreQuery)}") { UseShellExecute = true });
+        }
+        catch { }
+        await ExecuteOpenSiteAsync(info.OfficialUrl, ct);
+
+        var wingetNote = !string.IsNullOrEmpty(info.WingetId)
+            ? $" Safe command (run only if you approve): winget install --id {info.WingetId} -e"
+            : "";
+        return new ActionResult(true, AssistantState.Done,
+            $"Opened Microsoft Store and official download search for {info.DisplayName}.{wingetNote} Review and confirm before installing.");
+    }
+
+    public Task<ActionResult> ExecuteLinuxLessonAsync(string input, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var cmd = (input ?? "").Trim();
+        if (cmd is "" or "__START__")
+        {
+            var step = LinuxTutor.Lessons[Math.Clamp(_linuxLessonIndex, 0, LinuxTutor.Lessons.Count - 1)];
+            return Task.FromResult(new ActionResult(true, AssistantState.Done,
+                $"Linux Step {step.StepNumber}/{LinuxTutor.Lessons.Count}: type 'linux practice {step.Command}'. {step.ExplanationEn}"));
+        }
+        if (cmd == "__NEXT__")
+        {
+            _linuxLessonIndex = (_linuxLessonIndex + 1) % LinuxTutor.Lessons.Count;
+            var step = LinuxTutor.Lessons[_linuxLessonIndex];
+            return Task.FromResult(new ActionResult(true, AssistantState.Done,
+                $"Linux Step {step.StepNumber}/{LinuxTutor.Lessons.Count}: type 'linux practice {step.Command}'. {step.ExplanationEn}"));
+        }
+
+        var (matched, next, feedback) = LinuxTutor.EvaluatePractice(_linuxLessonIndex, cmd);
+        if (matched && next is not null)
+            _linuxLessonIndex = next.StepNumber - 1;
+        else if (matched)
+            _linuxLessonIndex = 0;
+
+        return Task.FromResult(new ActionResult(true, AssistantState.Done, feedback));
     }
 
     public Task<ActionResult> ExecuteFocusWindowAsync(string titleOrProcess, CancellationToken ct)
@@ -625,6 +676,12 @@ public sealed class AssistantController : IActionExecutor, IDisposable
     public Task<ActionResult> ExecuteWindowActionAsync(string action, string? targetWindow, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
+        if (action == "list")
+        {
+            var wins = Win32Interop.ListVisibleWindowTitles(10);
+            return Task.FromResult(new ActionResult(true, AssistantState.Done,
+                wins.Count == 0 ? "No visible windows found." : "Open windows: " + string.Join(", ", wins)));
+        }
         IntPtr hwnd = string.IsNullOrWhiteSpace(targetWindow)
             ? Win32Interop.GetForegroundWindow()
             : Win32Interop.FindVisibleWindowByTitleOrProcess(CommandParser.NormalizeAppAlias(targetWindow));
@@ -768,7 +825,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         var run = await BlenderAutomation.ExecuteScriptAsync(scriptToRun, backgroundRender ? previewPath : blendPath, backgroundRender, ct, projectDir, glbPath);
         if (run.Ok && !backgroundRender)
         {
-            await Task.Delay(300, ct);
+            await Task.Delay(150, ct);
             _apps.TryFocusExistingWindow("Blender");
             return new ActionResult(true, AssistantState.Done, $"Opened Blender and created your {kindLabel} 3D model, saved as .blend and .glb.");
         }
@@ -851,11 +908,11 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         return new ActionResult(true, AssistantState.Done, $"Scrolled {direction}.");
     }
 
-    private async Task MoveHoverAndClickAsync(int px, int py, Rect highlightRect, string button, CancellationToken ct, int steps = 18)
+    private async Task MoveHoverAndClickAsync(int px, int py, Rect highlightRect, string button, CancellationToken ct, int steps = 12)
     {
-        await Win32Interop.MoveMouseSmoothAsync(px, py, ct, steps: steps, stepDelayMs: 11, onStep: (cx, cy) => _cue.FollowCursorAt(cx, cy));
+        await Win32Interop.MoveMouseSmoothAsync(px, py, ct, steps: steps, stepDelayMs: 6, onStep: (cx, cy) => _cue.FollowCursorAt(cx, cy));
         _cue.ShowHighlightAndRipple(highlightRect);
-        await Task.Delay(55, ct);
+        await Task.Delay(30, ct);
         Win32Interop.ClickAtScreenPoint(px, py, button);
     }
 
@@ -1176,26 +1233,26 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         {
             if (_apps.TryFocusExistingWindow("YouTube"))
             {
-                await Task.Delay(100, ct);
+                await Task.Delay(60, ct);
                 hwnd = Win32Interop.GetForegroundWindow();
                 title = Win32Interop.GetWindowTitle(hwnd);
             }
             else
             {
                 await ExecuteOpenSiteAsync("https://www.youtube.com", ct);
-                hwnd = await WaitForWindowTitleAsync("YouTube", 3000, ct);
+                hwnd = await WaitForWindowTitleAsync("YouTube", 2500, ct);
                 title = Win32Interop.GetWindowTitle(hwnd);
                 if (!title.Contains("YouTube", StringComparison.OrdinalIgnoreCase))
                 {
                     await ExecuteOpenSiteAsync($"https://www.youtube.com/results?search_query={Uri.EscapeDataString(query)}", ct);
                     return new ActionResult(true, AssistantState.Done, $"Searched YouTube for '{query}'.");
                 }
-                await Task.Delay(250, ct);
+                await Task.Delay(120, ct);
             }
         }
 
         await FocusYouTubeSearchBarAsync(hwnd, ct);
-        await Task.Delay(60, ct);
+        await Task.Delay(25, ct);
         if (UiAutomationHelper.IsPasswordElementFocused())
             return new ActionResult(false, AssistantState.Error, "Refused: password field is focused.");
 
@@ -1298,8 +1355,8 @@ public sealed class AssistantController : IActionExecutor, IDisposable
                       + (!string.IsNullOrWhiteSpace(subject) ? $"&su={Uri.EscapeDataString(subject)}" : "");
             await ExecuteOpenSiteAsync(url, ct);
 
-            var gmailHwnd = await WaitForWindowTitleAsync("Gmail", 3500, ct);
-            await Task.Delay(400, ct);
+            var gmailHwnd = await WaitForWindowTitleAsync("Gmail", 3000, ct);
+            await Task.Delay(180, ct);
 
             // Visibly type Subject / Body on screen so the user sees the draft being typed!
             if (gmailHwnd != IntPtr.Zero && !UiAutomationHelper.IsPasswordElementFocused())
@@ -1309,7 +1366,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
                     var toField = UiAutomationHelper.FindAndFocusEditByName(gmailHwnd, "To recipients", "To");
                     if (toField.Ok)
                     {
-                        await Task.Delay(40, ct);
+                        await Task.Delay(20, ct);
                         await Win32Interop.TypeUnicodeByGraphemeAsync(resolvedTo, _ => { }, ct);
                     }
                 }
@@ -1318,7 +1375,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
                     var subField = UiAutomationHelper.FindAndFocusEditByName(gmailHwnd, "Subject");
                     if (subField.Ok)
                     {
-                        await Task.Delay(40, ct);
+                        await Task.Delay(20, ct);
                         await Win32Interop.TypeUnicodeByGraphemeAsync(subject, _ => { }, ct, clearExisting: true);
                     }
                 }
@@ -1328,7 +1385,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
                     if (bodyField.Ok)
                     {
                         if (bodyField.Bounds is not null) _cue.ShowPointerAt(bodyField.Bounds);
-                        await Task.Delay(40, ct);
+                        await Task.Delay(20, ct);
                         await Win32Interop.TypeUnicodeByGraphemeAsync(body, _ => { }, ct);
                         _cue.HideAll();
                     }

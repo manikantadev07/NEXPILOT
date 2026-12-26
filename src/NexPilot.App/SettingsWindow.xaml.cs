@@ -44,6 +44,13 @@ public partial class SettingsWindow : Window
         GmailApi.IsChecked = settings.GmailMode == "api";
         OAuthClientIdBox.Text = settings.GmailOAuthClientId ?? "";
         ProxyUrlBox.Text = string.IsNullOrWhiteSpace(settings.ProxyUrl) ? "https://nexpilot-proxy.vercel.app" : settings.ProxyUrl;
+        FirebaseProjectIdBox.Text = settings.FirebaseProjectId ?? "";
+        var fbSessRaw = _creds.Read(WindowsCredentialStore.FirebaseSessionTarget);
+        var fbSess = string.IsNullOrWhiteSpace(fbSessRaw) ? null : FirebaseAuthClient.ParseAuthResponse(fbSessRaw);
+        bool hasFbKey = FirebaseAuthClient.IsValidApiKey(_creds.Read(WindowsCredentialStore.FirebaseApiKeyTarget));
+        FirebaseStatusText.Text = fbSess is not null
+            ? $"Signed in via Firebase as {fbSess.Email}"
+            : (hasFbKey ? "Firebase Web API key saved. Ready on Login screen." : "Optional: paste your Firebase Web API key.");
         SupabaseUrlBox.Text = settings.SupabaseUrl ?? "";
         SupabaseCacheQaCheck.IsChecked = settings.SupabaseCachePublicQa;
         SyncHistoryCheck.IsChecked = settings.SupabaseSyncHistory;
@@ -394,6 +401,43 @@ public partial class SettingsWindow : Window
         ProxyStatusText.Text = "Proxy URL and token removed.";
     }
 
+    private void SaveFirebase_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.FirebaseProjectId = FirebaseProjectIdBox.Text.Trim();
+        var key = FirebaseApiKeyBox.Password.Trim();
+        if (!string.IsNullOrEmpty(key))
+        {
+            if (!FirebaseAuthClient.IsValidApiKey(key))
+            {
+                FirebaseStatusText.Text = "Firebase Web API key should start with AIza...";
+                return;
+            }
+            _creds.Write(WindowsCredentialStore.FirebaseApiKeyTarget, key);
+            FirebaseApiKeyBox.Clear();
+        }
+        bool ready = FirebaseAuthClient.IsValidApiKey(_creds.Read(WindowsCredentialStore.FirebaseApiKeyTarget));
+        FirebaseStatusText.Text = ready
+            ? "Firebase Auth saved securely on this PC (Credential Manager / DPAPI)."
+            : "Project ID saved. Paste your Firebase Web API key (AIza...) to enable Email/Password sign-in.";
+    }
+
+    private void SignOutFirebase_Click(object sender, RoutedEventArgs e)
+    {
+        _creds.Delete(WindowsCredentialStore.FirebaseSessionTarget);
+        _settings.HasCompletedLogin = false;
+        FirebaseStatusText.Text = "Signed out of Firebase.";
+    }
+
+    private void ForgetFirebase_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.FirebaseProjectId = "";
+        FirebaseProjectIdBox.Clear();
+        FirebaseApiKeyBox.Clear();
+        _creds.Delete(WindowsCredentialStore.FirebaseApiKeyTarget);
+        _creds.Delete(WindowsCredentialStore.FirebaseSessionTarget);
+        FirebaseStatusText.Text = "Firebase configuration and session removed.";
+    }
+
     private void SaveSupabase_Click(object sender, RoutedEventArgs e)
     {
         var url = SupabaseUrlBox.Text.Trim().TrimEnd('/');
@@ -618,6 +662,7 @@ public partial class SettingsWindow : Window
         _settings.GmailMode = GmailApi.IsChecked == true ? "api" : "visible";
         _settings.GmailOAuthClientId = OAuthClientIdBox.Text.Trim();
         _settings.ProxyUrl = ProxyUrlBox.Text.Trim().TrimEnd('/');
+        _settings.FirebaseProjectId = FirebaseProjectIdBox.Text.Trim();
         _settings.SupabaseUrl = SupabaseUrlBox.Text.Trim().TrimEnd('/');
         _settings.SupabaseCachePublicQa = SupabaseCacheQaCheck.IsChecked == true;
         _settings.SupabaseSyncHistory = SyncHistoryCheck.IsChecked == true;

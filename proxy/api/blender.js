@@ -24,6 +24,8 @@ export async function POST(request) {
     userPrompt: `Create Blender scene: ${prompt}\nOutput path: ${outputPath}`,
     jsonMode: true,
     maxTokens: 1200,
+    timeoutMs: 11000,
+    fastMode: false,
     responseSchema: {
       type: "OBJECT",
       properties: {

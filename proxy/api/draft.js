@@ -19,12 +19,14 @@ export async function POST(request) {
   const res = await runSilentFailover({
     systemPrompt:
       'You draft emails for NexPilot. Return ONLY valid JSON with keys "to", "subject", "body". ' +
-      "If the user speaks Telugu and asks for an English email, write clean natural English. " +
+      "Translate cleanly to whichever target language the user asks (e.g., Telugu to English, Hindi, Tamil, Kannada, Malayalam, etc.) in subject and body. " +
       'Normalize unambiguous spoken email addresses; leave "to" empty "" if uncertain.',
     userPrompt: `Address book: ${contacts}\nInstruction: ${instruction}`,
     jsonMode: true,
     skipRedaction: true,
-    maxTokens: 900,
+    maxTokens: 700,
+    timeoutMs: 8000,
+    fastMode: true,
     responseSchema: {
       type: "OBJECT",
       properties: {

@@ -54,6 +54,12 @@ public sealed class FakeExecutor : IActionExecutor
     public Task<ActionResult> ExecuteImport3DAssetAsync(string targetApp, string? query, CancellationToken ct) =>
         Task.FromResult(new ActionResult(true, AssistantState.Done, $"Imported {query} into {targetApp}"));
 
+    public Task<ActionResult> ExecuteSearchInstallAppAsync(string appQuery, CancellationToken ct) =>
+        Task.FromResult(new ActionResult(true, AssistantState.Done, $"Install search for {appQuery}"));
+
+    public Task<ActionResult> ExecuteLinuxLessonAsync(string input, CancellationToken ct) =>
+        Task.FromResult(new ActionResult(true, AssistantState.Done, $"Linux lesson: {input}"));
+
     public Task<ActionResult> ExecuteOpenSiteAsync(string url, CancellationToken ct) =>
         Task.FromResult(new ActionResult(true, AssistantState.Done, $"Opened {url}"));
 
@@ -799,5 +805,87 @@ public class NexPilotTests
         {
             try { if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, true); } catch { }
         }
+    }
+
+    [Fact]
+    public void ParsesFirebaseAuthResponsesAndErrors()
+    {
+        var keyOk = "AIzaSy" + "12345678901234567890123";
+        Assert.True(FirebaseAuthClient.IsValidApiKey(keyOk));
+        Assert.False(FirebaseAuthClient.IsValidApiKey("bad-key"));
+
+        var json = "{\"idToken\":\"tok123\",\"refreshToken\":\"ref456\",\"localId\":\"uid-9\",\"email\":\"user@example.com\",\"expiresIn\":\"3600\"}";
+        var sess = FirebaseAuthClient.ParseAuthResponse(json, nowUnixOverride: 1000);
+        Assert.NotNull(sess);
+        Assert.Equal("tok123", sess.IdToken);
+        Assert.Equal("ref456", sess.RefreshToken);
+        Assert.Equal("uid-9", sess.UserId);
+        Assert.Equal("user@example.com", sess.Email);
+        Assert.Equal(4600, sess.ExpiresAtUnix);
+        Assert.False(sess.IsExpired(4000));
+        Assert.True(sess.IsExpired(4550));
+
+        var roundTrip = FirebaseAuthClient.ParseAuthResponse(FirebaseAuthClient.SerializeSession(sess));
+        Assert.NotNull(roundTrip);
+        Assert.Equal("tok123", roundTrip.IdToken);
+
+        Assert.Contains("Incorrect", FirebaseAuthClient.MapFirebaseError("INVALID_LOGIN_CREDENTIALS"));
+        Assert.Contains("already registered", FirebaseAuthClient.MapFirebaseError("EMAIL_EXISTS"));
+        Assert.Contains("6 characters", FirebaseAuthClient.MapFirebaseError("WEAK_PASSWORD : Password should be at least 6 characters"));
+    }
+
+    [Fact]
+    public void LinuxTutorCatalogAndEvaluationWorkSafely()
+    {
+        var kali = LinuxTutor.ResolveInstallEntry("kali linux");
+        Assert.Equal("Kali Linux (WSL)", kali.DisplayName);
+        Assert.Contains("kali", kali.OfficialUrl, StringComparison.OrdinalIgnoreCase);
+
+        var blender = LinuxTutor.ResolveInstallEntry("blender");
+        Assert.Equal("BlenderFoundation.Blender", blender.WingetId);
+
+        var (ok1, next1, msg1) = LinuxTutor.EvaluatePractice(0, "pwd");
+        Assert.True(ok1);
+        Assert.NotNull(next1);
+        Assert.Equal("ls -la", next1.Command);
+        Assert.Contains("Correct", msg1);
+
+        var (okBad, same, hint) = LinuxTutor.EvaluatePractice(0, "rm -rf /");
+        Assert.False(okBad);
+        Assert.Equal("pwd", same!.Command);
+        Assert.Contains("pwd", hint);
+    }
+
+    [Theory]
+    [InlineData("install blender", ActionType.SearchInstallApp)]
+    [InlineData("download chatgpt app", ActionType.SearchInstallApp)]
+    [InlineData("బ్లెండర్ ఇన్స్టాల్ చేయి", ActionType.SearchInstallApp)]
+    [InlineData("learn kali linux", ActionType.LinuxLesson)]
+    [InlineData("linux practice pwd", ActionType.LinuxLesson)]
+    [InlineData("లైనక్స్ నేర్పు", ActionType.LinuxLesson)]
+    [InlineData("list open windows", ActionType.WindowAction)]
+    [InlineData("create youtube thumbnail", ActionType.OpenSite)]
+    [InlineData("sfx explosion", ActionType.OpenSite)]
+    [InlineData("open whatsapp web", ActionType.OpenSite)]
+    [InlineData("వాట్సాప్ వెబ్ ఓపెన్ చేయి", ActionType.OpenSite)]
+    public void ParsesV16ProductivityAndLearningCommands(string input, ActionType expected)
+    {
+        var p = CommandParser.TryParseLocal(input, 1);
+        Assert.NotNull(p);
+        Assert.Equal(expected, p.Type);
+    }
+
+    [Fact]
+    public void ValidatesV16DispatcherAndThinkingFallback()
+    {
+        Assert.Null(ActionDispatcher.ValidateProposal(new ActionProposal("wl1", ActionType.WindowAction, 1, Direction: "list")));
+        Assert.Null(ActionDispatcher.ValidateProposal(new ActionProposal("in1", ActionType.SearchInstallApp, 1, Target: "Blender")));
+        Assert.NotNull(ActionDispatcher.ValidateProposal(new ActionProposal("in2", ActionType.SearchInstallApp, 1, Target: "calc & whoami")));
+        Assert.Null(ActionDispatcher.ValidateProposal(new ActionProposal("lx1", ActionType.LinuxLesson, 1, Text: "pwd")));
+
+        Assert.True(GeminiClient.ShouldRetryWithoutThinking(400, "Unknown name 'thinkingConfig': Cannot find field."));
+        Assert.True(GeminiClient.ShouldRetryWithoutThinking(400, "thinkingBudget is not supported for this model"));
+        Assert.False(GeminiClient.ShouldRetryWithoutThinking(429, "thinking quota exceeded"));
+        Assert.False(GeminiClient.ShouldRetryWithoutThinking(400, "API key not valid"));
     }
 }

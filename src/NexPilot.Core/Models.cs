@@ -49,6 +49,8 @@ public enum ActionType
     CreateUnityProject,
     Search3DAssets,
     Import3DAsset,
+    SearchInstallApp,
+    LinuxLesson,
     TypeText,
     PressKey,
     SearchYouTube,
@@ -143,6 +145,10 @@ public sealed class NexPilotSettings
     public string? GmailOAuthClientId { get; set; }
     public string? GmailOAuthClientSecretKeyName { get; set; }
     public string? ProxyUrl { get; set; }
+    public string? FirebaseProjectId { get; set; }
+    public bool HasCompletedLogin { get; set; }
+    public bool HasCompletedFirstTutorial { get; set; }
+    public string TutorialLanguage { get; set; } = "te"; // "te" | "en"
     /// <summary>
     /// When true (admin-distributed SaaS builds), end users cannot enter personal API keys;
     /// all AI calls route centrally through ProxyUrl with server-side quota enforcement.

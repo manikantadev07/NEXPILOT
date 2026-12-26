@@ -128,30 +128,27 @@
                             <Border Background="#F1F5F9" CornerRadius="10" Padding="8,4" Margin="0,0,6,6"><TextBlock x:Name="HealthGmail" Text="Gmail: Visible" FontSize="11.5" Foreground="#475569"/></Border>
                         </WrapPanel>
 
-                        <!-- Multi-Provider AI API Configuration -->
-                        <TextBlock Text="AI Provider &amp; API Keys (Windows Credential Manager)" FontSize="12" FontWeight="SemiBold" Foreground="#0F172A"/>
-                        <TextBlock Text="Choose any provider below. Keys are saved securely on this PC only. Real-time Live Voice uses Gemini or Proxy."
-                                   FontSize="11" Foreground="#64748B" TextWrapping="Wrap" Margin="0,2,0,6"/>
-                        <ComboBox x:Name="ProviderCombo" Height="30" Margin="0,0,0,4" SelectionChanged="ProviderCombo_SelectionChanged"/>
-                        <TextBlock x:Name="ProviderCapsText" FontSize="11" Foreground="#1565D8" TextWrapping="Wrap" Margin="0,0,0,4"/>
-                        <TextBlock Text="Model name" FontSize="11" Foreground="#475569"/>
-                        <TextBox x:Name="ProviderModelBox" Height="28" Padding="6,3" Margin="0,2,0,4"/>
-                        <StackPanel x:Name="ProviderBaseUrlPanel" Visibility="Collapsed" Margin="0,0,0,4">
-                            <TextBlock Text="Base URL (https:// or http://localhost)" FontSize="11" Foreground="#475569"/>
-                            <TextBox x:Name="ProviderBaseUrlBox" Height="28" Padding="6,3" Margin="0,2,0,0"/>
+                        <!-- Multi-Provider AI API hint (centralized under Start screen ••• menu!) -->
+                        <Border Background="#EFF6FF" BorderBrush="#BFDBFE" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,0,8">
+                            <TextBlock Text="To add or switch your Custom API Key (auto-detect model), click the ••• menu above the Start button."
+                                       FontSize="11.5" Foreground="#1E40AF" TextWrapping="Wrap"/>
+                        </Border>
+                        <StackPanel Visibility="Collapsed">
+                            <ComboBox x:Name="ProviderCombo" Height="30" SelectionChanged="ProviderCombo_SelectionChanged"/>
+                            <TextBlock x:Name="ProviderCapsText"/>
+                            <TextBox x:Name="ProviderModelBox"/>
+                            <StackPanel x:Name="ProviderBaseUrlPanel">
+                                <TextBox x:Name="ProviderBaseUrlBox"/>
+                            </StackPanel>
+                            <StackPanel x:Name="ProviderKeyPanel">
+                                <TextBlock x:Name="ProviderKeyLabel"/>
+                                <PasswordBox x:Name="GeminiKeyBox"/>
+                            </StackPanel>
+                            <Button x:Name="GetKeyBtn" Click="GetApiKey_Click"/>
+                            <Button x:Name="ForgetKeyBtn" Click="ForgetGemini_Click"/>
+                            <TextBlock x:Name="GeminiStatusText"/>
+                            <TextBlock x:Name="SavedProvidersText"/>
                         </StackPanel>
-                        <StackPanel x:Name="ProviderKeyPanel">
-                            <TextBlock x:Name="ProviderKeyLabel" Text="API Key" FontSize="11" Foreground="#475569"/>
-                            <PasswordBox x:Name="GeminiKeyBox" Height="32" Padding="6,4" Margin="0,2,0,6"/>
-                        </StackPanel>
-                        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
-                            <Button x:Name="GetKeyBtn" Content="Get key" Padding="10,5" Margin="0,0,6,0" Click="GetApiKey_Click" Cursor="Hand"/>
-                            <Button Content="Test" Padding="10,5" Margin="0,0,6,0" Click="TestGemini_Click" Cursor="Hand"/>
-                            <Button Content="Save &amp; Use" Padding="10,5" Margin="0,0,6,0" Click="SaveGemini_Click" Cursor="Hand"/>
-                            <Button x:Name="ForgetKeyBtn" Content="Forget" Padding="10,5" Click="ForgetGemini_Click" Cursor="Hand"/>
-                        </StackPanel>
-                        <TextBlock x:Name="GeminiStatusText" FontSize="11" Foreground="#475569" TextWrapping="Wrap" Margin="0,0,0,4"/>
-                        <TextBlock x:Name="SavedProvidersText" FontSize="10.5" Foreground="#64748B" TextWrapping="Wrap" Margin="0,0,0,10"/>
 
                         <!-- Optional Proxy Server (no personal Gemini key needed!) -->
                         <TextBlock Text="Proxy Server (optional — hide master key on Vercel)" FontSize="12" FontWeight="SemiBold" Foreground="#0F172A"/>
@@ -163,6 +160,19 @@
                             <Button Content="Forget proxy" Padding="10,5" Click="ForgetProxy_Click" Cursor="Hand"/>
                         </StackPanel>
                         <TextBlock x:Name="ProxyStatusText" FontSize="11" Foreground="#475569" TextWrapping="Wrap" Margin="0,0,0,10"/>
+
+                        <!-- Firebase Authentication (Login Screen) -->
+                        <TextBlock Text="Firebase Auth (Login Screen — Email &amp; Password)" FontSize="12" FontWeight="SemiBold" Foreground="#0F172A"/>
+                        <TextBlock Text="Enter your Firebase Project ID and Web API key to enable Login screen sign-in &amp; password resets."
+                                   FontSize="11" Foreground="#64748B" TextWrapping="Wrap" Margin="0,2,0,4"/>
+                        <TextBox x:Name="FirebaseProjectIdBox" Height="28" Padding="6,3" Margin="0,0,0,4" ToolTip="Firebase Project ID (optional)"/>
+                        <PasswordBox x:Name="FirebaseApiKeyBox" Height="30" Padding="6,3" Margin="0,0,0,6" ToolTip="Firebase Web API Key (AIza...) — stored securely on this PC"/>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                            <Button Content="Save Firebase" Padding="10,5" Margin="0,0,6,0" Click="SaveFirebase_Click" Cursor="Hand"/>
+                            <Button Content="Sign Out" Padding="10,5" Margin="0,0,6,0" Click="SignOutFirebase_Click" Cursor="Hand"/>
+                            <Button Content="Forget" Padding="10,5" Click="ForgetFirebase_Click" Cursor="Hand"/>
+                        </StackPanel>
+                        <TextBlock x:Name="FirebaseStatusText" FontSize="11" Foreground="#475569" TextWrapping="Wrap" Margin="0,0,0,10"/>
 
                         <!-- Supabase Shared Database (Workflows & Public Q&A Cache) -->
                         <TextBlock Text="Supabase Database (Shared Workflows &amp; Q&amp;A Cache)" FontSize="12" FontWeight="SemiBold" Foreground="#0F172A"/>
