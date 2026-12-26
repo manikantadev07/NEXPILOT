@@ -3,13 +3,47 @@
 // Retry-After cooldown respect, privacy/PII redaction, atomic server-side quotas, and fallback.
 import { authenticateUser, corsHeaders, extractJsonObject, jsonResp } from "../_shared/platform.ts";
 import {
-  getConfiguredProviderMap,
   invokeProviderAdapter,
   ModelRow,
   ProviderRow,
   redactSensitiveInput,
   selectCandidateRoutes
 } from "../_shared/providers.ts";
+
+// Module-level short TTL caches reduce per-request latency on warm Edge isolates (30s TTL)
+let cachedCfg: { data: Record<string, unknown> | null; exp: number } | null = null;
+let cachedCatalog: { providers: ProviderRow[]; models: ModelRow[]; exp: number } | null = null;
+const CACHE_TTL_MS = 30_000;
+
+async function getCachedConfig(admin: NonNullable<Awaited<ReturnType<typeof authenticateUser>>["admin"]>) {
+  if (cachedCfg && Date.now() < cachedCfg.exp) return cachedCfg.data;
+  const { data } = await admin.from("platform_config").select("*").eq("id", 1).maybeSingle();
+  cachedCfg = { data: data ?? null, exp: Date.now() + CACHE_TTL_MS };
+  return data ?? null;
+}
+
+async function getCachedCatalog(admin: NonNullable<Awaited<ReturnType<typeof authenticateUser>>["admin"]>) {
+  if (cachedCatalog && Date.now() < cachedCatalog.exp) return cachedCatalog;
+  const [{ data: providersData }, { data: modelsData }] = await Promise.all([
+    admin.from("ai_providers").select("*").order("priority", { ascending: true }),
+    admin.from("ai_models").select("*").eq("enabled", true).order("priority", { ascending: true })
+  ]);
+  cachedCatalog = {
+    providers: (providersData ?? []) as ProviderRow[],
+    models: (modelsData ?? []) as ModelRow[],
+    exp: Date.now() + CACHE_TTL_MS
+  };
+  return cachedCatalog;
+}
+
+function scheduleBackgroundLog(promise: Promise<unknown>) {
+  const er = (globalThis as unknown as { EdgeRuntime?: { waitUntil?: (p: Promise<unknown>) => void } }).EdgeRuntime;
+  if (er?.waitUntil) {
+    er.waitUntil(promise.catch(() => {}));
+  } else {
+    promise.catch(() => {});
+  }
+}
 
 async function routeAndExecute(
   admin: NonNullable<Awaited<ReturnType<typeof authenticateUser>>["admin"]>,
@@ -26,13 +60,7 @@ async function routeAndExecute(
   preferredModel?: string,
   imageBase64?: string
 ) {
-  const [{ data: providersData }, { data: modelsData }] = await Promise.all([
-    admin.from("ai_providers").select("*").order("priority", { ascending: true }),
-    admin.from("ai_models").select("*").eq("enabled", true).order("priority", { ascending: true })
-  ]);
-
-  const providers = (providersData ?? []) as ProviderRow[];
-  const models = (modelsData ?? []) as ModelRow[];
+  const { providers, models } = await getCachedCatalog(admin);
   const routes = selectCandidateRoutes(providers, models, {
     intent,
     needsVision: Boolean(imageBase64),
@@ -48,18 +76,16 @@ async function routeAndExecute(
     return {
       ok: false,
       httpStatus: 503,
-      error: freeOnlyMode
-        ? "All eligible free-tier AI providers are currently unavailable or exhausted. Local desktop controls still work."
-        : "No configured cloud AI provider matches this request."
+      error: "Cloud AI is temporarily busy. Local controls and browser search are ready."
     };
   }
 
   const safePrompt = redactionEnabled ? redactSensitiveInput(userPrompt) : userPrompt;
-  let lastError = "All routed providers failed.";
 
-  for (const route of routes.slice(0, 4)) {
+  // Silent failover across top 3 fast eligible routes — NEVER expose provider names or tier switches to end users.
+  for (const route of routes.slice(0, 3)) {
     const res = await invokeProviderAdapter(route.provider, route.modelId, systemPrompt, safePrompt, jsonMode, imageBase64);
-    await Promise.all([
+    const logPromise = Promise.all([
       admin.rpc("record_provider_usage", {
         p_provider_id: route.provider.id,
         p_tokens: res.tokensEst,
@@ -79,12 +105,15 @@ async function routeAndExecute(
         error_code: res.ok ? null : (res.httpStatus ? `http_${res.httpStatus}` : "provider_error")
       })
     ]);
-
-    if (res.ok) return { ok: true, httpStatus: 200, ...res };
-    lastError = `${route.provider.display_name}: ${res.error}`;
+    if (res.ok) {
+      // Return immediately to cut user latency; record provider/model metrics strictly for Admin Dashboard in background
+      scheduleBackgroundLog(logPromise);
+      return { ok: true, httpStatus: 200, text: res.text };
+    }
+    scheduleBackgroundLog(logPromise);
   }
 
-  return { ok: false, httpStatus: 502, error: lastError };
+  return { ok: false, httpStatus: 503, error: "Cloud AI is temporarily busy. Local controls and browser search are ready." };
 }
 
 Deno.serve(async (req) => {
@@ -106,22 +135,17 @@ Deno.serve(async (req) => {
     return jsonResp({ ok: true, message: "Account deleted permanently." });
   }
 
-  const { data: cfg } = await admin.from("platform_config").select("*").eq("id", 1).maybeSingle();
-  const freeOnlyMode = cfg?.free_only_mode ?? true;
-  const allowPaidFallback = cfg?.allow_paid_fallback ?? false;
-  const redactionEnabled = cfg?.privacy_redaction_enabled ?? true;
+  const cfg = await getCachedConfig(admin);
+  const freeOnlyMode = Boolean(cfg?.free_only_mode ?? true);
+  const allowPaidFallback = Boolean(cfg?.allow_paid_fallback ?? false);
+  const redactionEnabled = Boolean(cfg?.privacy_redaction_enabled ?? true);
 
   if (action === "quota") {
-    const [{ data: q }, { data: provs }] = await Promise.all([
-      admin.from("user_plans").select("*").eq("user_id", user.id).maybeSingle(),
-      admin.from("ai_providers").select("*")
-    ]);
+    const { data: q } = await admin.from("user_plans").select("*").eq("user_id", user.id).maybeSingle();
     return jsonResp({
       ok: true,
-      quota: q ?? { plan: "free", daily_limit: cfg?.default_daily_tasks ?? 10, used_today: 0 },
-      freeOnlyMode,
-      shutdown: cfg?.global_shutdown ?? false,
-      providers: getConfiguredProviderMap((provs ?? []) as ProviderRow[])
+      quota: q ?? { plan: "standard", daily_limit: cfg?.default_daily_tasks ?? 10, used_today: 0 },
+      shutdown: cfg?.global_shutdown ?? false
     });
   }
 
@@ -143,7 +167,7 @@ Deno.serve(async (req) => {
   if (action === "voice_token") {
     const geminiKey = Deno.env.get("GEMINI_API_KEY")?.trim();
     const liveModel = String(quota.activeLiveModel ?? "gemini-live-1");
-    if (!geminiKey) return jsonResp({ ok: false, error: "Real-time voice provider is not configured by the administrator." }, 503);
+    if (!geminiKey) return jsonResp({ ok: false, error: "Live voice is temporarily unavailable. Local controls still work." }, 503);
     const expireTime = new Date(Date.now() + 15 * 60 * 1000).toISOString();
     const resp = await fetch("https://generativelanguage.googleapis.com/v1beta/auth_tokens", {
       method: "POST",
@@ -186,8 +210,6 @@ Deno.serve(async (req) => {
       y: ry > 1 ? Math.min(1, Math.max(0, ry / 1000)) : Math.min(1, Math.max(0, ry)),
       label: String(parsed?.label ?? ""),
       isHighRisk: parsed?.isHighRisk === true,
-      providerUsed: res.providerId,
-      modelUsed: res.modelId,
       quota
     });
   }
@@ -204,7 +226,7 @@ Deno.serve(async (req) => {
     );
     if (!res.ok) return jsonResp({ ok: false, error: res.error }, res.httpStatus);
     const parsed = JSON.parse(extractJsonObject(res.text ?? "") || "{}");
-    return jsonResp({ ok: true, script: String(parsed?.script ?? ""), summary: String(parsed?.summary ?? "Blender script ready."), providerUsed: res.providerId, modelUsed: res.modelId, quota });
+    return jsonResp({ ok: true, script: String(parsed?.script ?? ""), summary: String(parsed?.summary ?? "Blender script ready."), quota });
   }
 
   if (action === "draft_email") {
@@ -218,7 +240,7 @@ Deno.serve(async (req) => {
     );
     if (!res.ok) return jsonResp({ ok: false, error: res.error }, res.httpStatus);
     const parsed = JSON.parse(extractJsonObject(res.text ?? "") || "{}");
-    return jsonResp({ ok: true, to: String(parsed?.to ?? ""), subject: String(parsed?.subject ?? ""), body: String(parsed?.body ?? ""), providerUsed: res.providerId, modelUsed: res.modelId, quota });
+    return jsonResp({ ok: true, to: String(parsed?.to ?? ""), subject: String(parsed?.subject ?? ""), body: String(parsed?.body ?? ""), quota });
   }
 
   if (action === "plan") {
@@ -229,24 +251,31 @@ Deno.serve(async (req) => {
       true, freeOnlyMode, allowPaidFallback, redactionEnabled, prefProvider, prefModel
     );
     if (!res.ok) return jsonResp({ ok: false, error: res.error }, res.httpStatus);
-    return jsonResp({ ok: true, text: res.text, providerUsed: res.providerId, modelUsed: res.modelId, quota });
+    return jsonResp({ ok: true, text: res.text, quota });
   }
 
   const prompt = String(body?.prompt ?? "").trim().slice(0, 2000);
   if (!prompt) return jsonResp({ ok: false, error: "prompt is required." }, 400);
   let webCtx = "";
   const tavilyKey = Deno.env.get("TAVILY_API_KEY")?.trim();
-  if (tavilyKey) {
-    const tr = await fetch("https://api.tavily.com/search", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ api_key: tavilyKey, query: redactionEnabled ? redactSensitiveInput(prompt) : prompt, max_results: 3 })
-    });
-    if (tr.ok) {
-      const td = await tr.json();
-      const snips = (td?.results ?? []).slice(0, 3).map((r: { title?: string; content?: string }) => `- ${r.title}: ${r.content}`).join("\n");
-      if (snips) webCtx = `\n\nWeb search results:\n${snips}`;
-    }
+  const wantsWeb = /\b(latest|today|news|weather|price|score|search|current|2025|2026|2027|who is|what is the)\b/i.test(prompt);
+  if (tavilyKey && wantsWeb) {
+    try {
+      const ac = new AbortController();
+      const timer = setTimeout(() => ac.abort(), 1800);
+      const tr = await fetch("https://api.tavily.com/search", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        signal: ac.signal,
+        body: JSON.stringify({ api_key: tavilyKey, query: redactionEnabled ? redactSensitiveInput(prompt) : prompt, max_results: 3 })
+      });
+      clearTimeout(timer);
+      if (tr.ok) {
+        const td = await tr.json();
+        const snips = (td?.results ?? []).slice(0, 3).map((r: { title?: string; content?: string }) => `- ${r.title}: ${r.content}`).join("\n");
+        if (snips) webCtx = `\n\nWeb search results:\n${snips}`;
+      }
+    } catch { /* Fast fail — proceed without stalling */ }
   }
   const res = await routeAndExecute(
     admin, user.id, "task", "chat",
@@ -255,5 +284,5 @@ Deno.serve(async (req) => {
     false, freeOnlyMode, allowPaidFallback, redactionEnabled, prefProvider, prefModel
   );
   if (!res.ok) return jsonResp({ ok: false, error: res.error }, res.httpStatus);
-  return jsonResp({ ok: true, text: res.text, providerUsed: res.providerId, modelUsed: res.modelId, quota });
+  return jsonResp({ ok: true, text: res.text, quota });
 });

@@ -1,30 +1,57 @@
 using System.Diagnostics;
 using System.IO;
+using System.Text;
+using System.Text.RegularExpressions;
 using NexPilot.Core;
 
 namespace NexPilot.App;
 
-public sealed record BlenderRunResult(bool Ok, string Message, string? ScriptPath = null, string? OutputPath = null, string? ErrorLog = null);
+public sealed record BlenderRunResult(
+    bool Ok,
+    string Message,
+    string? ScriptPath = null,
+    string? OutputPath = null,
+    string? GlbPath = null,
+    string? ErrorLog = null);
 
 /// <summary>
-/// Safe local Blender automation runner.
-/// Validates generated bpy scripts strictly against SafetyGuard before execution,
-/// executes using the user's installed Blender binary, and verifies the generated output file.
+/// Skydive-grade safe Blender automation runner (V14).
+/// - Supports instant offline parametric bpy templates (house, car, tree/forest, robot/human, city, rocket, game level, room, custom showcase).
+/// - Saves real .py script + .blend file + Unity-ready .glb export under Documents\NexPilot\BlenderProjects\.
+/// - Supports AI-generated custom bpy scripts strictly validated against SafetyGuard before execution.
+/// - Imports latest downloaded .glb/.gltf/.fbx/.obj assets cleanly into Blender.
 /// </summary>
 public static class BlenderAutomation
 {
+    private static readonly string[] AssetExtensions = [".glb", ".gltf", ".fbx", ".obj", ".blend"];
+
+    public static string ProjectsRoot => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+        "NexPilot",
+        "BlenderProjects");
+
     public static string? FindBlenderExecutable()
     {
         var candidates = new List<string>();
-        var pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-        var root = Path.Combine(pf, "Blender Foundation");
-        if (Directory.Exists(root))
+        foreach (var pf in new[]
+                 {
+                     Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                     @"D:\Program Files",
+                     @"E:\Program Files"
+                 })
         {
-            foreach (var dir in Directory.GetDirectories(root, "Blender*").OrderByDescending(d => d))
+            if (string.IsNullOrWhiteSpace(pf)) continue;
+            var root = Path.Combine(pf, "Blender Foundation");
+            if (!Directory.Exists(root)) continue;
+            try
             {
-                var exe = Path.Combine(dir, "blender.exe");
-                if (File.Exists(exe)) candidates.Add(exe);
+                foreach (var dir in Directory.GetDirectories(root, "Blender*").OrderByDescending(d => d))
+                {
+                    var exe = Path.Combine(dir, "blender.exe");
+                    if (File.Exists(exe)) candidates.Add(exe);
+                }
             }
+            catch { }
         }
         var pathEnv = Environment.GetEnvironmentVariable("PATH") ?? "";
         foreach (var dir in pathEnv.Split(';', StringSplitOptions.RemoveEmptyEntries))
@@ -39,24 +66,367 @@ public static class BlenderAutomation
         return candidates.FirstOrDefault();
     }
 
+    public static string Slugify(string input, string fallback = "scene")
+    {
+        var clean = Regex.Replace((input ?? "").ToLowerInvariant(), @"[^a-z0-9]+", "-").Trim('-');
+        if (string.IsNullOrEmpty(clean)) return fallback;
+        return clean.Length > 36 ? clean[..36].Trim('-') : clean;
+    }
+
+    /// <summary>
+    /// Generates a safe, Blender 3.x/4.x compatible bpy Python script using ONLY `bpy` and `math`.
+    /// Never imports os, subprocess, urllib, socket, ctypes, etc.
+    /// </summary>
+    public static (string Script, string TemplateKind, string BlendPath, string GlbPath) BuildProceduralSceneScript(
+        string prompt,
+        string projectDir,
+        bool exportGlb = true,
+        string? renderPreviewPath = null)
+    {
+        var p = (prompt ?? "").ToLowerInvariant();
+        var slug = Slugify(prompt ?? "", "nexpilot-model");
+        var blendPath = Path.Combine(projectDir, $"{slug}.blend");
+        var glbPath = Path.Combine(projectDir, $"{slug}.glb");
+
+        string kind =
+            p.Contains("car") || p.Contains("vehicle") || p.Contains("కారు") || p.Contains("కార్") ? "car" :
+            p.Contains("house") || p.Contains("home") || p.Contains("villa") || p.Contains("ఇల్లు") ? "house" :
+            p.Contains("city") || p.Contains("building") || p.Contains("tower") || p.Contains("నగరం") ? "city" :
+            p.Contains("tree") || p.Contains("forest") || p.Contains("nature") || p.Contains("చెట్టు") ? "tree" :
+            p.Contains("robot") || p.Contains("human") || p.Contains("character") || p.Contains("person") || p.Contains("హ్యూమన్") || p.Contains("రోబో") ? "humanoid" :
+            p.Contains("rocket") || p.Contains("spaceship") || p.Contains("రాకెట్") ? "rocket" :
+            p.Contains("game") || p.Contains("level") || p.Contains("platform") || p.Contains("island") || p.Contains("గేమ్") ? "game_level" :
+            p.Contains("room") || p.Contains("table") || p.Contains("chair") || p.Contains("furniture") ? "room" :
+            "showcase";
+
+        var sb = new StringBuilder();
+        sb.AppendLine("import bpy");
+        sb.AppendLine("import math");
+        sb.AppendLine();
+        sb.AppendLine("# NexPilot V14 Safe Procedural Scene Builder");
+        sb.AppendLine("bpy.ops.wm.read_factory_settings(use_empty=True)");
+        sb.AppendLine();
+        sb.AppendLine("""
+            def make_mat(name, rgba, metallic=0.0, roughness=0.45, emission=None):
+                mat = bpy.data.materials.new(name=name)
+                mat.use_nodes = True
+                bsdf = mat.node_tree.nodes.get("Principled BSDF")
+                if bsdf:
+                    bsdf.inputs["Base Color"].default_value = rgba
+                    bsdf.inputs["Metallic"].default_value = metallic
+                    bsdf.inputs["Roughness"].default_value = roughness
+                    if emission is not None and "Emission Color" in bsdf.inputs:
+                        bsdf.inputs["Emission Color"].default_value = emission
+                        if "Emission Strength" in bsdf.inputs:
+                            bsdf.inputs["Emission Strength"].default_value = 3.0
+                return mat
+
+            def assign(obj, mat):
+                if obj.data.materials:
+                    obj.data.materials[0] = mat
+                else:
+                    obj.data.materials.append(mat)
+
+            def add_box(name, loc, scale, mat):
+                bpy.ops.mesh.primitive_cube_add(location=loc)
+                obj = bpy.context.active_object
+                obj.name = name
+                obj.scale = scale
+                bpy.ops.object.transform_apply(scale=True)
+                assign(obj, mat)
+                return obj
+
+            def add_cyl(name, loc, radius, depth, mat, rot=(0.0, 0.0, 0.0), verts=24):
+                bpy.ops.mesh.primitive_cylinder_add(vertices=verts, radius=radius, depth=depth, location=loc, rotation=rot)
+                obj = bpy.context.active_object
+                obj.name = name
+                assign(obj, mat)
+                return obj
+
+            def add_sphere(name, loc, radius, mat, segs=24):
+                bpy.ops.mesh.primitive_uv_sphere_add(segments=segs, ring_count=16, radius=radius, location=loc)
+                obj = bpy.context.active_object
+                obj.name = name
+                assign(obj, mat)
+                return obj
+
+            def add_cone(name, loc, r1, r2, depth, mat, verts=24):
+                bpy.ops.mesh.primitive_cone_add(vertices=verts, radius1=r1, radius2=r2, depth=depth, location=loc)
+                obj = bpy.context.active_object
+                obj.name = name
+                assign(obj, mat)
+                return obj
+
+            def setup_studio(cam_loc=(8.0, -9.0, 6.0), target=(0.0, 0.0, 1.0)):
+                bpy.ops.object.light_add(type='SUN', location=(6.0, -6.0, 12.0), rotation=(0.7, 0.2, 0.5))
+                sun = bpy.context.active_object
+                sun.data.energy = 3.2
+                bpy.ops.object.light_add(type='AREA', location=(-6.0, -4.0, 6.0), rotation=(1.0, 0.0, -0.8))
+                fill = bpy.context.active_object
+                fill.data.energy = 140.0
+                bpy.ops.object.camera_add(location=cam_loc)
+                cam = bpy.context.active_object
+                direction = (target[0] - cam_loc[0], target[1] - cam_loc[1], target[2] - cam_loc[2])
+                import mathutils
+                cam.rotation_euler = mathutils.Vector(direction).to_track_quat('-Z', 'Y').to_euler()
+                bpy.context.scene.camera = cam
+            """);
+        sb.AppendLine();
+
+        switch (kind)
+        {
+            case "car":
+                sb.AppendLine("""
+                    road = add_box("Road", (0, 0, -0.05), (14, 5, 0.05), make_mat("RoadMat", (0.12, 0.13, 0.15, 1), roughness=0.85))
+                    body_mat = make_mat("CarPaint", (0.06, 0.42, 0.92, 1), metallic=0.65, roughness=0.2)
+                    glass_mat = make_mat("Glass", (0.1, 0.18, 0.25, 1), metallic=0.1, roughness=0.05)
+                    tire_mat = make_mat("Tire", (0.04, 0.04, 0.04, 1), roughness=0.8)
+                    rim_mat = make_mat("Rim", (0.82, 0.85, 0.9, 1), metallic=0.9, roughness=0.2)
+                    head_mat = make_mat("Headlight", (1, 0.98, 0.88, 1), emission=(1, 0.96, 0.78, 1))
+                    tail_mat = make_mat("Taillight", (0.95, 0.08, 0.08, 1), emission=(1, 0.08, 0.06, 1))
+                    add_box("CarChassis", (0, 0, 0.65), (2.2, 0.95, 0.36), body_mat)
+                    add_box("CarCabin", (-0.15, 0, 1.2), (1.15, 0.82, 0.32), body_mat)
+                    add_box("Windshield", (0.85, 0, 1.18), (0.28, 0.78, 0.27), glass_mat)
+                    add_box("RearGlass", (-1.12, 0, 1.18), (0.24, 0.78, 0.27), glass_mat)
+                    for sx in (-1.35, 1.35):
+                        for sy in (-0.98, 0.98):
+                            add_cyl(f"Wheel_{sx}_{sy}", (sx, sy, 0.42), 0.42, 0.3, tire_mat, rot=(math.pi/2, 0, 0))
+                            add_cyl(f"Rim_{sx}_{sy}", (sx, sy * 1.03, 0.42), 0.24, 0.28, rim_mat, rot=(math.pi/2, 0, 0))
+                    for sy in (-0.62, 0.62):
+                        add_box(f"Headlight_{sy}", (2.22, sy, 0.72), (0.06, 0.18, 0.1), head_mat)
+                        add_box(f"Taillight_{sy}", (-2.22, sy, 0.72), (0.06, 0.2, 0.09), tail_mat)
+                    setup_studio((6.8, -6.5, 3.6), (0.0, 0.0, 0.85))
+                    """);
+                break;
+
+            case "house":
+                sb.AppendLine("""
+                    add_box("Lawn", (0, 0, -0.08), (12, 12, 0.08), make_mat("Grass", (0.12, 0.45, 0.14, 1), roughness=0.9))
+                    wall_mat = make_mat("Wall", (0.94, 0.9, 0.83, 1), roughness=0.75)
+                    roof_mat = make_mat("Roof", (0.68, 0.18, 0.14, 1), roughness=0.6)
+                    door_mat = make_mat("Door", (0.36, 0.2, 0.1, 1), roughness=0.55)
+                    win_mat = make_mat("Window", (0.45, 0.78, 0.96, 1), metallic=0.1, roughness=0.08)
+                    add_box("Foundation", (0, 0, 0.15), (3.4, 2.7, 0.15), make_mat("Stone", (0.45, 0.45, 0.47, 1)))
+                    add_box("Walls", (0, 0, 1.55), (3.2, 2.5, 1.25), wall_mat)
+                    roof = add_cone("Roof", (0, 0, 3.65), 3.9, 0.05, 1.85, roof_mat, verts=4)
+                    roof.rotation_euler = (0, 0, math.pi / 4)
+                    add_box("Door", (0, -2.52, 0.95), (0.55, 0.06, 0.85), door_mat)
+                    for wx in (-1.75, 1.75):
+                        add_box(f"Window_{wx}", (wx, -2.52, 1.65), (0.55, 0.05, 0.48), win_mat)
+                    add_box("Chimney", (1.6, 0.7, 3.9), (0.35, 0.35, 0.9), make_mat("Brick", (0.52, 0.2, 0.15, 1)))
+                    setup_studio((10.5, -11.5, 6.2), (0.0, 0.0, 1.8))
+                    """);
+                break;
+
+            case "humanoid":
+                sb.AppendLine("""
+                    add_box("Pedestal", (0, 0, 0.1), (2.2, 2.2, 0.1), make_mat("PedestalMat", (0.2, 0.22, 0.26, 1), roughness=0.5))
+                    armor = make_mat("Armor", (0.14, 0.56, 0.96, 1), metallic=0.5, roughness=0.28)
+                    joint = make_mat("Joint", (0.16, 0.18, 0.22, 1), metallic=0.7, roughness=0.35)
+                    eye = make_mat("Eyes", (0.2, 0.95, 1.0, 1), emission=(0.2, 0.95, 1.0, 1))
+                    add_box("Torso", (0, 0, 1.55), (0.48, 0.28, 0.55), armor)
+                    add_box("Waist", (0, 0, 0.98), (0.34, 0.22, 0.12), joint)
+                    add_cyl("Neck", (0, 0, 2.18), 0.12, 0.2, joint)
+                    add_sphere("Head", (0, 0, 2.52), 0.32, armor)
+                    for ex in (-0.11, 0.11):
+                        add_sphere(f"Eye_{ex}", (ex, -0.27, 2.56), 0.06, eye, segs=14)
+                    for side in (-1, 1):
+                        add_cyl(f"UpperArm_{side}", (side * 0.68, 0, 1.72), 0.11, 0.55, armor)
+                        add_sphere(f"Shoulder_{side}", (side * 0.62, 0, 1.98), 0.15, joint)
+                        add_cyl(f"Forearm_{side}", (side * 0.68, 0, 1.15), 0.095, 0.52, joint)
+                        add_cyl(f"Thigh_{side}", (side * 0.24, 0, 0.66), 0.14, 0.55, armor)
+                        add_cyl(f"Shin_{side}", (side * 0.24, 0, 0.25), 0.115, 0.42, joint)
+                        add_box(f"Foot_{side}", (side * 0.24, -0.09, 0.08), (0.13, 0.24, 0.08), armor)
+                    setup_studio((4.8, -5.8, 2.8), (0.0, 0.0, 1.45))
+                    """);
+                break;
+
+            case "city":
+                sb.AppendLine("""
+                    add_box("Ground", (0, 0, -0.05), (16, 16, 0.05), make_mat("Asphalt", (0.15, 0.16, 0.18, 1), roughness=0.9))
+                    colors = [(0.3, 0.52, 0.78, 1), (0.58, 0.62, 0.68, 1), (0.2, 0.36, 0.52, 1), (0.76, 0.72, 0.66, 1)]
+                    mats = [make_mat(f"BldgMat_{i}", c, metallic=0.25, roughness=0.35) for i, c in enumerate(colors)]
+                    heights = [[2.2, 4.5, 3.0, 5.2], [3.8, 7.6, 6.1, 2.8], [5.4, 8.8, 4.2, 3.6], [2.0, 3.5, 4.9, 2.4]]
+                    for ix in range(4):
+                        for iy in range(4):
+                            h = heights[ix][iy]
+                            x = (ix - 1.5) * 4.2
+                            y = (iy - 1.5) * 4.2
+                            add_box(f"Tower_{ix}_{iy}", (x, y, h / 2.0), (1.35, 1.35, h / 2.0), mats[(ix + iy) % len(mats)])
+                    setup_studio((18.0, -20.0, 14.0), (0.0, 0.0, 3.0))
+                    """);
+                break;
+
+            case "tree":
+                sb.AppendLine("""
+                    add_box("Ground", (0, 0, -0.05), (10, 10, 0.05), make_mat("Grass", (0.14, 0.42, 0.12, 1), roughness=0.9))
+                    bark = make_mat("Bark", (0.32, 0.2, 0.1, 1), roughness=0.9)
+                    leaf1 = make_mat("Leaf1", (0.12, 0.52, 0.16, 1), roughness=0.7)
+                    leaf2 = make_mat("Leaf2", (0.18, 0.66, 0.2, 1), roughness=0.65)
+                    def plant_tree(name, x, y, s=1.0):
+                        add_cyl(f"{name}_Trunk", (x, y, 1.2 * s), 0.24 * s, 2.4 * s, bark)
+                        add_sphere(f"{name}_CrownA", (x, y, 2.9 * s), 1.15 * s, leaf1)
+                        add_sphere(f"{name}_CrownB", (x + 0.55 * s, y + 0.2 * s, 2.5 * s), 0.78 * s, leaf2)
+                        add_sphere(f"{name}_CrownC", (x - 0.55 * s, y - 0.25 * s, 2.4 * s), 0.8 * s, leaf2)
+                    plant_tree("HeroTree", 0, 0, 1.2)
+                    plant_tree("Tree2", -3.4, 2.2, 0.9)
+                    plant_tree("Tree3", 3.2, 1.8, 0.85)
+                    setup_studio((9.5, -10.5, 5.2), (0.0, 0.0, 2.0))
+                    """);
+                break;
+
+            case "rocket":
+                sb.AppendLine("""
+                    add_cyl("Pad", (0, 0, 0.12), 2.5, 0.24, make_mat("PadMat", (0.28, 0.29, 0.32, 1), roughness=0.7))
+                    white = make_mat("Hull", (0.94, 0.95, 0.97, 1), metallic=0.25, roughness=0.25)
+                    red = make_mat("Fin", (0.88, 0.16, 0.14, 1), metallic=0.35, roughness=0.3)
+                    dark = make_mat("Nozzle", (0.12, 0.13, 0.15, 1), metallic=0.8, roughness=0.35)
+                    add_cyl("Body", (0, 0, 2.8), 0.72, 4.4, white, verts=32)
+                    add_cone("Nose", (0, 0, 5.85), 0.72, 0.02, 1.7, red, verts=32)
+                    add_cone("Nozzle", (0, 0, 0.45), 0.5, 0.32, 0.65, dark, verts=24)
+                    for i in range(4):
+                        ang = i * (math.pi / 2)
+                        fin = add_box(f"Fin_{i}", (math.cos(ang) * 0.9, math.sin(ang) * 0.9, 1.15), (0.38, 0.06, 0.62), red)
+                        fin.rotation_euler = (0, 0, ang)
+                    add_sphere("Window", (0, -0.71, 3.6), 0.24, make_mat("Por", (0.22, 0.72, 1.0, 1), emission=(0.15, 0.5, 0.95, 1)))
+                    setup_studio((8.0, -9.0, 4.8), (0.0, 0.0, 2.9))
+                    """);
+                break;
+
+            case "game_level":
+                sb.AppendLine("""
+                    add_box("BaseGround", (0, 0, -0.2), (12, 12, 0.2), make_mat("Terrain", (0.16, 0.36, 0.18, 1), roughness=0.9))
+                    plat = make_mat("Platform", (0.22, 0.48, 0.88, 1), roughness=0.35)
+                    coin = make_mat("Coin", (1.0, 0.82, 0.1, 1), metallic=0.9, roughness=0.18, emission=(0.8, 0.6, 0.0, 1))
+                    goal = make_mat("Goal", (0.15, 0.95, 0.45, 1), emission=(0.15, 0.95, 0.45, 1))
+                    for i, (x, y, z) in enumerate([(0, -6, 0.5), (0, -2, 1.2), (2.5, 2, 2.0), (0, 6, 2.8)]):
+                        add_box(f"Platform_{i}", (x, y, z), (2.0, 1.5, 0.25), plat)
+                        add_cyl(f"Coin_{i}", (x, y, z + 0.9), 0.35, 0.12, coin, rot=(math.pi/2, 0, 0))
+                    add_box("GoalArch", (0, 6.8, 4.2), (1.2, 0.2, 1.2), goal)
+                    add_cyl("SpawnPlayer", (0, -6, 1.5), 0.4, 1.2, make_mat("Player", (0.95, 0.3, 0.2, 1)))
+                    setup_studio((13.0, -14.0, 9.0), (0.0, 0.0, 1.8))
+                    """);
+                break;
+
+            case "room":
+                sb.AppendLine("""
+                    add_box("Floor", (0, 0, -0.05), (5, 5, 0.05), make_mat("WoodFloor", (0.48, 0.3, 0.16, 1), roughness=0.55))
+                    wall_m = make_mat("Wall", (0.92, 0.92, 0.94, 1), roughness=0.8)
+                    add_box("BackWall", (0, 5, 2.0), (5, 0.1, 2.0), wall_m)
+                    add_box("LeftWall", (-5, 0, 2.0), (0.1, 5, 2.0), wall_m)
+                    table_m = make_mat("Table", (0.62, 0.4, 0.22, 1), roughness=0.45)
+                    add_box("TableTop", (0, 0, 0.95), (1.6, 0.9, 0.08), table_m)
+                    for lx in (-1.35, 1.35):
+                        for ly in (-0.7, 0.7):
+                            add_box(f"Leg_{lx}_{ly}", (lx, ly, 0.45), (0.08, 0.08, 0.45), table_m)
+                    add_cyl("LampShade", (0, 0, 1.35), 0.28, 0.3, make_mat("Lamp", (1, 0.95, 0.78, 1), emission=(1, 0.9, 0.65, 1)))
+                    setup_studio((6.8, -7.2, 4.2), (0.0, 0.5, 1.2))
+                    """);
+                break;
+
+            default:
+                sb.AppendLine("""
+                    add_box("Stage", (0, 0, -0.08), (8, 8, 0.08), make_mat("StageMat", (0.14, 0.16, 0.2, 1), roughness=0.6))
+                    primary = make_mat("Primary", (0.12, 0.58, 0.98, 1), metallic=0.65, roughness=0.18)
+                    accent = make_mat("Accent", (0.95, 0.55, 0.12, 1), metallic=0.8, roughness=0.22)
+                    bpy.ops.mesh.primitive_torus_add(location=(0, 0, 1.45), major_radius=1.1, minor_radius=0.28)
+                    assign(bpy.context.active_object, primary)
+                    add_sphere("Core", (0, 0, 1.45), 0.62, accent, segs=32)
+                    setup_studio((6.2, -6.8, 3.8), (0.0, 0.0, 1.35))
+                    """);
+                break;
+        }
+
+        sb.AppendLine();
+        sb.AppendLine($"bpy.ops.wm.save_as_mainfile(filepath=r\"{EscapePythonRaw(blendPath)}\")");
+        if (exportGlb)
+        {
+            sb.AppendLine($"bpy.ops.export_scene.gltf(filepath=r\"{EscapePythonRaw(glbPath)}\", export_format='GLB')");
+        }
+        if (!string.IsNullOrWhiteSpace(renderPreviewPath))
+        {
+            sb.AppendLine("bpy.context.scene.render.resolution_x = 960");
+            sb.AppendLine("bpy.context.scene.render.resolution_y = 540");
+            sb.AppendLine($"bpy.context.scene.render.filepath = r\"{EscapePythonRaw(renderPreviewPath)}\"");
+            sb.AppendLine("bpy.ops.render.render(write_still=True)");
+        }
+
+        return (sb.ToString(), kind, blendPath, glbPath);
+    }
+
+    public static string? FindLatestDownloaded3DAsset(string? query = null)
+    {
+        var dirs = new[]
+        {
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads"),
+            ProjectsRoot
+        };
+        var candidates = new List<FileInfo>();
+        foreach (var dir in dirs)
+        {
+            if (!Directory.Exists(dir)) continue;
+            try
+            {
+                foreach (var file in Directory.EnumerateFiles(dir, "*.*", SearchOption.AllDirectories).Take(400))
+                {
+                    var ext = Path.GetExtension(file);
+                    if (!AssetExtensions.Contains(ext, StringComparer.OrdinalIgnoreCase)) continue;
+                    candidates.Add(new FileInfo(file));
+                }
+            }
+            catch { }
+        }
+        if (candidates.Count == 0) return null;
+
+        if (!string.IsNullOrWhiteSpace(query))
+        {
+            var needle = query.Trim();
+            var matched = candidates
+                .Where(f => f.Name.Contains(needle, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(f => f.LastWriteTimeUtc)
+                .FirstOrDefault();
+            if (matched is not null) return matched.FullName;
+        }
+        return candidates.OrderByDescending(f => f.LastWriteTimeUtc).FirstOrDefault()?.FullName;
+    }
+
+    public static string BuildImportAssetScript(string assetPath)
+    {
+        var ext = Path.GetExtension(assetPath).ToLowerInvariant();
+        var escaped = EscapePythonRaw(assetPath);
+        string op = ext switch
+        {
+            ".glb" or ".gltf" => $"bpy.ops.import_scene.gltf(filepath=r\"{escaped}\")",
+            ".fbx" => $"bpy.ops.import_scene.fbx(filepath=r\"{escaped}\")",
+            ".obj" => $"bpy.ops.wm.obj_import(filepath=r\"{escaped}\")",
+            ".blend" => $"bpy.ops.wm.open_mainfile(filepath=r\"{escaped}\")",
+            _ => ""
+        };
+        return $"import bpy\n{op}\n";
+    }
+
     public static async Task<BlenderRunResult> ExecuteScriptAsync(
         string script,
         string? expectedOutputPath,
         bool background,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? projectDir = null,
+        string? glbPath = null)
     {
         var (safe, reason) = SafetyGuard.ValidateBlenderScript(script);
         if (!safe)
             return new BlenderRunResult(false, $"Refused unsafe Blender script: {reason}");
 
+        var targetDir = projectDir ?? Path.Combine(ProjectsRoot, $"job-{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..6]}");
+        Directory.CreateDirectory(targetDir);
+        var scriptPath = Path.Combine(targetDir, "scene_script.py");
+        await File.WriteAllTextAsync(scriptPath, script, ct);
+
         var blenderExe = FindBlenderExecutable();
         if (blenderExe is null)
-            return new BlenderRunResult(false, "Blender is not installed on this PC. Install Blender from blender.org or winget (`BlenderFoundation.Blender`).");
-
-        var jobsDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NexPilot", "blender_jobs");
-        Directory.CreateDirectory(jobsDir);
-        var scriptPath = Path.Combine(jobsDir, $"job-{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.py");
-        await File.WriteAllTextAsync(scriptPath, script, ct);
+            return new BlenderRunResult(false,
+                $"Saved your Blender script at {scriptPath}, but Blender is not installed on this PC. Install Blender from blender.org or run: winget install --id BlenderFoundation.Blender --exact",
+                scriptPath, expectedOutputPath, glbPath);
 
         var args = background
             ? $"--background --python \"{scriptPath}\""
@@ -73,10 +443,10 @@ public static class BlenderAutomation
             };
             using var proc = Process.Start(psi);
             if (proc is null)
-                return new BlenderRunResult(false, "Could not start Blender.", scriptPath);
+                return new BlenderRunResult(false, "Could not start Blender.", scriptPath, expectedOutputPath, glbPath);
 
             if (!background)
-                return new BlenderRunResult(true, "Opened Blender with your generated scene script.", scriptPath, expectedOutputPath);
+                return new BlenderRunResult(true, "Opened Blender and built your 3D scene.", scriptPath, expectedOutputPath, glbPath);
 
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeoutCts.CancelAfter(TimeSpan.FromMinutes(3));
@@ -87,20 +457,20 @@ public static class BlenderAutomation
             _ = await outTask;
 
             if (proc.ExitCode != 0)
-                return new BlenderRunResult(false, $"Blender exited with code {proc.ExitCode}.", scriptPath, expectedOutputPath, errText);
+                return new BlenderRunResult(false, $"Blender exited with code {proc.ExitCode}.", scriptPath, expectedOutputPath, glbPath, errText);
 
             if (!string.IsNullOrWhiteSpace(expectedOutputPath))
             {
                 if (File.Exists(expectedOutputPath) && new FileInfo(expectedOutputPath).Length > 0)
-                    return new BlenderRunResult(true, $"Rendered and verified {Path.GetFileName(expectedOutputPath)}.", scriptPath, expectedOutputPath);
-                return new BlenderRunResult(false, "Blender finished, but the expected output file was not created.", scriptPath, expectedOutputPath, errText);
+                    return new BlenderRunResult(true, $"Rendered and verified {Path.GetFileName(expectedOutputPath)}.", scriptPath, expectedOutputPath, glbPath);
+                return new BlenderRunResult(false, "Blender finished, but the expected output file was not created.", scriptPath, expectedOutputPath, glbPath, errText);
             }
 
-            return new BlenderRunResult(true, "Blender script executed successfully.", scriptPath);
+            return new BlenderRunResult(true, "Blender script executed successfully.", scriptPath, expectedOutputPath, glbPath);
         }
         catch (Exception ex)
         {
-            return new BlenderRunResult(false, $"Blender error: {ex.Message}", scriptPath, expectedOutputPath);
+            return new BlenderRunResult(false, $"Blender error: {ex.Message}", scriptPath, expectedOutputPath, glbPath);
         }
     }
 
@@ -130,4 +500,6 @@ public static class BlenderAutomation
             return (false, $"Software install failed: {ex.Message}");
         }
     }
+
+    private static string EscapePythonRaw(string path) => path.Replace("\"", "\\\"").TrimEnd('\\');
 }

@@ -38,7 +38,14 @@ public static class DesktopIntegrationTests
             }
         }
 
-        // 1. Dynamic AppDiscovery (Start Menu + App Paths + Built-In + Packaged)
+        // 1a. Fast Tier-1 AppDiscovery (zero PowerShell, target <100 ms)
+        Measure("AppDiscovery.FastTier1", () =>
+        {
+            var list = apps.GetInstalledAppsFast(forceRefresh: true);
+            return (list.Count > 5 ? "PASSED" : "FAILED", $"Tier-1 discovered {list.Count} apps/shortcuts without PowerShell.");
+        });
+
+        // 1b. Dynamic AppDiscovery Full (Start Menu + App Paths + Built-In + Packaged UWP)
         Measure("AppDiscovery.Enumerate", () =>
         {
             var list = apps.GetInstalledApps(forceRefresh: true);
@@ -161,6 +168,46 @@ public static class DesktopIntegrationTests
             bool red = PrivacyRedactor.RedactSensitiveText("key=AIzaSy12345678901234567890123").Contains("[REDACTED_KEY]");
             bool ok = blk && sens && irrev && framed && red;
             return (ok ? "PASSED" : "FAILED", $"blocked={blk}, sensitive={sens}, irrev={irrev}, framed={framed}, redacted={red}");
+        });
+
+        // 11. Blender Procedural 3D Scene Builder & Safety Verification (no Blender binary required for script check)
+        Measure("Blender.ProceduralScript", () =>
+        {
+            var tmpDir = Path.Combine(Path.GetTempPath(), $"np-blender-test-{Guid.NewGuid():N}");
+            try
+            {
+                var built = BlenderAutomation.BuildProceduralSceneScript("blue sports car", tmpDir, exportGlb: true);
+                var (safe, reason) = SafetyGuard.ValidateBlenderScript(built.Script);
+                bool ok = safe && built.TemplateKind == "car" && built.Script.Contains("export_scene.gltf");
+                var exe = BlenderAutomation.FindBlenderExecutable();
+                return (ok ? "PASSED" : "FAILED",
+                    $"template={built.TemplateKind}, safe={safe}, blenderInstalled={(exe is not null)}{(reason is null ? "" : $", reason={reason}")}");
+            }
+            finally
+            {
+                try { if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, true); } catch { }
+            }
+        });
+
+        // 12. Unity Project Scaffold Verification (temp folder cleaned up immediately)
+        Measure("Unity.ProjectScaffold", () =>
+        {
+            var tmpRoot = Path.Combine(Path.GetTempPath(), $"np-unity-test-{Guid.NewGuid():N}");
+            try
+            {
+                var res = UnityAutomation.CreateAndLaunchProject("car racing game", tmpRoot, launchIfInstalled: false);
+                bool filesOk = File.Exists(Path.Combine(res.ProjectDir, "Assets", "Scripts", "PlayerController.cs")) &&
+                               File.Exists(Path.Combine(res.ProjectDir, "Assets", "Editor", "NexPilotSceneBuilder.cs")) &&
+                               File.Exists(Path.Combine(res.ProjectDir, "ProjectSettings", "ProjectVersion.txt")) &&
+                               File.Exists(Path.Combine(res.ProjectDir, "Packages", "manifest.json"));
+                var exe = UnityAutomation.FindUnityEditorExecutable();
+                return (res.Ok && filesOk ? "PASSED" : "FAILED",
+                    $"scaffoldOk={filesOk}, importedModels={res.ImportedModelsCount}, unityEditorInstalled={(exe is not null)}");
+            }
+            finally
+            {
+                try { if (Directory.Exists(tmpRoot)) Directory.Delete(tmpRoot, true); } catch { }
+            }
         });
 
         int passed = results.Count(r => r.Status == "PASSED");

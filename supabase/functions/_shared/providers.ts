@@ -169,6 +169,9 @@ export async function invokeProviderAdapter(
   const start = Date.now();
   const secret = getProviderSecret(provider);
   const estTokens = Math.ceil((systemPrompt.length + userPrompt.length) / 4) + (imageBase64 ? 1000 : 250);
+  // Strict per-provider timeout (9s) so one slow provider silently fails over immediately!
+  const ac = new AbortController();
+  const timeoutTimer = setTimeout(() => ac.abort(), 9000);
 
   try {
     if (provider.adapter_kind === "gemini") {
@@ -180,6 +183,7 @@ export async function invokeProviderAdapter(
         `${provider.base_url.replace(/\/+$/, "")}/models/${encodeURIComponent(modelId)}:generateContent`,
         {
           method: "POST",
+          signal: ac.signal,
           headers: { "content-type": "application/json", "x-goog-api-key": secret },
           body: JSON.stringify({
             system_instruction: { parts: [{ text: systemPrompt }] },
@@ -207,6 +211,7 @@ export async function invokeProviderAdapter(
         : userPrompt;
       const resp = await fetch(`${provider.base_url.replace(/\/+$/, "")}/messages`, {
         method: "POST",
+        signal: ac.signal,
         headers: { "content-type": "application/json", "x-api-key": secret, "anthropic-version": "2023-06-01" },
         body: JSON.stringify({ model: modelId, system: systemPrompt, max_tokens: 900, messages: [{ role: "user", content }] })
       });
@@ -225,6 +230,7 @@ export async function invokeProviderAdapter(
     if (provider.adapter_kind === "cohere") {
       const resp = await fetch(`${provider.base_url.replace(/\/+$/, "")}/chat`, {
         method: "POST",
+        signal: ac.signal,
         headers: { "content-type": "application/json", Authorization: `Bearer ${secret}` },
         body: JSON.stringify({
           model: modelId,
@@ -249,6 +255,7 @@ export async function invokeProviderAdapter(
         `${provider.base_url.replace(/\/+$/, "")}/${encodeURIComponent(accountId)}/ai/run/${modelId}`,
         {
           method: "POST",
+          signal: ac.signal,
           headers: { "content-type": "application/json", Authorization: `Bearer ${secret}` },
           body: JSON.stringify({
             messages: [{ role: "system", content: systemPrompt }, { role: "user", content: userPrompt }]
@@ -277,6 +284,7 @@ export async function invokeProviderAdapter(
     };
     const resp = await fetch(`${provider.base_url.replace(/\/+$/, "")}/chat/completions`, {
       method: "POST",
+      signal: ac.signal,
       headers,
       body: JSON.stringify({
         model: modelId,
@@ -300,6 +308,8 @@ export async function invokeProviderAdapter(
       ok: false, text: "", providerId: provider.id, modelId, latencyMs: Date.now() - start,
       tokensEst: 0, retryAfterSec: 0, error: (err as Error)?.message || "Adapter exception"
     };
+  } finally {
+    clearTimeout(timeoutTimer);
   }
 }
 

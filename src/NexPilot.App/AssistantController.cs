@@ -23,6 +23,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
     private readonly CentralBrainClient _central = new();
     private readonly GmailApiClient _gmailApi;
     private readonly GeminiLiveSession _live = new();
+    private DateTimeOffset _supabaseCacheCooldownUntilUtc = DateTimeOffset.MinValue;
     private volatile IReadOnlyList<SupabaseWorkflow> _cachedWorkflows = Array.Empty<SupabaseWorkflow>();
     private volatile bool _alwaysListening;
     private volatile bool _userStopped;
@@ -160,10 +161,11 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         return (sb.Url, sb.AnonKey, sess.AccessToken, sess.UserId, true);
     }
 
-    private async Task<(bool Ok, string? Error)> ConnectLiveWithAuthAsync((string? ApiKey, string? ProxyUrl, string? ProxyToken, bool HasAny) auth)
+    private async Task<(bool Ok, string? Error)> ConnectLiveWithAuthAsync(
+        (string? ApiKey, string? ProxyUrl, string? ProxyToken, bool HasAny) auth,
+        (string? Url, string? AnonKey, string? AccessToken, string? UserId, bool Ready) cs)
     {
-        // V12 Centralized Mode: mint short-lived voice token from Supabase Edge Function `ai-brain` (zero user API keys!)
-        var cs = await GetCentralSessionAsync();
+        // V12/V14 Centralized Mode: mint short-lived voice token from Supabase Edge Function `ai-brain` (zero user API keys!)
         if (cs.Ready)
         {
             var tok = await _central.MintVoiceTokenAsync(cs.Url!, cs.AnonKey!, cs.AccessToken!);
@@ -255,7 +257,8 @@ public sealed class AssistantController : IActionExecutor, IDisposable
 
         Dispatcher.BeginNewRequest();
         _overlay.SetState(AssistantState.Thinking, "Connecting voice...");
-        var (liveOk, liveErr) = await ConnectLiveWithAuthAsync(auth);
+        // Reuse already-fetched session (saves a duplicate lookup / token refresh!)
+        var (liveOk, liveErr) = await ConnectLiveWithAuthAsync(auth, csVoice);
         if (!liveOk)
         {
             _alwaysListening = false;
@@ -304,7 +307,8 @@ public sealed class AssistantController : IActionExecutor, IDisposable
                     }
 
                     // Keep mic open and stay visibly in Listening while refreshing the session silently
-                    var (ok, _) = await ConnectLiveWithAuthAsync(auth);
+                    var csRetry = await GetCentralSessionAsync();
+                    var (ok, _) = await ConnectLiveWithAuthAsync(auth, csRetry);
                     if (ok)
                     {
                         _reconnectAttempts = 0;
@@ -417,17 +421,20 @@ public sealed class AssistantController : IActionExecutor, IDisposable
                               text.Contains("మెయిల్", StringComparison.OrdinalIgnoreCase) ||
                               text.Contains("ఈమెయిల్", StringComparison.OrdinalIgnoreCase);
 
-        // 1c. Shared Supabase public Q&A cache (0 AI API calls on cache hit!)
+        // 1c. Shared Supabase public Q&A cache (strict 1.2s cap + 20s cooldown circuit breaker!)
         var sb = GetSupabaseAuth();
-        if (sb.Ready && !isEmailRequest)
+        if (sb.Ready && !isEmailRequest && DateTimeOffset.UtcNow >= _supabaseCacheCooldownUntilUtc)
         {
             var cached = await _supabase.LookupKnowledgeAsync(sb.Url!, sb.AnonKey!, text);
             if (cached is not null && !string.IsNullOrWhiteSpace(cached.Answer))
             {
-                _overlay.SetState(AssistantState.Done, cached.Answer.Trim());
-                _speech.Speak(cached.Answer.Trim());
+                var ans = cached.Answer.Trim();
+                _overlay.SetState(AssistantState.Done, ans);
+                _speech.Speak(ans);
                 return;
             }
+            if (cached is null && _central.IsInCooldown)
+                _supabaseCacheCooldownUntilUtc = DateTimeOffset.UtcNow.AddSeconds(20);
         }
 
         // 2. Centralized Online AI Brain via Supabase Edge Function `ai-brain` (zero user API keys!)
@@ -458,6 +465,15 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             }
             else
             {
+                // Smart audio-only browser fallback when cloud AI fails / hits free-tier limit (zero text dump!)
+                if (!isEmailRequest)
+                {
+                    await ExecuteOpenSiteAsync($"https://www.google.com/search?q={Uri.EscapeDataString(text)}", CancellationToken.None);
+                    var fallbackMsg = "Opened browser search for your question.";
+                    _overlay.SetState(AssistantState.Done, fallbackMsg);
+                    _speech.Speak(fallbackMsg);
+                    return;
+                }
                 var err = cr.Error ?? "Cloud AI temporarily unavailable.";
                 _overlay.SetState(AssistantState.Error, err);
                 _speech.Speak(err);
@@ -467,6 +483,14 @@ public sealed class AssistantController : IActionExecutor, IDisposable
 
         if (_settings.CentralManagedMode)
         {
+            if (!isEmailRequest)
+            {
+                await ExecuteOpenSiteAsync($"https://www.google.com/search?q={Uri.EscapeDataString(text)}", CancellationToken.None);
+                const string fallbackMsg = "Opened Google search in your browser. Sign in in Settings for spoken AI answers.";
+                _overlay.SetState(AssistantState.Done, fallbackMsg);
+                _speech.Speak(fallbackMsg);
+                return;
+            }
             const string msg = "Please sign in to your NexPilot account in Settings for cloud AI. Local computer controls still work.";
             _overlay.SetState(AssistantState.Error, msg);
             _speech.Speak(msg);
@@ -479,6 +503,14 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         bool useMulti = active.Profile.Kind != AiProviderKind.Gemini && active.Ready;
         if (!useMulti && !gemAuth.HasAny)
         {
+            if (!isEmailRequest)
+            {
+                await ExecuteOpenSiteAsync($"https://www.google.com/search?q={Uri.EscapeDataString(text)}", CancellationToken.None);
+                const string fallbackMsg = "Opened Google search in your browser for your question.";
+                _overlay.SetState(AssistantState.Done, fallbackMsg);
+                _speech.Speak(fallbackMsg);
+                return;
+            }
             _overlay.SetState(AssistantState.Error, "Sign in to your NexPilot account in Settings for cloud AI.");
             return;
         }
@@ -685,6 +717,93 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         }
 
         return new ActionResult(run.Succeeded, run.Succeeded ? AssistantState.Done : (run.Cancelled ? AssistantState.Interrupted : AssistantState.Error), run.FinalMessage);
+    }
+
+    public async Task<ActionResult> ExecuteCreateBlenderSceneAsync(string prompt, bool backgroundRender, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var slug = BlenderAutomation.Slugify(prompt, "nexpilot-model");
+        var projectDir = System.IO.Path.Combine(BlenderAutomation.ProjectsRoot, $"{slug}-{DateTime.UtcNow:yyyyMMdd-HHmmss}");
+        System.IO.Directory.CreateDirectory(projectDir);
+        var previewPath = backgroundRender ? System.IO.Path.Combine(projectDir, "preview.png") : null;
+
+        // 1. Try cloud AI custom script ONLY if a central session is already active & healthy (fast fallback to procedural template!)
+        string? scriptToRun = null;
+        string? blendPath = System.IO.Path.Combine(projectDir, $"{slug}.blend");
+        string? glbPath = System.IO.Path.Combine(projectDir, $"{slug}.glb");
+        string kindLabel = "custom";
+
+        var cs = await GetCentralSessionAsync();
+        if (cs.Ready && !_central.IsInCooldown)
+        {
+            using var aiCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            aiCts.CancelAfter(TimeSpan.FromSeconds(8));
+            var aiRes = await _central.GenerateBlenderScriptAsync(cs.Url!, cs.AnonKey!, cs.AccessToken!, prompt, blendPath!, aiCts.Token);
+            if (aiRes.Ok && SafetyGuard.ValidateBlenderScript(aiRes.Script).Safe)
+                scriptToRun = aiRes.Script;
+        }
+
+        // 2. Built-in zero-latency parametric bpy template (works offline & with zero API key!)
+        if (scriptToRun is null)
+        {
+            var built = BlenderAutomation.BuildProceduralSceneScript(prompt, projectDir, exportGlb: true, renderPreviewPath: previewPath);
+            scriptToRun = built.Script;
+            kindLabel = built.TemplateKind;
+            blendPath = built.BlendPath;
+            glbPath = built.GlbPath;
+        }
+
+        var run = await BlenderAutomation.ExecuteScriptAsync(scriptToRun, backgroundRender ? previewPath : blendPath, backgroundRender, ct, projectDir, glbPath);
+        if (run.Ok && !backgroundRender)
+        {
+            await Task.Delay(300, ct);
+            _apps.TryFocusExistingWindow("Blender");
+            return new ActionResult(true, AssistantState.Done, $"Opened Blender and created your {kindLabel} 3D model, saved as .blend and .glb.");
+        }
+        return new ActionResult(run.Ok, run.Ok ? AssistantState.Done : AssistantState.Error, run.Message, run.Ok ? null : "blender_failed");
+    }
+
+    public Task<ActionResult> ExecuteCreateUnityProjectAsync(string prompt, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var res = UnityAutomation.CreateAndLaunchProject(prompt, launchIfInstalled: true);
+        return Task.FromResult(new ActionResult(res.Ok, res.Ok ? AssistantState.Done : AssistantState.Error, res.Message, res.Ok ? null : "unity_missing"));
+    }
+
+    public async Task<ActionResult> ExecuteSearch3DAssetsAsync(string query, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var encoded = Uri.EscapeDataString(query.Trim());
+        // Open trusted free CC0/downloadable 3D model search + Google free GLB/FBX search in browser
+        await ExecuteOpenSiteAsync($"https://sketchfab.com/search?features=downloadable&licenses=7c23a1ba438d4306920229c12afcb5f9&q={encoded}&type=models", ct);
+        await ExecuteOpenSiteAsync($"https://www.google.com/search?q={Uri.EscapeDataString($"free downloadable 3d model {query.Trim()} glb fbx cc0")}", ct);
+        return new ActionResult(true, AssistantState.Done, $"Opened free downloadable 3D model search for {query}. After downloading, ask me to import the model into Blender or Unity.");
+    }
+
+    public async Task<ActionResult> ExecuteImport3DAssetAsync(string targetApp, string? query, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var assetPath = BlenderAutomation.FindLatestDownloaded3DAsset(query);
+        if (assetPath is null)
+            return new ActionResult(false, AssistantState.Error, "No .glb, .gltf, .fbx, .obj, or .blend model was found in Downloads or BlenderProjects.", "not_found");
+
+        var app = targetApp.Trim().ToLowerInvariant();
+        if (app.Contains("unity"))
+        {
+            var res = UnityAutomation.CreateAndLaunchProject(query ?? System.IO.Path.GetFileNameWithoutExtension(assetPath), launchIfInstalled: true);
+            return new ActionResult(res.Ok, res.Ok ? AssistantState.Done : AssistantState.Error,
+                res.Ok ? $"Imported {System.IO.Path.GetFileName(assetPath)} into Unity project." : res.Message);
+        }
+
+        var script = BlenderAutomation.BuildImportAssetScript(assetPath);
+        var bRun = await BlenderAutomation.ExecuteScriptAsync(script, assetPath, background: false, ct);
+        if (bRun.Ok)
+        {
+            await Task.Delay(300, ct);
+            _apps.TryFocusExistingWindow("Blender");
+        }
+        return new ActionResult(bRun.Ok, bRun.Ok ? AssistantState.Done : AssistantState.Error,
+            bRun.Ok ? $"Opened Blender and imported {System.IO.Path.GetFileName(assetPath)}." : bRun.Message);
     }
 
     public Task<ActionResult> ExecuteOpenSiteAsync(string url, CancellationToken ct)

@@ -108,7 +108,7 @@ public sealed class AudioService : IDisposable
                         DiscardOnBufferOverflow = true,
                         BufferDuration = TimeSpan.FromSeconds(15)
                     };
-                    _waveOut = new WaveOutEvent { DesiredLatency = 120 };
+                    _waveOut = new WaveOutEvent { DesiredLatency = 60 };
                     _waveOut.Init(_playBuffer);
                 }
                 _playBuffer.AddSamples(pcm24kMono, 0, pcm24kMono.Length);
@@ -315,10 +315,33 @@ public sealed class OfflineSpeechService : IDisposable
         }
     }
 
+    public void WarmUpAsync()
+    {
+        _ = Task.Run(() =>
+        {
+            lock (_lock)
+            {
+                if (_disposed) return;
+                try { EnsureWorkerLocked(); } catch { }
+            }
+        });
+    }
+
     public void Stop()
     {
         lock (_lock)
         {
+            if (_proc is { HasExited: false })
+            {
+                try
+                {
+                    // Cancel current speech WITHOUT killing the PowerShell worker (avoids 1.5s cold start!)
+                    _proc.StandardInput.WriteLine("__STOP__");
+                    _proc.StandardInput.Flush();
+                    return;
+                }
+                catch { }
+            }
             ResetWorkerLocked();
         }
     }
@@ -331,9 +354,10 @@ public sealed class OfflineSpeechService : IDisposable
             "Add-Type -AssemblyName System.Speech; " +
             "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; " +
             "try { $s.SelectVoiceByHints([System.Speech.Synthesis.VoiceGender]::Female) } catch {}; " +
-            "$s.Volume = 100; $s.Rate = 1; " +
+            "$s.Volume = 100; $s.Rate = 2; " +
             "while ($null -ne ($line = [Console]::In.ReadLine())) { " +
-            "if ($line.Length -gt 0) { $s.Speak($line) } }";
+            "if ($line -eq '__STOP__') { $s.SpeakAsyncCancelAll() } " +
+            "elseif ($line.Length -gt 0) { $s.SpeakAsyncCancelAll(); [void]$s.SpeakAsync($line) } }";
         var psi = new ProcessStartInfo("powershell", $"-NoProfile -WindowStyle Hidden -Command \"{script}\"")
         {
             CreateNoWindow = true,

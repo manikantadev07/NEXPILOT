@@ -156,7 +156,10 @@ public static partial class CommandParser
         var lower = raw.TrimEnd('.', '!', '?').Trim();
 
         // If the user gave a chained multi-step instruction (e.g. "Open Chrome, search GitHub, open my repo"),
-        // do NOT prematurely stop after step 1 via single-action parsing — let the Goal Agent loop handle it!
+        // EXCEPT direct Blender/Unity creation phrases which have dedicated ultra-fast local handlers!
+        var studioAction = TryParse3DStudioCommand(id, raw, lower, generation);
+        if (studioAction is not null) return studioAction;
+
         if (IsLikelyMultiStepGoal(lower))
             return new ActionProposal(id, ActionType.RunAgentGoal, generation, Text: raw);
 
@@ -280,19 +283,95 @@ public static partial class CommandParser
             return new ActionProposal(id, ActionType.ClickNamedControl, generation, Target: target);
         }
 
-        // Telugu "<app> ఓపెన్ చేయి" / "<app> తెరువు"
-        var teOpen = Regex.Match(lower, @"^(.+?)\s+(?:ఓపెన్\s*చేయి|ఓపెన్\s*చేయండి|ఓపెన్|తెరువు|తెరవండి)$", RegexOptions.IgnoreCase);
+        // Telugu "<app> ఓపెన్ చేయి" / "<app> తెరువు" / "<app> స్టార్ట్ చేయి" / "<app> లాంచ్ చేయి"
+        var teOpen = Regex.Match(lower, @"^(.+?)\s+(?:యాప్\s*)?(?:ఓపెన్\s*చేయి|ఓపెన్\s*చేయండి|ఓపెన్|తెరువు|తెరవండి|స్టార్ట్\s*చేయి|లాంచ్\s*చేయి)$", RegexOptions.IgnoreCase);
         if (teOpen.Success)
         {
             return ResolveOpenTarget(id, teOpen.Groups[1].Value.Trim(), generation);
         }
 
-        // English "open <app or site>"
-        var enOpen = Regex.Match(lower, @"^(?:please\s+)?open\s+(?:the\s+)?(.+)$", RegexOptions.IgnoreCase);
+        // English "open/launch/start/run <app or site>" (strips trailing "app" / "application")
+        var enOpen = Regex.Match(lower, @"^(?:please\s+)?(?:open|launch|start)\s+(?:the\s+)?(.+?)(?:\s+(?:app|application))?$", RegexOptions.IgnoreCase);
         if (enOpen.Success)
         {
             return ResolveOpenTarget(id, enOpen.Groups[1].Value.Trim(), generation);
         }
+
+        // Direct web/Google search (zero AI API needed — opens browser immediately!)
+        var googleMatch = Regex.Match(lower, @"^(?:search\s+(?:google\s+)?for|google\s+(?:search\s+)?|check\s+(?:online|google|browser)\s+(?:for|about)\s+)(.+)$", RegexOptions.IgnoreCase);
+        if (googleMatch.Success)
+        {
+            var q = Unquote(googleMatch.Groups[1].Value.Trim());
+            if (!string.IsNullOrWhiteSpace(q))
+                return new ActionProposal(id, ActionType.OpenSite, generation, Target: "Google", Url: $"https://www.google.com/search?q={Uri.EscapeDataString(q)}");
+        }
+        var teGoogle = Regex.Match(lower, @"^(?:గూగుల్[\u200c\u200d]?(?:లో)?|బ్రౌజర్[\u200c\u200d]?(?:లో)?)\s+(.+?)\s+(?:సెర్చ్\s*చేయి|వెతుకు|చూడు|చెప్పు)$", RegexOptions.IgnoreCase);
+        if (teGoogle.Success)
+        {
+            var q = Unquote(teGoogle.Groups[1].Value.Trim());
+            if (!string.IsNullOrWhiteSpace(q))
+                return new ActionProposal(id, ActionType.OpenSite, generation, Target: "Google", Url: $"https://www.google.com/search?q={Uri.EscapeDataString(q)}");
+        }
+
+        return null;
+    }
+
+    private static ActionProposal? TryParse3DStudioCommand(string id, string raw, string lower, long generation)
+    {
+        // Search / download free base 3D models
+        var assetSearch = Regex.Match(lower, @"^(?:find|search|download|get)\s+(?:free\s+|base\s+|basic\s+)?(?:3d\s+)?(?:models?|assets?)\s+(?:of|for)?\s*(.+)$", RegexOptions.IgnoreCase);
+        if (assetSearch.Success)
+        {
+            var q = Unquote(assetSearch.Groups[1].Value.Trim());
+            if (!string.IsNullOrWhiteSpace(q))
+                return new ActionProposal(id, ActionType.Search3DAssets, generation, Text: q);
+        }
+        var teAsset = Regex.Match(lower, @"^(.+?)\s+(?:3d\s*|3డి\s*)?(?:మోడల్|మోడల్స్|అసెట్)\s+(?:డౌన్లోడ్\s*చేయి|వెతుకు|డౌన్లోడ్)$", RegexOptions.IgnoreCase);
+        if (teAsset.Success)
+        {
+            var q = Unquote(teAsset.Groups[1].Value.Trim());
+            if (!string.IsNullOrWhiteSpace(q))
+                return new ActionProposal(id, ActionType.Search3DAssets, generation, Text: q);
+        }
+
+        // Import latest downloaded 3D model into Blender or Unity
+        var impMatch = Regex.Match(lower, @"^import\s+(?:the\s+|latest\s+|downloaded\s+)?(?:3d\s+)?(?:model|asset|file)\s*(.*)\s+into\s+(blender|unity)$", RegexOptions.IgnoreCase);
+        if (impMatch.Success)
+            return new ActionProposal(id, ActionType.Import3DAsset, generation, Target: impMatch.Groups[2].Value.ToLowerInvariant(), Text: impMatch.Groups[1].Value.Trim());
+
+        // Blender scene/model creation (English + Telugu + chained "open blender and create ...")
+        var bEn1 = Regex.Match(raw, @"(?:open\s+blender\s+(?:and|,)\s+)?(?:create|make|build|design|generate|model)\s+(?:a\s+|an\s+|the\s+)?(.+?)\s+(?:in|with|using)\s+blender\b", RegexOptions.IgnoreCase);
+        if (bEn1.Success)
+            return new ActionProposal(id, ActionType.CreateBlenderScene, generation, Text: bEn1.Groups[1].Value.Trim(), ClearExisting: lower.Contains("render only") || lower.Contains("background"));
+
+        var bEn2 = Regex.Match(raw, @"\bblender\s+(?:create|make|build|design|generate)\s+(.+)$", RegexOptions.IgnoreCase);
+        if (bEn2.Success)
+            return new ActionProposal(id, ActionType.CreateBlenderScene, generation, Text: bEn2.Groups[1].Value.Trim(), ClearExisting: lower.Contains("render only") || lower.Contains("background"));
+
+        var bEn3 = Regex.Match(raw, @"^open\s+blender\s+(?:and\s+|,\s*)?(?:create|make|build|design|generate|model)\s+(.+)$", RegexOptions.IgnoreCase);
+        if (bEn3.Success)
+            return new ActionProposal(id, ActionType.CreateBlenderScene, generation, Text: bEn3.Groups[1].Value.Trim(), ClearExisting: lower.Contains("render only") || lower.Contains("background"));
+
+        var bTe = Regex.Match(raw, @"బ్లెండర్[\u200c\u200d]?(?:లో|లొ)?\s+(.+?)\s+(?:మోడల్\s*)?(?:తయారు\s*చేయి|డిజైన్\s*చేయి|క్రియేట్\s*చేయి|చేయి|బిల్డ్\s*చేయి)", RegexOptions.IgnoreCase);
+        if (bTe.Success)
+            return new ActionProposal(id, ActionType.CreateBlenderScene, generation, Text: bTe.Groups[1].Value.Trim());
+
+        // Unity project/game creation (English + Telugu + chained "open unity and create ...")
+        var uEn1 = Regex.Match(raw, @"(?:open\s+unity\s+(?:and|,)\s+)?(?:create|make|build|design|generate)\s+(?:a\s+|an\s+|the\s+)?(.+?)\s+(?:in|with|using)\s+unity\b", RegexOptions.IgnoreCase);
+        if (uEn1.Success)
+            return new ActionProposal(id, ActionType.CreateUnityProject, generation, Text: uEn1.Groups[1].Value.Trim());
+
+        var uEn2 = Regex.Match(raw, @"^open\s+unity(?:\s+hub)?\s+(?:and\s+|,\s*)?(?:create|make|build|design|generate)\s+(.+)$", RegexOptions.IgnoreCase);
+        if (uEn2.Success)
+            return new ActionProposal(id, ActionType.CreateUnityProject, generation, Text: uEn2.Groups[1].Value.Trim());
+
+        var uEn3 = Regex.Match(raw, @"\bunity\s+(?:create|make|build|new\s+project|new\s+game)\s+(.+)$", RegexOptions.IgnoreCase);
+        if (uEn3.Success)
+            return new ActionProposal(id, ActionType.CreateUnityProject, generation, Text: uEn3.Groups[1].Value.Trim());
+
+        var uTe = Regex.Match(raw, @"యూనిటీ[\u200c\u200d]?(?:లో|లొ)?\s+(.+?)\s+(?:గేమ్\s*|యాప్\s*|మోడల్\s*|ప్రాజెక్ట్\s*)?(?:తయారు\s*చేయి|డిజైన్\s*చేయి|క్రియేట్\s*చేయి|చేయి|బిల్డ్\s*చేయి)", RegexOptions.IgnoreCase);
+        if (uTe.Success)
+            return new ActionProposal(id, ActionType.CreateUnityProject, generation, Text: uTe.Groups[1].Value.Trim());
 
         return null;
     }

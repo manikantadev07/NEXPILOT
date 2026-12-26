@@ -1,6 +1,6 @@
 {
   "appName": "NexPilot",
-  "version": "12.0.0",
+  "version": "14.0.0",
   "liveModel": "gemini-live-1",
   "textModel": "gemini-helium",
   "centralManagedMode": true,

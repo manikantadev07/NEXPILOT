@@ -170,9 +170,12 @@ public sealed class SupabaseClient : IDisposable
                 supabaseUrl,
                 $"/rest/v1/knowledge_cache?question_norm=eq.{encoded}&select=question_norm,question,answer,language,source_url&limit=1",
                 anonKey);
-            using var resp = await _http.SendAsync(req, ct);
+            // Fast cap (1.2s): a slow Q&A cache must NEVER stall user commands!
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(1200);
+            using var resp = await _http.SendAsync(req, timeoutCts.Token);
             if (!resp.IsSuccessStatusCode) return null;
-            var body = await resp.Content.ReadAsStringAsync(ct);
+            var body = await resp.Content.ReadAsStringAsync(timeoutCts.Token);
             var list = JsonSerializer.Deserialize<List<SupabaseKnowledgeEntry>>(body);
             return list is { Count: > 0 } ? list[0] : null;
         }

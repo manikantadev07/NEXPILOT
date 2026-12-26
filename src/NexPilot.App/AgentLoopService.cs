@@ -83,7 +83,8 @@ public sealed class AgentLoopService
                   move_mouse (target), drag_mouse (target, targetTo),
                   type_text (text, clearExisting, pressEnter), press_key (target),
                   scroll (direction: up|down|left|right, amount), system_volume (direction, amount),
-                  system_brightness (direction, amount), battery_status, read_screen_text.
+                  system_brightness (direction, amount), battery_status, read_screen_text,
+                  create_blender_scene (text), create_unity_project (text), search_3d_assets (text), import_3d_asset (target: blender|unity, text).
                 JSON schema:
                 {"status":"act|done|ask_user|error","summary":"short reason","toolName":"...","target":"...","targetTo":"...","text":"...","url":"...","direction":"...","amount":3,"clearExisting":false,"pressEnter":false,"finalSpeech":"..."}
                 """;
@@ -288,6 +289,10 @@ public sealed class AgentLoopService
             "system_brightness" => new ActionProposal(cid, ActionType.SystemBrightness, gen, Direction: d.Direction ?? "up", Amount: Math.Clamp(d.Amount, 0, 100)),
             "battery_status" => new ActionProposal(cid, ActionType.BatteryStatus, gen),
             "read_screen_text" => new ActionProposal(cid, ActionType.ReadScreenText, gen),
+            "create_blender_scene" => new ActionProposal(cid, ActionType.CreateBlenderScene, gen, Text: d.Text ?? d.Target),
+            "create_unity_project" => new ActionProposal(cid, ActionType.CreateUnityProject, gen, Text: d.Text ?? d.Target),
+            "search_3d_assets" => new ActionProposal(cid, ActionType.Search3DAssets, gen, Text: d.Text ?? d.Target),
+            "import_3d_asset" => new ActionProposal(cid, ActionType.Import3DAsset, gen, Target: d.Target ?? "blender", Text: d.Text),
             _ => null
         };
     }

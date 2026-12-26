@@ -1,6 +1,6 @@
-# NexPilot v1.0.0 — Release Notes
+# NexPilot v14.0.0 — Release Notes
 
-**Release Date:** 2026-12-20  
+**Release Date:** 2026-12-26  
 **Publisher:** Nex AI Studio  
 **Platform:** Windows 10 / 11 (64-bit, `win-x64`)  
 **Installer Type:** Complete self-contained single-file Windows installer (no .NET 10 installation required)
@@ -9,15 +9,24 @@
 
 ## Download
 
-- **Installer:** [NexPilot-Setup.exe](https://github.com/manikantadev07/NexPilot/releases/latest/download/NexPilot-Setup.exe)
-- **File Size:** `127,986,230` bytes (`122.06 MiB` / `127.99 MB`, compressed self-contained single-file)
-- **Code Signature:** `NotSigned` (unsigned personal release)
+- **Installer:** [NexPilot-Setup.exe](https://github.com/manikantadev07/NEXPILOT/releases/latest/download/NexPilot-Setup.exe)
+- **File Size:** `128,005,176` bytes (`122.08 MiB`, compressed self-contained single-file)
+- **Code Signature:** `NotSigned` (unsigned personal release — SmartScreen shows `More info` → `Run anyway`)
 - **SHA-256 Checksum (`NexPilot-Setup.exe`):**
   ```
-  E8D41C7812E28D76481868FED90679A5853256A3725E44F9F1B14B3A59133BC5
+  65AA99D08E9FD4AF2F5C104417C84CC0360847B4AAB0DDAB926372263ABBD994
   ```
+- **Standalone App (`NexPilot.exe`):** `76,151,633` bytes | SHA-256: `1911FBD370D10229C90B396388E183B1172208B84AB566569673FA2D4EEFD4CD` | `NotSigned`
+- **Real-Desktop Diagnostic (`NexPilot-DesktopTest.exe`):** `75,528,438` bytes | SHA-256: `6FA55C5F4EDF9E2C569588992B70F627D3F82B45C339CEDF40435E108D00427D` | `NotSigned`
 
-*(The embedded standalone app `NexPilot.exe` is `76,132,417` bytes, SHA-256: `61330C3FEC6FAC9053A52B44D898484324362124884CD62724195B3E3CDD1E2D`. Standalone interactive desktop diagnostic tool `NexPilot-DesktopTest.exe` is `75,528,438` bytes, SHA-256: `6FA55C5F4EDF9E2C569588992B70F627D3F82B45C339CEDF40435E108D00427D`.)*
+## What's New in V14
+- **1–3 s Fast Local Pipeline:** Two-tier `AppDiscovery` (zero PowerShell Tier-1: `681 ms` cold vs `4,410 ms` full UWP scan, `<5 ms` cached), skipped UIA COM snapshots for non-input actions (`OpenApp`, `OpenSite`, `Volume`, `Brightness`, `Battery`), in-memory `CredentialStore` TTL cache, single reused session lookup on Live Voice, warm `OfflineSpeechService` (`__STOP__` cancel without killing PowerShell), `WaveOutEvent.DesiredLatency = 60`, `1.2 s` Q&A cache cap + `20 s` circuit breaker, and instant Google browser fallback.
+- **Silent Seamless Multi-Provider Failover:** Supabase `ai-brain` Edge Function silently rotates across configured providers with 9 s per-provider `AbortController` timeouts, 30 s warm isolate caches, `EdgeRuntime.waitUntil` background logging, and 1.8 s gated Tavily web search — **never** exposing provider names, model IDs, or tier-exhaustion messages to end users.
+- **Skydive-Style Blender & Unity Automation:** Works offline with zero API keys via safe parametric `bpy` templates (`car`, `house`, `humanoid`, `city`, `tree`, `rocket`, `game_level`, `room`, `showcase`) saving `.py`, `.blend`, and Unity-ready `.glb` files; real Unity project scaffold (`PlayerController`, `CameraFollow`, `Collectible`, `GameManager`, auto scene builder, auto-imported `.glb`/`.fbx`); and CC0 3D asset search + import commands.
+
+---
+
+## Previous Releases (v1.0.0 – v13.0.0)
 
 Verify your download in PowerShell before running:
 

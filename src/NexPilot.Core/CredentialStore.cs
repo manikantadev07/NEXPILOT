@@ -55,6 +55,10 @@ public sealed class WindowsCredentialStore : ICredentialStore
     private const uint CRYPTPROTECT_UI_FORBIDDEN = 0x1;
 
     private readonly string _dpapiDir;
+    private readonly object _cacheLock = new();
+    private readonly Dictionary<string, (string? Value, DateTimeOffset ExpiresAtUtc)> _cache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly TimeSpan PositiveCacheTtl = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan NegativeCacheTtl = TimeSpan.FromSeconds(30);
 
     public WindowsCredentialStore(string? dpapiDirectory = null)
     {
@@ -62,6 +66,15 @@ public sealed class WindowsCredentialStore : ICredentialStore
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "NexPilot",
             "secure_store");
+    }
+
+    public void InvalidateCache(string? target = null)
+    {
+        lock (_cacheLock)
+        {
+            if (target is null) _cache.Clear();
+            else _cache.Remove(target);
+        }
     }
 
     private static string? ReadEnvFallback(string target)
@@ -136,6 +149,24 @@ public sealed class WindowsCredentialStore : ICredentialStore
 
     public string? Read(string target)
     {
+        if (string.IsNullOrWhiteSpace(target)) return null;
+        var now = DateTimeOffset.UtcNow;
+        lock (_cacheLock)
+        {
+            if (_cache.TryGetValue(target, out var hit) && now < hit.ExpiresAtUtc)
+                return hit.Value;
+        }
+
+        string? result = ReadUncached(target);
+        lock (_cacheLock)
+        {
+            _cache[target] = (result, now.Add(result is not null ? PositiveCacheTtl : NegativeCacheTtl));
+        }
+        return result;
+    }
+
+    private string? ReadUncached(string target)
+    {
         if (!OperatingSystem.IsWindows())
             return ReadEnvFallback(target);
 
@@ -174,12 +205,17 @@ public sealed class WindowsCredentialStore : ICredentialStore
         if (credErr == 0)
         {
             DeleteDpapi(target); // Keep single authoritative copy
+            lock (_cacheLock) _cache[target] = (secret.Trim(), DateTimeOffset.UtcNow.Add(PositiveCacheTtl));
             return;
         }
 
         // Fall back safely to Windows DPAPI (CurrentUser scope) when Credential Manager denies access (e.g., error 5)
         var dpapiErr = WriteDpapi(target, secret);
-        if (dpapiErr == 0) return;
+        if (dpapiErr == 0)
+        {
+            lock (_cacheLock) _cache[target] = (secret.Trim(), DateTimeOffset.UtcNow.Add(PositiveCacheTtl));
+            return;
+        }
 
         throw new InvalidOperationException(
             $"Failed to save credential (Credential Manager Win32 error {credErr}; DPAPI Win32 error {dpapiErr}).");
@@ -190,6 +226,7 @@ public sealed class WindowsCredentialStore : ICredentialStore
         if (!OperatingSystem.IsWindows()) return;
         CredDeleteW(target, CRED_TYPE_GENERIC, 0);
         DeleteDpapi(target);
+        InvalidateCache(target);
     }
 
     public CredentialDiagnosticResult TestCredentialManagerOnly(string target, string testValue)

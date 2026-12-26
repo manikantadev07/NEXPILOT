@@ -17,6 +17,10 @@ public interface IActionExecutor
     Task<ActionResult> ExecuteBatteryStatusAsync(CancellationToken ct);
     Task<ActionResult> ExecuteReadScreenTextAsync(ExecutionContextSnapshot ctx, CancellationToken ct);
     Task<ActionResult> ExecuteRunAgentGoalAsync(string goal, CancellationToken ct);
+    Task<ActionResult> ExecuteCreateBlenderSceneAsync(string prompt, bool backgroundRender, CancellationToken ct);
+    Task<ActionResult> ExecuteCreateUnityProjectAsync(string prompt, CancellationToken ct);
+    Task<ActionResult> ExecuteSearch3DAssetsAsync(string query, CancellationToken ct);
+    Task<ActionResult> ExecuteImport3DAssetAsync(string targetApp, string? query, CancellationToken ct);
     Task<ActionResult> ExecuteTypeTextAsync(string text, ExecutionContextSnapshot ctx, CancellationToken ct, bool clearExisting = false, bool pressEnter = false);
     Task<ActionResult> ExecutePressKeyAsync(string keyName, ExecutionContextSnapshot ctx, CancellationToken ct);
     Task<ActionResult> ExecuteSearchYouTubeAsync(string query, ExecutionContextSnapshot ctx, CancellationToken ct);
@@ -87,6 +91,10 @@ public sealed class ActionDispatcher
         ActionType.BatteryStatus => "battery_status",
         ActionType.ReadScreenText => "read_screen_text",
         ActionType.RunAgentGoal => "run_goal",
+        ActionType.CreateBlenderScene => "create_blender_scene",
+        ActionType.CreateUnityProject => "create_unity_project",
+        ActionType.Search3DAssets => "search_3d_assets",
+        ActionType.Import3DAsset => "import_3d_asset",
         ActionType.TypeText => "type_text",
         ActionType.PressKey => "press_key",
         ActionType.SearchYouTube => "search_youtube",
@@ -269,6 +277,22 @@ public sealed class ActionDispatcher
                     return "Goal description must be between 1 and 600 characters.";
                 return null;
 
+            case ActionType.CreateBlenderScene:
+            case ActionType.CreateUnityProject:
+                if (string.IsNullOrWhiteSpace(p.Text) || p.Text.Length > 500)
+                    return "Scene or project description must be between 1 and 500 characters.";
+                return null;
+
+            case ActionType.Search3DAssets:
+                if (string.IsNullOrWhiteSpace(p.Text) || p.Text.Length > 160)
+                    return "Asset search query must be between 1 and 160 characters.";
+                return null;
+
+            case ActionType.Import3DAsset:
+                if (string.IsNullOrWhiteSpace(p.Target) || p.Target.Length > 60)
+                    return "Target 3D application is required (blender or unity).";
+                return null;
+
             case ActionType.TypeText:
                 if (p.Text is null || p.Text.Length == 0 || p.Text.Length > CommandParser.MaxTypeChars)
                     return $"Text length must be between 1 and {CommandParser.MaxTypeChars} characters.";
@@ -342,8 +366,11 @@ public sealed class ActionDispatcher
             return new ActionResult(true, AssistantState.Ready, msg);
         }
 
-        var ctx = _executor.GetContextSnapshot(proposal.Generation);
-        if (proposal.Type is ActionType.TypeText or ActionType.SwitchTab or ActionType.ClickNamedControl or ActionType.ClickScreenTarget or ActionType.DoubleClickScreenTarget or ActionType.RightClickScreenTarget or ActionType.MoveMouseToTarget or ActionType.DragMouseBetweenTargets or ActionType.Scroll or ActionType.PressKey or ActionType.SearchYouTube or ActionType.PlayYouTubeVideo or ActionType.ReadScreenText)
+        bool needsContext = proposal.Type is ActionType.TypeText or ActionType.SwitchTab or ActionType.ClickNamedControl or ActionType.ClickScreenTarget or ActionType.DoubleClickScreenTarget or ActionType.RightClickScreenTarget or ActionType.MoveMouseToTarget or ActionType.DragMouseBetweenTargets or ActionType.Scroll or ActionType.PressKey or ActionType.SearchYouTube or ActionType.PlayYouTubeVideo or ActionType.ReadScreenText or ActionType.RequestSendReview;
+        var ctx = needsContext
+            ? _executor.GetContextSnapshot(proposal.Generation)
+            : new ExecutionContextSnapshot { Generation = proposal.Generation };
+        if (needsContext && proposal.Type != ActionType.RequestSendReview)
         {
             if (ctx.IsSecureOrBlockedApp || SafetyGuard.IsBlockedProcess(ctx.ActiveProcessName) || BlockedProcesses.Contains(ctx.ActiveProcessName ?? "") || SafetyGuard.IsSensitiveWindowTitle(ctx.ActiveWindowTitle))
             {
@@ -461,6 +488,30 @@ public sealed class ActionDispatcher
                     var goalRes = await _executor.ExecuteRunAgentGoalAsync(proposal.Text!, ct);
                     StateChanged?.Invoke(goalRes.State, goalRes.Message);
                     return goalRes;
+
+                case ActionType.CreateBlenderScene:
+                    StateChanged?.Invoke(AssistantState.Opening, "Creating Blender 3D scene");
+                    var bRes = await _executor.ExecuteCreateBlenderSceneAsync(proposal.Text!, backgroundRender: proposal.ClearExisting, ct);
+                    StateChanged?.Invoke(bRes.State, bRes.Message);
+                    return bRes;
+
+                case ActionType.CreateUnityProject:
+                    StateChanged?.Invoke(AssistantState.Opening, "Creating Unity project");
+                    var uRes = await _executor.ExecuteCreateUnityProjectAsync(proposal.Text!, ct);
+                    StateChanged?.Invoke(uRes.State, uRes.Message);
+                    return uRes;
+
+                case ActionType.Search3DAssets:
+                    StateChanged?.Invoke(AssistantState.Opening, "Searching free 3D assets");
+                    var s3Res = await _executor.ExecuteSearch3DAssetsAsync(proposal.Text!, ct);
+                    StateChanged?.Invoke(s3Res.State, s3Res.Message);
+                    return s3Res;
+
+                case ActionType.Import3DAsset:
+                    StateChanged?.Invoke(AssistantState.Opening, "Importing 3D asset");
+                    var i3Res = await _executor.ExecuteImport3DAssetAsync(proposal.Target!, proposal.Text, ct);
+                    StateChanged?.Invoke(i3Res.State, i3Res.Message);
+                    return i3Res;
 
                 case ActionType.TypeText:
                     StateChanged?.Invoke(AssistantState.Typing, "Typing");

@@ -5,19 +5,24 @@ namespace NexPilot.Tests;
 
 public sealed class FakeExecutor : IActionExecutor
 {
+    public int ContextSnapshotCalls { get; private set; }
     public int OpenAppCalls { get; private set; }
     public int SendCalls { get; private set; }
     public int ReleaseCalls { get; private set; }
     public ExecutionContextSnapshot Snapshot { get; set; } = new() { ActiveProcessName = "chrome", ActiveWindowTitle = "Gmail - Inbox" };
 
-    public ExecutionContextSnapshot GetContextSnapshot(long generation) => new()
+    public ExecutionContextSnapshot GetContextSnapshot(long generation)
     {
-        Generation = generation,
-        ActiveProcessName = Snapshot.ActiveProcessName,
-        ActiveWindowTitle = Snapshot.ActiveWindowTitle,
-        IsPasswordFieldFocused = Snapshot.IsPasswordFieldFocused,
-        IsSecureOrBlockedApp = Snapshot.IsSecureOrBlockedApp
-    };
+        ContextSnapshotCalls++;
+        return new()
+        {
+            Generation = generation,
+            ActiveProcessName = Snapshot.ActiveProcessName,
+            ActiveWindowTitle = Snapshot.ActiveWindowTitle,
+            IsPasswordFieldFocused = Snapshot.IsPasswordFieldFocused,
+            IsSecureOrBlockedApp = Snapshot.IsSecureOrBlockedApp
+        };
+    }
 
     public Task<ActionResult> ExecuteOpenAppAsync(string appName, CancellationToken ct)
     {
@@ -36,6 +41,18 @@ public sealed class FakeExecutor : IActionExecutor
 
     public Task<ActionResult> ExecuteRunAgentGoalAsync(string goal, CancellationToken ct) =>
         Task.FromResult(new ActionResult(true, AssistantState.Done, $"Completed goal: {goal}"));
+
+    public Task<ActionResult> ExecuteCreateBlenderSceneAsync(string prompt, bool backgroundRender, CancellationToken ct) =>
+        Task.FromResult(new ActionResult(true, AssistantState.Done, $"Created Blender scene: {prompt}"));
+
+    public Task<ActionResult> ExecuteCreateUnityProjectAsync(string prompt, CancellationToken ct) =>
+        Task.FromResult(new ActionResult(true, AssistantState.Done, $"Created Unity project: {prompt}"));
+
+    public Task<ActionResult> ExecuteSearch3DAssetsAsync(string query, CancellationToken ct) =>
+        Task.FromResult(new ActionResult(true, AssistantState.Done, $"Searched 3D assets: {query}"));
+
+    public Task<ActionResult> ExecuteImport3DAssetAsync(string targetApp, string? query, CancellationToken ct) =>
+        Task.FromResult(new ActionResult(true, AssistantState.Done, $"Imported {query} into {targetApp}"));
 
     public Task<ActionResult> ExecuteOpenSiteAsync(string url, CancellationToken ct) =>
         Task.FromResult(new ActionResult(true, AssistantState.Done, $"Opened {url}"));
@@ -673,8 +690,67 @@ public class NexPilotTests
     {
         Assert.Contains("sign in", CentralBrainClient.MapHttpErrorMessage(System.Net.HttpStatusCode.Unauthorized, null), StringComparison.OrdinalIgnoreCase);
         Assert.Contains("blocked", CentralBrainClient.MapHttpErrorMessage(System.Net.HttpStatusCode.Forbidden, null), StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("limit", CentralBrainClient.MapHttpErrorMessage(System.Net.HttpStatusCode.TooManyRequests, null), StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("paused", CentralBrainClient.MapHttpErrorMessage(System.Net.HttpStatusCode.ServiceUnavailable, null), StringComparison.OrdinalIgnoreCase);
+        var rateMsg = CentralBrainClient.MapHttpErrorMessage(System.Net.HttpStatusCode.TooManyRequests, "Gemini quota hit");
+        Assert.Contains("temporarily busy", rateMsg, StringComparison.OrdinalIgnoreCase);
+        // Silent failover rule: never leak provider names or tier exhaustion to end users
+        Assert.DoesNotContain("gemini", rateMsg, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("free", rateMsg, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("tier", rateMsg, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("busy", CentralBrainClient.MapHttpErrorMessage(System.Net.HttpStatusCode.ServiceUnavailable, null), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData("create a car in blender", ActionType.CreateBlenderScene)]
+    [InlineData("open blender and build a house", ActionType.CreateBlenderScene)]
+    [InlineData("బ్లెండర్‌లో కారు మోడల్ తయారు చేయి", ActionType.CreateBlenderScene)]
+    [InlineData("create a racing game in unity", ActionType.CreateUnityProject)]
+    [InlineData("open unity and make a platformer game", ActionType.CreateUnityProject)]
+    [InlineData("యూనిటీలో కార్ గేమ్ తయారు చేయి", ActionType.CreateUnityProject)]
+    [InlineData("find free 3d model of car", ActionType.Search3DAssets)]
+    [InlineData("import latest model into blender", ActionType.Import3DAsset)]
+    [InlineData("search google for best unity tutorials", ActionType.OpenSite)]
+    [InlineData("launch notepad app", ActionType.OpenApp)]
+    public void ParsesV14StudioAndFastLocalCommands(string input, ActionType expected)
+    {
+        var p = CommandParser.TryParseLocal(input, 1);
+        Assert.NotNull(p);
+        Assert.Equal(expected, p.Type);
+    }
+
+    [Fact]
+    public async Task ActionDispatcherSkipsContextSnapshotForFastLocalCommands()
+    {
+        var fx = new FakeExecutor();
+        var disp = new ActionDispatcher(fx);
+        var g = disp.BeginNewRequest();
+
+        await disp.DispatchAsync(new ActionProposal("fast-1", ActionType.OpenApp, g, Target: "Calculator"));
+        await disp.DispatchAsync(new ActionProposal("fast-2", ActionType.OpenSite, g, Url: "https://www.google.com"));
+        await disp.DispatchAsync(new ActionProposal("fast-3", ActionType.SystemVolume, g, Direction: "up", Amount: 10));
+        await disp.DispatchAsync(new ActionProposal("fast-4", ActionType.BatteryStatus, g));
+        Assert.Equal(0, fx.ContextSnapshotCalls);
+
+        // Input actions STILL enforce full password/sensitive-window protection!
+        await disp.DispatchAsync(new ActionProposal("chk-1", ActionType.TypeText, g, Text: "hello"));
+        Assert.Equal(1, fx.ContextSnapshotCalls);
+    }
+
+    [Fact]
+    public void CredentialStoreCacheInvalidatesCleanly()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var tmpDir = Path.Combine(Path.GetTempPath(), $"nexpilot-cache-{Guid.NewGuid():N}");
+        try
+        {
+            var store = new WindowsCredentialStore(tmpDir);
+            Assert.Null(store.Read("NexPilot/CacheTestMissing"));
+            store.InvalidateCache("NexPilot/CacheTestMissing");
+            Assert.Null(store.Read("NexPilot/CacheTestMissing"));
+        }
+        finally
+        {
+            try { if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, true); } catch { }
+        }
     }
 
     [Fact]

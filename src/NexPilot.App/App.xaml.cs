@@ -87,7 +87,8 @@ public partial class App : System.Windows.Application
         _overlay.Show();
         RegisterHotkeys();
 
-        // Friendly non-blocking voice greeting on launch (persistent offline Windows TTS)
+        // Friendly non-blocking voice greeting on launch (persistent pre-warmed offline Windows TTS)
+        _speech.WarmUpAsync();
         _speech.Speak("Hi, tell me what do you want.");
 
         // Explicit opt-in only: listen on launch ONLY if user enabled it in Settings.

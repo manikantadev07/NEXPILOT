@@ -25,7 +25,10 @@ public sealed record CentralQuotaSnapshot(
 /// </summary>
 public sealed class CentralBrainClient : IDisposable
 {
-    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(35) };
+    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(18) };
+    private DateTimeOffset _cooldownUntilUtc = DateTimeOffset.MinValue;
+
+    public bool IsInCooldown => DateTimeOffset.UtcNow < _cooldownUntilUtc;
 
     public void Dispose() => _http.Dispose();
 
@@ -33,9 +36,9 @@ public sealed class CentralBrainClient : IDisposable
     {
         HttpStatusCode.Unauthorized => "Please sign in to your NexPilot account to use cloud AI.",
         HttpStatusCode.Forbidden => serverError ?? "Your account is currently blocked by the administrator.",
-        HttpStatusCode.TooManyRequests => serverError ?? "Daily free AI limit reached. Local desktop controls continue to work normally.",
-        HttpStatusCode.ServiceUnavailable => serverError ?? "Cloud AI is temporarily paused by the administrator. Local desktop controls continue to work normally.",
-        _ => string.IsNullOrWhiteSpace(serverError) ? $"Central AI HTTP {(int)status}" : serverError
+        HttpStatusCode.TooManyRequests => "Cloud AI is temporarily busy. Local desktop controls and browser search continue to work normally.",
+        HttpStatusCode.ServiceUnavailable => "Cloud AI is temporarily busy. Local desktop controls and browser search continue to work normally.",
+        _ => string.IsNullOrWhiteSpace(serverError) ? "Cloud AI is temporarily busy. Local desktop controls continue to work normally." : serverError
     };
 
     private async Task<(bool Ok, string RawJson, HttpStatusCode Status, string? Error)> CallAsync(
@@ -49,6 +52,9 @@ public sealed class CentralBrainClient : IDisposable
             return (false, "", HttpStatusCode.ServiceUnavailable, "NexPilot server URL is not configured.");
         if (string.IsNullOrWhiteSpace(userAccessToken))
             return (false, "", HttpStatusCode.Unauthorized, "Please sign in to your NexPilot account first.");
+
+        if (IsInCooldown && !string.Equals(JsonSerializer.Serialize(payload), "{\"action\":\"quota\"}", StringComparison.Ordinal))
+            return (false, "", HttpStatusCode.ServiceUnavailable, "Cloud AI is cooling down after a network error. Local controls and browser search stay instant.");
 
         try
         {
@@ -64,6 +70,8 @@ public sealed class CentralBrainClient : IDisposable
             var raw = await resp.Content.ReadAsStringAsync(ct);
             if (!resp.IsSuccessStatusCode)
             {
+                if (resp.StatusCode is HttpStatusCode.ServiceUnavailable or HttpStatusCode.BadGateway or HttpStatusCode.GatewayTimeout)
+                    _cooldownUntilUtc = DateTimeOffset.UtcNow.AddSeconds(20);
                 string? err = null;
                 try
                 {
@@ -73,14 +81,17 @@ public sealed class CentralBrainClient : IDisposable
                 catch { }
                 return (false, raw, resp.StatusCode, MapHttpErrorMessage(resp.StatusCode, err));
             }
+            _cooldownUntilUtc = DateTimeOffset.MinValue;
             return (true, raw, resp.StatusCode, null);
         }
         catch (TaskCanceledException)
         {
+            _cooldownUntilUtc = DateTimeOffset.UtcNow.AddSeconds(20);
             return (false, "", HttpStatusCode.RequestTimeout, "Central AI request timed out.");
         }
         catch (Exception ex)
         {
+            _cooldownUntilUtc = DateTimeOffset.UtcNow.AddSeconds(20);
             return (false, "", HttpStatusCode.BadGateway, ex.Message);
         }
     }
@@ -194,7 +205,9 @@ public sealed class CentralBrainClient : IDisposable
 
     public async Task<(bool Ok, string Token, string Model, string? Error)> MintVoiceTokenAsync(string supabaseUrl, string anonKey, string userAccessToken, CancellationToken ct = default)
     {
-        var (ok, raw, _, err) = await CallAsync(supabaseUrl, anonKey, userAccessToken, new { action = "voice_token" }, ct);
+        using var voiceCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        voiceCts.CancelAfter(TimeSpan.FromSeconds(10));
+        var (ok, raw, _, err) = await CallAsync(supabaseUrl, anonKey, userAccessToken, new { action = "voice_token" }, voiceCts.Token);
         if (!ok) return (false, "", "", err);
         try
         {
