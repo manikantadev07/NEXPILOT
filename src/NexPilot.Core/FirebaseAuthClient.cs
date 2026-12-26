@@ -1,4 +1,7 @@
+using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
@@ -217,5 +220,241 @@ public sealed class FirebaseAuthClient : IDisposable
             "API_KEY_INVALID" => "Invalid Firebase Web API key.",
             _ => string.IsNullOrWhiteSpace(c) ? "Authentication failed. Please check your Firebase settings." : $"Sign-in failed: {c}"
         };
+    }
+
+    /// <summary>
+    /// Opens the user's normal system browser to a temporary one-shot localhost page using the
+    /// official Firebase JS Web SDK popup flow (supports Google &amp; Apple with Web App config!).
+    /// Enforces a random one-shot state nonce + Origin check + 180s timeout.
+    /// </summary>
+    public async Task<FirebaseAuthResult> SignInWithBrowserPopupAsync(
+        string apiKey,
+        string authDomain,
+        string projectId,
+        string? appId,
+        string provider,
+        Action<string> openBrowser,
+        CancellationToken ct = default)
+    {
+        if (!IsValidApiKey(apiKey))
+            return new FirebaseAuthResult(false, null, "Firebase Web API key is missing. Save it in Settings > Firebase Auth first.");
+        if (string.IsNullOrWhiteSpace(authDomain) || string.IsNullOrWhiteSpace(projectId))
+            return new FirebaseAuthResult(false, null, "Firebase projectId or authDomain is missing.");
+
+        var normalizedProvider = string.Equals(provider, "apple", StringComparison.OrdinalIgnoreCase) ? "apple" : "google";
+        var port = GetFreeLoopbackPort();
+        var prefix = $"http://localhost:{port}/";
+        var state = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
+        var html = BuildBrowserLoginHtml(apiKey.Trim(), authDomain.Trim(), projectId.Trim(), appId?.Trim() ?? "", normalizedProvider, state, port);
+
+        using var listener = new HttpListener();
+        listener.Prefixes.Add(prefix);
+        try
+        {
+            listener.Start();
+        }
+        catch (Exception ex)
+        {
+            return new FirebaseAuthResult(false, null, $"Could not start local sign-in listener: {ex.Message}");
+        }
+
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(180));
+        try
+        {
+            openBrowser(prefix);
+        }
+        catch (Exception ex)
+        {
+            return new FirebaseAuthResult(false, null, $"Could not open browser: {ex.Message}");
+        }
+
+        while (!timeoutCts.IsCancellationRequested)
+        {
+            HttpListenerContext ctx;
+            try
+            {
+                var getTask = listener.GetContextAsync();
+                ctx = await getTask.WaitAsync(timeoutCts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                return new FirebaseAuthResult(false, null, "Sign-in timed out or was cancelled.");
+            }
+            catch (Exception ex)
+            {
+                return new FirebaseAuthResult(false, null, $"Local sign-in listener error: {ex.Message}");
+            }
+
+            var path = ctx.Request.Url?.AbsolutePath ?? "/";
+            if (ctx.Request.HttpMethod == "GET" && (path == "/" || path == "/login"))
+            {
+                var bytes = Encoding.UTF8.GetBytes(html);
+                ctx.Response.ContentType = "text/html; charset=utf-8";
+                ctx.Response.Headers["Cache-Control"] = "no-store";
+                ctx.Response.ContentLength64 = bytes.Length;
+                await ctx.Response.OutputStream.WriteAsync(bytes, timeoutCts.Token);
+                ctx.Response.Close();
+                continue;
+            }
+
+            if (ctx.Request.HttpMethod == "POST" && path == "/callback")
+            {
+                var origin = ctx.Request.Headers["Origin"];
+                if (!string.IsNullOrEmpty(origin) && !string.Equals(origin.TrimEnd('/'), $"http://localhost:{port}", StringComparison.OrdinalIgnoreCase))
+                {
+                    ctx.Response.StatusCode = 403;
+                    ctx.Response.Close();
+                    continue;
+                }
+
+                string body;
+                using (var reader = new StreamReader(ctx.Request.InputStream, Encoding.UTF8))
+                    body = await reader.ReadToEndAsync(timeoutCts.Token);
+
+                var res = ParseBrowserCallbackJson(body, state);
+                var respBytes = Encoding.UTF8.GetBytes(res.Ok ? "{\"ok\":true}" : "{\"ok\":false}");
+                ctx.Response.ContentType = "application/json";
+                ctx.Response.StatusCode = res.Ok ? 200 : 400;
+                ctx.Response.ContentLength64 = respBytes.Length;
+                await ctx.Response.OutputStream.WriteAsync(respBytes, timeoutCts.Token);
+                ctx.Response.Close();
+                return res;
+            }
+
+            ctx.Response.StatusCode = 404;
+            ctx.Response.Close();
+        }
+
+        return new FirebaseAuthResult(false, null, "Sign-in timed out.");
+    }
+
+    public static FirebaseAuthResult ParseBrowserCallbackJson(string json, string expectedState, long? nowUnixOverride = null)
+    {
+        if (string.IsNullOrWhiteSpace(json) || string.IsNullOrWhiteSpace(expectedState))
+            return new FirebaseAuthResult(false, null, "Empty sign-in callback.");
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var r = doc.RootElement;
+            var gotState = r.TryGetProperty("state", out var st) ? st.GetString() ?? "" : "";
+            var a = Encoding.UTF8.GetBytes(expectedState);
+            var b = Encoding.UTF8.GetBytes(gotState);
+            if (a.Length != b.Length || !CryptographicOperations.FixedTimeEquals(a, b))
+                return new FirebaseAuthResult(false, null, "Invalid sign-in state token.");
+
+            if (r.TryGetProperty("error", out var errEl) && !string.IsNullOrWhiteSpace(errEl.GetString()))
+                return new FirebaseAuthResult(false, null, $"Sign-in error: {errEl.GetString()}");
+
+            var idToken = r.TryGetProperty("idToken", out var it) ? it.GetString() : null;
+            if (string.IsNullOrWhiteSpace(idToken))
+                return new FirebaseAuthResult(false, null, "Missing Firebase ID token.");
+
+            var refresh = r.TryGetProperty("refreshToken", out var rt) ? rt.GetString() ?? "" : "";
+            var uid = r.TryGetProperty("uid", out var ui) ? ui.GetString() ?? "" : "";
+            var email = r.TryGetProperty("email", out var em) ? em.GetString() ?? "" : "";
+            long exp = (nowUnixOverride ?? DateTimeOffset.UtcNow.ToUnixTimeSeconds()) + 3600;
+            if (r.TryGetProperty("expirationTime", out var et) && et.TryGetInt64(out var etMs) && etMs > 0)
+                exp = etMs / 1000;
+
+            return new FirebaseAuthResult(true, new FirebaseAuthSession(idToken, refresh, uid, email, exp), "Signed in.");
+        }
+        catch
+        {
+            return new FirebaseAuthResult(false, null, "Could not parse sign-in callback.");
+        }
+    }
+
+    public static string BuildBrowserLoginHtml(string apiKey, string authDomain, string projectId, string appId, string provider, string state, int port)
+    {
+        var cfgJson = JsonSerializer.Serialize(new { apiKey, authDomain, projectId, appId });
+        var providerLabel = provider == "apple" ? "Apple" : "Google";
+        var safeState = JsonSerializer.Serialize(state);
+        var callbackUrl = JsonSerializer.Serialize($"http://localhost:{port}/callback");
+        var providerExpr = provider == "apple"
+            ? "new OAuthProvider('apple.com')"
+            : "new GoogleAuthProvider()";
+
+        return $$"""
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Sign in to NexPilot</title>
+  <style>
+    body { margin:0; font-family: Segoe UI, sans-serif; background:#070A10; color:#F8FAFC; display:flex; align-items:center; justify-content:center; min-height:100vh; }
+    .card { width:360px; padding:30px; border-radius:16px; background:#0D141F; border:1px solid #243246; text-align:center; }
+    h2 { margin:0 0 8px; font-size:20px; }
+    p { margin:0 0 18px; color:#94A3B8; font-size:13px; line-height:1.5; }
+    button { width:100%; padding:11px 16px; border:0; border-radius:8px; background:#0E90FF; color:#fff; font-weight:600; font-size:14px; cursor:pointer; }
+    button:hover { background:#229DFF; }
+    .msg { margin-top:14px; font-size:12px; color:#7DD3FC; word-break:break-word; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>NexPilot Sign In</h2>
+    <p>Continue with {{providerLabel}} to sign in securely to your NexPilot desktop app.</p>
+    <button id="go">Continue with {{providerLabel}}</button>
+    <div id="msg" class="msg">Click the button above if the popup does not open automatically.</div>
+  </div>
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
+    import { getAuth, signInWithPopup, GoogleAuthProvider, OAuthProvider } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
+
+    const app = initializeApp({{cfgJson}});
+    const auth = getAuth(app);
+    const provider = {{providerExpr}};
+    const state = {{safeState}};
+    const callbackUrl = {{callbackUrl}};
+    const msg = document.getElementById('msg');
+
+    async function send(payload) {
+      await fetch(callbackUrl, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+    }
+
+    async function run() {
+      msg.textContent = 'Opening {{providerLabel}} sign-in...';
+      try {
+        const res = await signInWithPopup(auth, provider);
+        const user = res.user;
+        const idToken = await user.getIdToken();
+        await send({
+          state,
+          idToken,
+          refreshToken: user.refreshToken || '',
+          uid: user.uid || '',
+          email: user.email || '',
+          expirationTime: user.stsTokenManager?.expirationTime || 0
+        });
+        msg.textContent = 'Signed in! You can close this browser tab and return to NexPilot.';
+      } catch (e) {
+        const text = (e && (e.code || e.message)) ? String(e.code || e.message) : 'Cancelled';
+        msg.textContent = 'Sign-in issue: ' + text;
+        if (text.includes('unauthorized-domain')) {
+          msg.textContent += ' (Add localhost under Firebase Console -> Authentication -> Settings -> Authorized domains.)';
+        } else if (!text.includes('popup-blocked')) {
+          await send({ state, error: text }).catch(() => {});
+        }
+      }
+    }
+
+    document.getElementById('go').addEventListener('click', run);
+    setTimeout(run, 250);
+  </script>
+</body>
+</html>
+""";
+    }
+
+    private static int GetFreeLoopbackPort()
+    {
+        using var tcp = new TcpListener(IPAddress.Loopback, 0);
+        tcp.Start();
+        return ((IPEndPoint)tcp.LocalEndpoint).Port;
     }
 }

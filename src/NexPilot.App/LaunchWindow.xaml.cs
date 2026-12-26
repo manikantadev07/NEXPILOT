@@ -351,14 +351,46 @@ public partial class LaunchWindow : Window
         }
     }
 
-    private void GoogleSignIn_Click(object sender, RoutedEventArgs e)
-    {
-        SetAuthMessage("Google OAuth needs Firebase Console provider + desktop PKCE redirect setup. Use Email/Password sign-in.");
-    }
+    private void GoogleSignIn_Click(object sender, RoutedEventArgs e) => _ = RunBrowserProviderSignInAsync("google");
 
-    private void AppleSignIn_Click(object sender, RoutedEventArgs e)
+    private void AppleSignIn_Click(object sender, RoutedEventArgs e) => _ = RunBrowserProviderSignInAsync("apple");
+
+    private async Task RunBrowserProviderSignInAsync(string provider)
     {
-        SetAuthMessage("Apple Sign-In needs Firebase Console provider + desktop PKCE redirect setup. Use Email/Password sign-in.");
+        var fbKey = _creds.Read(WindowsCredentialStore.FirebaseApiKeyTarget);
+        var projectId = string.IsNullOrWhiteSpace(_settings.FirebaseProjectId) ? "nexpilotdesktop" : _settings.FirebaseProjectId.Trim();
+        var authDomain = string.IsNullOrWhiteSpace(_settings.FirebaseAuthDomain) ? $"{projectId}.firebaseapp.com" : _settings.FirebaseAuthDomain.Trim();
+        if (!FirebaseAuthClient.IsValidApiKey(fbKey))
+        {
+            SetAuthMessage("Open Settings → Setup → Firebase Auth and paste your Web API Key (AIza...) once first, then click Continue with " + (provider == "apple" ? "Apple." : "Google."));
+            SettingsRequested?.Invoke();
+            return;
+        }
+
+        AuthSubmitBtn.IsEnabled = false;
+        SetAuthMessage($"Opening browser for {(provider == "apple" ? "Apple" : "Google")} Sign-In...");
+        try
+        {
+            var res = await _firebase.SignInWithBrowserPopupAsync(
+                fbKey!,
+                authDomain,
+                projectId,
+                _settings.FirebaseAppId,
+                provider,
+                url => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }));
+
+            if (res.Ok && res.Session is not null)
+            {
+                _creds.Write(WindowsCredentialStore.FirebaseSessionTarget, FirebaseAuthClient.SerializeSession(res.Session));
+                CompleteLoginAndGoStart();
+                return;
+            }
+            SetAuthMessage(res.Message);
+        }
+        finally
+        {
+            AuthSubmitBtn.IsEnabled = true;
+        }
     }
 
     private async void ForgotPassword_Click(object sender, RoutedEventArgs e)

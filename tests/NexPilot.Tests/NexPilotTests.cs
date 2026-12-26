@@ -924,4 +924,34 @@ public class NexPilotTests
             try { Directory.Delete(tmpDir, true); } catch { }
         }
     }
+
+    [Fact]
+    public void BuildsFirebaseBrowserPopupAndValidatesCallbackState()
+    {
+        var html = FirebaseAuthClient.BuildBrowserLoginHtml(
+            "AIzaSyTestKey123456789012345",
+            "nexpilotdesktop.firebaseapp.com",
+            "nexpilotdesktop",
+            "1:509921182180:web:abc",
+            "google",
+            "STATE_ABC",
+            51234);
+        Assert.Contains("GoogleAuthProvider", html);
+        Assert.Contains("nexpilotdesktop.firebaseapp.com", html);
+        Assert.Contains("http://localhost:51234/callback", html);
+
+        var badState = FirebaseAuthClient.ParseBrowserCallbackJson("{\"state\":\"WRONG\",\"idToken\":\"tok\"}", "STATE_ABC");
+        Assert.False(badState.Ok);
+        Assert.Contains("state", badState.Message, StringComparison.OrdinalIgnoreCase);
+
+        var ok = FirebaseAuthClient.ParseBrowserCallbackJson(
+            "{\"state\":\"STATE_ABC\",\"idToken\":\"id123\",\"refreshToken\":\"rf1\",\"uid\":\"u7\",\"email\":\"a@b.com\",\"expirationTime\":5000000}",
+            "STATE_ABC",
+            nowUnixOverride: 1000);
+        Assert.True(ok.Ok);
+        Assert.NotNull(ok.Session);
+        Assert.Equal("id123", ok.Session.IdToken);
+        Assert.Equal("a@b.com", ok.Session.Email);
+        Assert.Equal(5000, ok.Session.ExpiresAtUnix);
+    }
 }
