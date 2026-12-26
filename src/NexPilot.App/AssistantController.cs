@@ -742,6 +742,18 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             if (aiRes.Ok && SafetyGuard.ValidateBlenderScript(aiRes.Script).Safe)
                 scriptToRun = aiRes.Script;
         }
+        else if (!cs.Ready)
+        {
+            var gemAuth = GetGeminiAuth();
+            if (!string.IsNullOrWhiteSpace(gemAuth.ProxyUrl) && !string.IsNullOrWhiteSpace(gemAuth.ProxyToken))
+            {
+                using var aiCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                aiCts.CancelAfter(TimeSpan.FromSeconds(8));
+                var pxRes = await _gemini.GenerateBlenderScriptViaProxyAsync(gemAuth.ProxyUrl!, gemAuth.ProxyToken!, prompt, blendPath!, aiCts.Token);
+                if (pxRes.Ok && SafetyGuard.ValidateBlenderScript(pxRes.Script).Safe)
+                    scriptToRun = pxRes.Script;
+            }
+        }
 
         // 2. Built-in zero-latency parametric bpy template (works offline & with zero API key!)
         if (scriptToRun is null)

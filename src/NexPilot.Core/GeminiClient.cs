@@ -157,6 +157,40 @@ public sealed class GeminiClient : IDisposable
         }
     }
 
+    public async Task<(bool Ok, string Script, string Summary, string? Error)> GenerateBlenderScriptViaProxyAsync(
+        string proxyUrl,
+        string proxyToken,
+        string prompt,
+        string outputPath,
+        CancellationToken ct = default)
+    {
+        if (!IsValidProxyUrl(proxyUrl) || string.IsNullOrWhiteSpace(proxyToken))
+            return (false, "", "", "Proxy configuration is missing.");
+        try
+        {
+            var baseUrl = proxyUrl.Trim().TrimEnd('/');
+            using var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/blender")
+            {
+                Content = new StringContent(JsonSerializer.Serialize(new { prompt, outputPath }), Encoding.UTF8, "application/json")
+            };
+            req.Headers.Add("x-nexpilot-token", proxyToken.Trim());
+            using var resp = await _http.SendAsync(req, ct);
+            var body = await resp.Content.ReadAsStringAsync(ct);
+            if (!resp.IsSuccessStatusCode)
+                return (false, "", "", ExtractApiError(body) ?? "Cloud AI is temporarily busy.");
+            using var doc = JsonDocument.Parse(body);
+            var r = doc.RootElement;
+            return (true,
+                r.TryGetProperty("script", out var sc) ? sc.GetString() ?? "" : "",
+                r.TryGetProperty("summary", out var sm) ? sm.GetString() ?? "Blender script ready." : "Blender script ready.",
+                null);
+        }
+        catch (Exception ex)
+        {
+            return (false, "", "", ex.Message);
+        }
+    }
+
     /// <summary>
     /// Validates the user's Gemini API key against the configured text model (default: gemini-helium).
     /// Performs a harmless minimal text request with zero side effects.
