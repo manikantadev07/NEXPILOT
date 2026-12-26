@@ -1019,4 +1019,17 @@ public class NexPilotTests
     {
         Assert.Equal(expected, GeminiClient.ParseSseDeltaText(payload));
     }
+
+    [Theory]
+    [InlineData("play 3rd video", "3rd")]
+    [InlineData("play 4th video", "4th")]
+    [InlineData("మూడో వీడియో ప్లే చెయ్", "3rd")]
+    [InlineData("నాలుగో వీడియో ప్లే చెయ్", "4th")]
+    public void ParsesYouTubePlayVideoOrdinalsFast(string input, string expectedContains)
+    {
+        var p = CommandParser.TryParseLocal(input, 1);
+        Assert.NotNull(p);
+        Assert.Equal(ActionType.PlayYouTubeVideo, p.Type);
+        Assert.Contains(expectedContains, p.Target ?? "", StringComparison.OrdinalIgnoreCase);
+    }
 }

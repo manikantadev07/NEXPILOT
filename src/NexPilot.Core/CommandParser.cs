@@ -863,7 +863,7 @@ public static partial class CommandParser
         var p2 = Regex.Match(lower, @"^play\s+(.+?)\s+(?:on\s+youtube|video)$", RegexOptions.IgnoreCase);
         if (p2.Success) return new ActionProposal(id, ActionType.PlayYouTubeVideo, generation, Target: Unquote(p2.Groups[1].Value.Trim()));
 
-        var p3 = Regex.Match(lower, @"^(.+?)\s+(?:వీడియో\s*ప్లే\s*చేయి|వీడియో\s*పెట్టు|ప్లే\s*చేయి)$", RegexOptions.IgnoreCase);
+        var p3 = Regex.Match(lower, @"^(.+?)\s+(?:వీడియో\s*ప్లే\s*చేయి|వీడియో\s*ప్లే\s*చెయ్|వీడియో\s*పెట్టు|ప్లే\s*చేయి|ప్లే\s*చెయ్)$", RegexOptions.IgnoreCase);
         if (p3.Success) return new ActionProposal(id, ActionType.PlayYouTubeVideo, generation, Target: Unquote(p3.Groups[1].Value.Trim()));
 
         return null;

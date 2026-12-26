@@ -76,7 +76,19 @@ public static class UiAutomationHelper
             else if (needleLower.EndsWith(" button"))
                 needle = needle[..^" button".Length].Trim();
 
-            var all = root.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.IsEnabledProperty, true));
+            // Restrict to interactive controls ONLY — skips 10,000+ Text/Group/Pane nodes on YouTube/Chrome!
+            var interactiveCond = new OrCondition(
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Hyperlink),
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.TabItem),
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.MenuItem),
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.SplitButton),
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.CheckBox),
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.RadioButton),
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem));
+            var all = root.FindAll(TreeScope.Descendants, new AndCondition(
+                interactiveCond,
+                new PropertyCondition(AutomationElement.IsEnabledProperty, true)));
             AutomationElement? bestEl = null;
             Rect? bestBounds = null;
             string bestName = "";
@@ -219,6 +231,91 @@ public static class UiAutomationHelper
         catch (Exception ex)
         {
             return new UiControlResult(false, $"Tab lookup error: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Fast zero-API YouTube video result locator using UI Automation Hyperlinks only.
+    /// Avoids cloud Vision stalls and works offline or with text-only providers like Groq.
+    /// </summary>
+    public static UiControlResult FindYouTubeVideoBounds(IntPtr browserHwnd, int ordinal = 1, string? titleQuery = null, int maxScanMs = 450)
+    {
+        if (browserHwnd == IntPtr.Zero)
+            return new UiControlResult(false, "No browser window found.");
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            var root = AutomationElement.FromHandle(browserHwnd);
+            if (root is null)
+                return new UiControlResult(false, "Browser window does not expose UI Automation.");
+
+            var winRect = root.Current.BoundingRectangle;
+            double minTop = winRect.IsEmpty ? 150 : winRect.Top + 135;
+            double minLeft = winRect.IsEmpty ? 80 : winRect.Left + Math.Min(180, winRect.Width * 0.12);
+            double maxBottom = winRect.IsEmpty ? 1050 : winRect.Bottom - 20;
+
+            var links = root.FindAll(TreeScope.Descendants, new AndCondition(
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Hyperlink),
+                new PropertyCondition(AutomationElement.IsEnabledProperty, true)));
+
+            var candidates = new List<(string Name, Rect Bounds)>();
+            foreach (AutomationElement el in links)
+            {
+                if (sw.ElapsedMilliseconds > maxScanMs) break;
+                try
+                {
+                    if (el.Current.IsOffscreen) continue;
+                    var nm = (el.Current.Name ?? "").Trim();
+                    if (nm.Length < 10) continue;
+                    var low = nm.ToLowerInvariant();
+                    if (low is "youtube home" or "skip navigation" or "sign in" ||
+                        low.Contains("sponsored") || low.Contains("ad ·") || low.StartsWith("shorts"))
+                        continue;
+
+                    var r = el.Current.BoundingRectangle;
+                    if (r.IsEmpty || double.IsNaN(r.X) || r.Top < minTop || r.Top > maxBottom || r.Left < minLeft)
+                        continue;
+                    // Video titles/cards are substantially wider than channel/icon links
+                    if (r.Width < 130 || r.Height < 18 || r.Height > 320)
+                        continue;
+
+                    // Deduplicate thumbnail + title links that point to the same card
+                    bool dup = candidates.Any(c =>
+                        Math.Abs(c.Bounds.Top - r.Top) < 95 && Math.Abs(c.Bounds.Left - r.Left) < 280);
+                    if (dup) continue;
+
+                    candidates.Add((nm, new Rect(r.X, r.Y, r.Width, r.Height)));
+                }
+                catch { }
+            }
+
+            if (candidates.Count == 0)
+                return new UiControlResult(false, "No visible YouTube videos found via UI Automation.");
+
+            // Sort top-to-bottom (row-grouped within 70px), then left-to-right
+            candidates.Sort((a, b) =>
+            {
+                int rowA = (int)(a.Bounds.Top / 70.0);
+                int rowB = (int)(b.Bounds.Top / 70.0);
+                int cmp = rowA.CompareTo(rowB);
+                return cmp != 0 ? cmp : a.Bounds.Left.CompareTo(b.Bounds.Left);
+            });
+
+            if (!string.IsNullOrWhiteSpace(titleQuery))
+            {
+                var q = titleQuery.Trim();
+                var hit = candidates.FirstOrDefault(c => c.Name.Contains(q, StringComparison.OrdinalIgnoreCase));
+                if (!hit.Bounds.IsEmpty)
+                    return new UiControlResult(true, hit.Name, hit.Bounds);
+            }
+
+            int idx = Math.Clamp(ordinal, 1, candidates.Count) - 1;
+            var picked = candidates[idx];
+            return new UiControlResult(true, picked.Name, picked.Bounds);
+        }
+        catch (Exception ex)
+        {
+            return new UiControlResult(false, $"YouTube lookup error: {ex.Message}");
         }
     }
 

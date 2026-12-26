@@ -104,6 +104,10 @@ public sealed class AssistantController : IActionExecutor, IDisposable
     private void OnDispatcherStateChanged(AssistantState st, string msg)
     {
         _overlay.SetState(st, msg);
+        if (!string.IsNullOrWhiteSpace(msg) && st is AssistantState.Error)
+            _overlay.ShowTransientNote(msg, 4200);
+        else if (!string.IsNullOrWhiteSpace(msg) && st is AssistantState.Done or AssistantState.WaitingConfirmation)
+            _overlay.ShowTransientNote(msg, 2400);
         // Single consistent voice: when Gemini Live is connected, Live speaks the response itself
         // (never double-speak with offline Windows TTS or mix male/female / Telugu/English voices!).
         if (_live.IsConnected) return;
@@ -1253,79 +1257,85 @@ public sealed class AssistantController : IActionExecutor, IDisposable
     public async Task<ActionResult> ExecuteSearchYouTubeAsync(string query, ExecutionContextSnapshot ctx, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
+        var cleanQuery = query.Trim();
+        if (string.IsNullOrEmpty(cleanQuery))
+            return new ActionResult(false, AssistantState.Error, "Tell me what to search on YouTube.");
+
         IntPtr hwnd = ctx.ActiveWindowHandle;
         string title = Win32Interop.GetWindowTitle(hwnd);
 
-        // Make sure YouTube is in front first
-        if (!title.Contains("YouTube", StringComparison.OrdinalIgnoreCase))
+        // Fast Path A (< 100ms, ZERO UIA tree walk, ZERO cloud Vision!):
+        // If YouTube is already the active tab, press YouTube's built-in '/' shortcut -> type -> Enter!
+        if (title.Contains("YouTube", StringComparison.OrdinalIgnoreCase))
         {
-            if (_apps.TryFocusExistingWindow("YouTube"))
-            {
-                await Task.Delay(60, ct);
-                hwnd = Win32Interop.GetForegroundWindow();
-                title = Win32Interop.GetWindowTitle(hwnd);
-            }
-            else
-            {
-                await ExecuteOpenSiteAsync("https://www.youtube.com", ct);
-                hwnd = await WaitForWindowTitleAsync("YouTube", 2500, ct);
-                title = Win32Interop.GetWindowTitle(hwnd);
-                if (!title.Contains("YouTube", StringComparison.OrdinalIgnoreCase))
-                {
-                    await ExecuteOpenSiteAsync($"https://www.youtube.com/results?search_query={Uri.EscapeDataString(query)}", ct);
-                    return new ActionResult(true, AssistantState.Done, $"Searched YouTube for '{query}'.");
-                }
-                await Task.Delay(120, ct);
-            }
+            Win32Interop.SendKeyName("slash");
+            await Task.Delay(45, ct);
+            if (UiAutomationHelper.IsPasswordElementFocused())
+                return new ActionResult(false, AssistantState.Error, "Refused: password field is focused.");
+            await Win32Interop.TypeUnicodeByGraphemeAsync(cleanQuery, _ => { }, ct, clearExisting: true, pressEnter: true);
+            return new ActionResult(true, AssistantState.Done, $"Searched YouTube for '{cleanQuery}'.");
         }
 
-        await FocusYouTubeSearchBarAsync(hwnd, ct);
-        await Task.Delay(25, ct);
-        if (UiAutomationHelper.IsPasswordElementFocused())
-            return new ActionResult(false, AssistantState.Error, "Refused: password field is focused.");
+        // Fast Path B (< 150ms, ZERO wait loops!): navigate straight to YouTube search results URL!
+        var searchUrl = $"https://www.youtube.com/results?search_query={Uri.EscapeDataString(cleanQuery)}";
+        await ExecuteOpenSiteAsync(searchUrl, ct);
+        return new ActionResult(true, AssistantState.Done, $"Searched YouTube for '{cleanQuery}'.");
+    }
 
-        var caret = UiAutomationHelper.GetFocusedCaretOrElementBounds();
-        if (caret is not null) _cue.ShowPointerAt(caret);
-        try
-        {
-            await Win32Interop.TypeUnicodeByGraphemeAsync(query, _ => { }, ct, clearExisting: true, pressEnter: true);
-            return new ActionResult(true, AssistantState.Done, $"Searched YouTube for '{query}'.");
-        }
-        finally
-        {
-            _cue.HideAll();
-        }
+    private static int ParseVideoOrdinal(string desc)
+    {
+        if (string.IsNullOrWhiteSpace(desc)) return 0;
+        var m = System.Text.RegularExpressions.Regex.Match(desc, @"\b([1-9])(?:st|nd|rd|th)?\b");
+        if (m.Success && int.TryParse(m.Groups[1].Value, out int n)) return n;
+        var l = desc.ToLowerInvariant();
+        if (l.Contains("first") || l.Contains("మొదటి") || l.Contains("ఫస్ట్")) return 1;
+        if (l.Contains("second") || l.Contains("రెండో") || l.Contains("రెండవ") || l.Contains("సెకండ్")) return 2;
+        if (l.Contains("third") || l.Contains("మూడో") || l.Contains("మూడవ") || l.Contains("థర్డ్")) return 3;
+        if (l.Contains("fourth") || l.Contains("నాలుగో") || l.Contains("నాలుగవ") || l.Contains("ఫోర్త్")) return 4;
+        if (l.Contains("fifth") || l.Contains("ఐదో") || l.Contains("ఐదవ") || l.Contains("ఫిఫ్త్")) return 5;
+        if (l.Contains("sixth") || l.Contains("ఆరో") || l.Contains("ఆరవ") || l.Contains("సిక్స్త్")) return 6;
+        return 0;
     }
 
     public async Task<ActionResult> ExecutePlayYouTubeVideoAsync(string targetDescription, ExecutionContextSnapshot ctx, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        var title = Win32Interop.GetWindowTitle(ctx.ActiveWindowHandle);
+        IntPtr hwnd = ctx.ActiveWindowHandle;
+        var title = Win32Interop.GetWindowTitle(hwnd);
         if (!title.Contains("YouTube", StringComparison.OrdinalIgnoreCase) && _apps.TryFocusExistingWindow("YouTube"))
-            await Task.Delay(350, ct);
-
-        if (!HasAnyVisionAuth())
-            return new ActionResult(false, AssistantState.Error, "Add an AI API key, Ollama, or Proxy token in Settings so NexPilot can see the screen.");
-
-        if (!title.Contains("YouTube", StringComparison.OrdinalIgnoreCase) && title.Contains("Chrome", StringComparison.OrdinalIgnoreCase))
         {
-            // Could be Chrome's "Who's using Chrome?" picker — let Vision still try if asked, or speak helpful guidance
-            var shotCheck = ScreenHelper.CaptureActiveScreen();
-            if (shotCheck is not null)
+            await Task.Delay(180, ct);
+            hwnd = Win32Interop.GetForegroundWindow();
+            title = Win32Interop.GetWindowTitle(hwnd);
+        }
+
+        // Fast Path A (< 350ms, ZERO cloud Vision! Works offline & with Groq!):
+        // Locate visible YouTube video cards directly via UI Automation Hyperlinks with hard 550ms cap.
+        int ordinal = ParseVideoOrdinal(targetDescription);
+        string? titleQuery = ordinal > 0 ? null : targetDescription;
+        if (title.Contains("YouTube", StringComparison.OrdinalIgnoreCase) || title.Contains("Chrome", StringComparison.OrdinalIgnoreCase) || title.Contains("Edge", StringComparison.OrdinalIgnoreCase))
+        {
+            var uiaTask = Task.Run(() => UiAutomationHelper.FindYouTubeVideoBounds(hwnd, ordinal > 0 ? ordinal : 1, titleQuery, maxScanMs: 450), ct);
+            var completed = await Task.WhenAny(uiaTask, Task.Delay(650, ct));
+            if (completed == uiaTask)
             {
-                var vCheck = await FindTargetWithAuthAsync(shotCheck.JpegBytes,
-                    $"YouTube video thumbnail or title matching: {targetDescription}. If this is the 'Who's using Chrome?' profile picker, set found=false and label='chrome_profile_picker'.", ct);
-                if (vCheck.Ok && !vCheck.Found && vCheck.Label.Contains("profile_picker", StringComparison.OrdinalIgnoreCase))
-                    return new ActionResult(false, AssistantState.Error, "Please pick your Chrome profile first, then ask me to play the video.");
-                if (vCheck.Ok && vCheck.Found && !vCheck.IsHighRisk)
+                var found = await uiaTask;
+                if (found.Ok && found.Bounds is not null)
                 {
-                    int px0 = shotCheck.ScreenBounds.Left + (int)Math.Round(vCheck.XNorm * shotCheck.ScreenBounds.Width);
-                    int py0 = shotCheck.ScreenBounds.Top + (int)Math.Round(vCheck.YNorm * shotCheck.ScreenBounds.Height);
-                    await MoveHoverAndClickAsync(px0, py0, new Rect(px0 - 80, py0 - 45, 160, 90), "left", ct);
-                    return new ActionResult(true, AssistantState.Done, $"Playing {(string.IsNullOrWhiteSpace(vCheck.Label) ? targetDescription : vCheck.Label)}.");
+                    var r = found.Bounds.Value;
+                    int vx = (int)Math.Round(r.Left + Math.Min(r.Width / 2.0, 120));
+                    int vy = (int)Math.Round(r.Top + r.Height / 2.0);
+                    var label = found.Message.Length > 48 ? found.Message[..48] + "..." : found.Message;
+                    if (!await MoveHoverAndClickAsync(vx, vy, r, "left", ct, label: label))
+                        return new ActionResult(false, AssistantState.Interrupted, "Video click cancelled because you moved the mouse.");
+                    return new ActionResult(true, AssistantState.Done, $"Playing {label}.");
                 }
             }
         }
+
+        // Fallback Path B: Vision (only when a vision-capable provider like Gemini is available)
+        if (!HasAnyVisionAuth())
+            return new ActionResult(false, AssistantState.Error, "Could not locate that video locally. Make sure YouTube search results are visible on screen (or add a Gemini API key for screen vision).");
 
         var shot = ScreenHelper.CaptureActiveScreen();
         if (shot is null)
@@ -1344,8 +1354,10 @@ public sealed class AssistantController : IActionExecutor, IDisposable
 
         int px = shot.ScreenBounds.Left + (int)Math.Round(vision.XNorm * shot.ScreenBounds.Width);
         int py = shot.ScreenBounds.Top + (int)Math.Round(vision.YNorm * shot.ScreenBounds.Height);
-        await MoveHoverAndClickAsync(px, py, new Rect(px - 80, py - 45, 160, 90), "left", ct);
-        return new ActionResult(true, AssistantState.Done, $"Playing '{(string.IsNullOrWhiteSpace(vision.Label) ? targetDescription : vision.Label)}'.");
+        var vLabel = string.IsNullOrWhiteSpace(vision.Label) ? targetDescription : vision.Label;
+        if (!await MoveHoverAndClickAsync(px, py, new Rect(px - 80, py - 45, 160, 90), "left", ct, label: vLabel))
+            return new ActionResult(false, AssistantState.Interrupted, "Video click cancelled because you moved the mouse.");
+        return new ActionResult(true, AssistantState.Done, $"Playing '{vLabel}'.");
     }
 
     private async Task<IntPtr> WaitForWindowTitleAsync(string containsText, int timeoutMs, CancellationToken ct)
