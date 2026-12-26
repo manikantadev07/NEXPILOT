@@ -12,6 +12,7 @@ node_modules/
 
 # User settings, secrets, and keys (NEVER commit secrets!)
 settings.json
+runtime.local.json
 .env
 *.env
 .env*

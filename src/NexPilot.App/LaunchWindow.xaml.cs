@@ -15,7 +15,6 @@ public partial class LaunchWindow : Window
 
     private readonly NexPilotSettings _settings;
     private readonly ICredentialStore _creds;
-    private readonly SupabaseClient _supabase = new();
     private readonly FirebaseAuthClient _firebase = new();
     private readonly DispatcherTimer _splashTimer;
     private readonly DispatcherTimer _typeTimer;
@@ -76,7 +75,6 @@ public partial class LaunchWindow : Window
         {
             _splashTimer.Stop();
             _typeTimer.Stop();
-            _supabase.Dispose();
             _firebase.Dispose();
         };
     }
@@ -211,10 +209,8 @@ public partial class LaunchWindow : Window
     {
         var fbRaw = _creds.Read(WindowsCredentialStore.FirebaseSessionTarget);
         var fbSess = string.IsNullOrWhiteSpace(fbRaw) ? null : FirebaseAuthClient.ParseAuthResponse(fbRaw);
-        var savedRaw = _creds.Read(WindowsCredentialStore.SupabaseSessionTarget);
-        var sess = string.IsNullOrWhiteSpace(savedRaw) ? null : SupabaseClient.ParseAuthSession(savedRaw);
         // Once logged in, NEVER show Login Screen again — Splash -> glowing Start ring!
-        if (_settings.HasCompletedLogin || fbSess is not null || sess is not null)
+        if (_settings.HasCompletedLogin || fbSess is not null)
             ShowScreen("start");
         else
             ShowScreen("login");
@@ -277,49 +273,16 @@ public partial class LaunchWindow : Window
     {
         var email = EmailBox.Text.Trim();
         var pwd = _passwordVisible ? PasswordVisibleBox.Text : PasswordBox.Password;
-        var fbKey = _creds.Read(WindowsCredentialStore.FirebaseApiKeyTarget);
+        var cfg = EmbeddedFirebaseConfig.Load(_settings, _creds);
 
-        // 1. Preferred: Firebase Authentication (Email/Password)
-        if (FirebaseAuthClient.IsValidApiKey(fbKey))
+        if (!FirebaseAuthClient.IsValidApiKey(cfg.ApiKey))
         {
-            if (string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(pwd))
-            {
-                SetAuthMessage("Enter email and password, or continue with Vercel Proxy.");
-                return;
-            }
-            AuthSubmitBtn.IsEnabled = false;
-            SetAuthMessage(_isSignUpMode ? "Creating Firebase account..." : "Signing in with Firebase...");
-            try
-            {
-                var fbRes = _isSignUpMode
-                    ? await _firebase.SignUpAsync(fbKey!, email, pwd)
-                    : await _firebase.SignInAsync(fbKey!, email, pwd);
-                if (fbRes.Ok && fbRes.Session is not null)
-                {
-                    _creds.Write(WindowsCredentialStore.FirebaseSessionTarget, FirebaseAuthClient.SerializeSession(fbRes.Session));
-                    CompleteLoginAndGoStart();
-                    return;
-                }
-                SetAuthMessage(fbRes.Message);
-                return;
-            }
-            finally
-            {
-                AuthSubmitBtn.IsEnabled = true;
-            }
-        }
-
-        // 2. Legacy optional fallback: Supabase Auth if configured
-        var sbUrl = _settings.SupabaseUrl?.Trim();
-        var sbKey = _creds.Read(WindowsCredentialStore.SupabaseAnonKeyTarget);
-        if (!SupabaseClient.IsValidSupabaseUrl(sbUrl) || string.IsNullOrWhiteSpace(sbKey))
-        {
-            SetAuthMessage("Add your Firebase Web API key in Settings > Setup (or configure Supabase) to enable account sign-in.");
+            SetAuthMessage("Firebase configuration is missing in this build.");
             return;
         }
         if (string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(pwd))
         {
-            SetAuthMessage("Enter email and password.");
+            SetAuthMessage("Enter both email and password.");
             return;
         }
 
@@ -327,23 +290,16 @@ public partial class LaunchWindow : Window
         SetAuthMessage(_isSignUpMode ? "Creating account..." : "Signing in...");
         try
         {
-            var res = _isSignUpMode
-                ? await _supabase.SignUpAsync(sbUrl!, sbKey!, email, pwd)
-                : await _supabase.SignInAsync(sbUrl!, sbKey!, email, pwd);
-
-            if (res.Ok && res.Session is not null)
+            var fbRes = _isSignUpMode
+                ? await _firebase.SignUpAsync(cfg.ApiKey, email, pwd)
+                : await _firebase.SignInAsync(cfg.ApiKey, email, pwd);
+            if (fbRes.Ok && fbRes.Session is not null)
             {
-                _creds.Write(WindowsCredentialStore.SupabaseSessionTarget, System.Text.Json.JsonSerializer.Serialize(new
-                {
-                    access_token = res.Session.AccessToken,
-                    refresh_token = res.Session.RefreshToken,
-                    expires_at = res.Session.ExpiresAtUnix,
-                    user = new { id = res.Session.UserId, email = res.Session.Email }
-                }));
+                _creds.Write(WindowsCredentialStore.FirebaseSessionTarget, FirebaseAuthClient.SerializeSession(fbRes.Session));
                 CompleteLoginAndGoStart();
                 return;
             }
-            SetAuthMessage(res.Message);
+            SetAuthMessage(fbRes.Message);
         }
         finally
         {
@@ -357,13 +313,10 @@ public partial class LaunchWindow : Window
 
     private async Task RunBrowserProviderSignInAsync(string provider)
     {
-        var fbKey = _creds.Read(WindowsCredentialStore.FirebaseApiKeyTarget);
-        var projectId = string.IsNullOrWhiteSpace(_settings.FirebaseProjectId) ? "nexpilotdesktop" : _settings.FirebaseProjectId.Trim();
-        var authDomain = string.IsNullOrWhiteSpace(_settings.FirebaseAuthDomain) ? $"{projectId}.firebaseapp.com" : _settings.FirebaseAuthDomain.Trim();
-        if (!FirebaseAuthClient.IsValidApiKey(fbKey))
+        var cfg = EmbeddedFirebaseConfig.Load(_settings, _creds);
+        if (!FirebaseAuthClient.IsValidApiKey(cfg.ApiKey))
         {
-            SetAuthMessage("Open Settings → Setup → Firebase Auth and paste your Web API Key (AIza...) once first, then click Continue with " + (provider == "apple" ? "Apple." : "Google."));
-            SettingsRequested?.Invoke();
+            SetAuthMessage("Firebase configuration is missing in this build.");
             return;
         }
 
@@ -372,10 +325,10 @@ public partial class LaunchWindow : Window
         try
         {
             var res = await _firebase.SignInWithBrowserPopupAsync(
-                fbKey!,
-                authDomain,
-                projectId,
-                _settings.FirebaseAppId,
+                cfg.ApiKey,
+                cfg.AuthDomain,
+                cfg.ProjectId,
+                cfg.AppId,
                 provider,
                 url => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }));
 
@@ -395,22 +348,22 @@ public partial class LaunchWindow : Window
 
     private async void ForgotPassword_Click(object sender, RoutedEventArgs e)
     {
-        var fbKey = _creds.Read(WindowsCredentialStore.FirebaseApiKeyTarget);
-        if (FirebaseAuthClient.IsValidApiKey(fbKey))
+        var cfg = EmbeddedFirebaseConfig.Load(_settings, _creds);
+        if (!FirebaseAuthClient.IsValidApiKey(cfg.ApiKey))
         {
-            AuthSubmitBtn.IsEnabled = false;
-            try
-            {
-                var (_, msg) = await _firebase.SendPasswordResetAsync(fbKey!, EmailBox.Text.Trim());
-                SetAuthMessage(msg);
-            }
-            finally
-            {
-                AuthSubmitBtn.IsEnabled = true;
-            }
+            SetAuthMessage("Firebase configuration is missing in this build.");
             return;
         }
-        SetAuthMessage("Add your Firebase Web API key in Settings > Setup to enable password resets.");
+        AuthSubmitBtn.IsEnabled = false;
+        try
+        {
+            var (_, msg) = await _firebase.SendPasswordResetAsync(cfg.ApiKey, EmailBox.Text.Trim());
+            SetAuthMessage(msg);
+        }
+        finally
+        {
+            AuthSubmitBtn.IsEnabled = true;
+        }
     }
 
     private void SkipToStart_Click(object sender, RoutedEventArgs e) => ShowScreen("start");

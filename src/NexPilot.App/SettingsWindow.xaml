@@ -128,77 +128,12 @@
                             <Border Background="#F1F5F9" CornerRadius="10" Padding="8,4" Margin="0,0,6,6"><TextBlock x:Name="HealthGmail" Text="Gmail: Visible" FontSize="11.5" Foreground="#475569"/></Border>
                         </WrapPanel>
 
-                        <!-- Multi-Provider AI API hint (centralized under Start screen ••• menu!) -->
-                        <Border Background="#EFF6FF" BorderBrush="#BFDBFE" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,0,8">
-                            <TextBlock Text="To add or switch your Custom API Key (auto-detect model), click the ••• menu above the Start button."
-                                       FontSize="11.5" Foreground="#1E40AF" TextWrapping="Wrap"/>
-                        </Border>
-                        <StackPanel Visibility="Collapsed">
-                            <ComboBox x:Name="ProviderCombo" Height="30" SelectionChanged="ProviderCombo_SelectionChanged"/>
-                            <TextBlock x:Name="ProviderCapsText"/>
-                            <TextBox x:Name="ProviderModelBox"/>
-                            <StackPanel x:Name="ProviderBaseUrlPanel">
-                                <TextBox x:Name="ProviderBaseUrlBox"/>
-                            </StackPanel>
-                            <StackPanel x:Name="ProviderKeyPanel">
-                                <TextBlock x:Name="ProviderKeyLabel"/>
-                                <PasswordBox x:Name="GeminiKeyBox"/>
-                            </StackPanel>
-                            <Button x:Name="GetKeyBtn" Click="GetApiKey_Click"/>
-                            <Button x:Name="ForgetKeyBtn" Click="ForgetGemini_Click"/>
-                            <TextBlock x:Name="GeminiStatusText"/>
-                            <TextBlock x:Name="SavedProvidersText"/>
+                        <!-- Account (Firebase Auth — pre-configured, zero user API key needed!) -->
+                        <TextBlock Text="Account" FontSize="12" FontWeight="SemiBold" Foreground="#0F172A"/>
+                        <StackPanel Orientation="Horizontal" Margin="0,4,0,10">
+                            <TextBlock x:Name="FirebaseStatusText" Text="Signed out." FontSize="11.5" Foreground="#475569" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                            <Button Content="Sign Out" Padding="10,4" Click="SignOutFirebase_Click" Cursor="Hand"/>
                         </StackPanel>
-
-                        <!-- Optional Proxy Server (no personal Gemini key needed!) -->
-                        <TextBlock Text="Proxy Server (optional — hide master key on Vercel)" FontSize="12" FontWeight="SemiBold" Foreground="#0F172A"/>
-                        <TextBox x:Name="ProxyUrlBox" Height="28" Padding="6,3" Margin="0,4,0,4" ToolTip="https://nexpilot-proxy.vercel.app"/>
-                        <PasswordBox x:Name="ProxyTokenBox" Height="30" Padding="6,3" Margin="0,0,0,6" ToolTip="NEXPILOT_PROXY_TOKEN (stored in Windows Credential Manager)"/>
-                        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
-                            <Button Content="Save proxy" Padding="10,5" Margin="0,0,6,0" Click="SaveProxy_Click" Cursor="Hand"/>
-                            <Button Content="Test proxy" Padding="10,5" Margin="0,0,6,0" Click="TestProxy_Click" Cursor="Hand"/>
-                            <Button Content="Forget proxy" Padding="10,5" Click="ForgetProxy_Click" Cursor="Hand"/>
-                        </StackPanel>
-                        <TextBlock x:Name="ProxyStatusText" FontSize="11" Foreground="#475569" TextWrapping="Wrap" Margin="0,0,0,10"/>
-
-                        <!-- Firebase Authentication (Login Screen) -->
-                        <TextBlock Text="Firebase Auth (Login Screen — Email &amp; Password)" FontSize="12" FontWeight="SemiBold" Foreground="#0F172A"/>
-                        <TextBlock Text="Enter your Firebase Project ID and Web API key to enable Login screen sign-in &amp; password resets."
-                                   FontSize="11" Foreground="#64748B" TextWrapping="Wrap" Margin="0,2,0,4"/>
-                        <TextBox x:Name="FirebaseProjectIdBox" Height="28" Padding="6,3" Margin="0,0,0,4" ToolTip="Firebase Project ID (optional)"/>
-                        <PasswordBox x:Name="FirebaseApiKeyBox" Height="30" Padding="6,3" Margin="0,0,0,6" ToolTip="Firebase Web API Key (AIza...) — stored securely on this PC"/>
-                        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
-                            <Button Content="Save Firebase" Padding="10,5" Margin="0,0,6,0" Click="SaveFirebase_Click" Cursor="Hand"/>
-                            <Button Content="Sign Out" Padding="10,5" Margin="0,0,6,0" Click="SignOutFirebase_Click" Cursor="Hand"/>
-                            <Button Content="Forget" Padding="10,5" Click="ForgetFirebase_Click" Cursor="Hand"/>
-                        </StackPanel>
-                        <TextBlock x:Name="FirebaseStatusText" FontSize="11" Foreground="#475569" TextWrapping="Wrap" Margin="0,0,0,10"/>
-
-                        <!-- Supabase Shared Database (Workflows & Public Q&A Cache) -->
-                        <TextBlock Text="Supabase Database (Shared Workflows &amp; Q&amp;A Cache)" FontSize="12" FontWeight="SemiBold" Foreground="#0F172A"/>
-                        <TextBlock Text="Optional Postgres backend for zero-AI macros and cached public Q&amp;A. Never stores private browser data."
-                                   FontSize="11" Foreground="#64748B" TextWrapping="Wrap" Margin="0,2,0,4"/>
-                        <TextBox x:Name="SupabaseUrlBox" Height="28" Padding="6,3" Margin="0,0,0,4" ToolTip="https://your-project.supabase.co"/>
-                        <PasswordBox x:Name="SupabaseKeyBox" Height="30" Padding="6,3" Margin="0,0,0,4" ToolTip="Supabase anon / publishable key (Windows Credential Manager)"/>
-                        <CheckBox x:Name="SupabaseCacheQaCheck" Content="Opt-in: cache non-personal Q&amp;A answers in Supabase" FontSize="11" Margin="0,0,0,6"/>
-                        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
-                            <Button Content="Save Supabase" Padding="10,5" Margin="0,0,6,0" Click="SaveSupabase_Click" Cursor="Hand"/>
-                            <Button Content="Test Supabase" Padding="10,5" Margin="0,0,6,0" Click="TestSupabase_Click" Cursor="Hand"/>
-                            <Button Content="Forget" Padding="10,5" Click="ForgetSupabase_Click" Cursor="Hand"/>
-                        </StackPanel>
-                        <TextBlock x:Name="SupabaseStatusText" FontSize="11" Foreground="#475569" TextWrapping="Wrap" Margin="0,0,0,6"/>
-                        <TextBlock Text="User Account (Multi-User Supabase Auth — private isolated data)" FontSize="11.5" FontWeight="SemiBold" Foreground="#0F172A"/>
-                        <TextBox x:Name="AuthEmailBox" Height="28" Padding="6,3" Margin="0,2,0,4" ToolTip="Email address"/>
-                        <PasswordBox x:Name="AuthPasswordBox" Height="28" Padding="6,3" Margin="0,0,0,4" ToolTip="Password (6+ characters)"/>
-                        <CheckBox x:Name="SyncHistoryCheck" Content="Opt-in: save my private task history to my account" FontSize="11" Margin="0,0,0,6"/>
-                        <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
-                            <Button Content="Sign Up" Padding="10,4" Margin="0,0,6,0" Click="SupabaseSignUp_Click" Cursor="Hand"/>
-                            <Button Content="Sign In" Padding="10,4" Margin="0,0,6,0" Click="SupabaseSignIn_Click" Cursor="Hand"/>
-                            <Button Content="Check Quota" Padding="10,4" Margin="0,0,6,0" Click="CheckQuota_Click" Cursor="Hand"/>
-                            <Button Content="Sign Out" Padding="10,4" Margin="0,0,6,0" Click="SupabaseSignOut_Click" Cursor="Hand"/>
-                            <Button Content="Delete Account" Padding="10,4" Click="DeleteAccount_Click" Cursor="Hand" Foreground="#B91C1C"/>
-                        </StackPanel>
-                        <TextBlock x:Name="AuthStatusText" FontSize="11" Foreground="#475569" TextWrapping="Wrap" Margin="0,0,0,10"/>
 
                         <!-- Microphone Setup -->
                         <TextBlock Text="Microphone &amp; Voice Test" FontSize="12" FontWeight="SemiBold" Foreground="#0F172A"/>

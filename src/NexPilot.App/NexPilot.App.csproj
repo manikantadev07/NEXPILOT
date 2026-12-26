@@ -9,7 +9,7 @@
     <AssemblyName>NexPilot</AssemblyName>
     <RootNamespace>NexPilot.App</RootNamespace>
     <ApplicationIcon>Assets\nexpilot.ico</ApplicationIcon>
-    <Version>16.1.0</Version>
+    <Version>16.2.0</Version>
     <Product>NexPilot</Product>
     <Company>NexPilot</Company>
     <Description>NexPilot Windows Voice Assistant</Description>
@@ -30,5 +30,6 @@
       <Link>runtime.defaults.json</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+    <EmbeddedResource Include="..\..\runtime.local.json" LogicalName="runtime.local.json" Condition="Exists('..\..\runtime.local.json')" />
   </ItemGroup>
 </Project>
