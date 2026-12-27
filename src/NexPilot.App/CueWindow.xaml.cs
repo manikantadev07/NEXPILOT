@@ -58,10 +58,10 @@ public partial class CueWindow : Window
         Dispatcher.BeginInvoke(() =>
         {
             var r = ToDips(new Rect(physicalX, physicalY, 1, 1));
-            Width = 56;
-            Height = 56;
-            Left = Math.Max(0, r.Left - 8);
-            Top = Math.Max(0, r.Top - 8);
+            Width = 64;
+            Height = 64;
+            Left = Math.Max(0, r.Left - 10);
+            Top = Math.Max(0, r.Top - 10);
             TargetOutline.Visibility = Visibility.Collapsed;
             Ripple.Visibility = Visibility.Collapsed;
             GuideBadge.Visibility = Visibility.Collapsed;
@@ -77,13 +77,13 @@ public partial class CueWindow : Window
     {
         Dispatcher.Invoke(() =>
         {
-            Width = 140;
-            Height = 90;
+            Width = 156;
+            Height = 98;
             TargetOutline.Visibility = Visibility.Collapsed;
             Ripple.Visibility = Visibility.Collapsed;
-            PointerCue.Margin = new Thickness(44, 18, 0, 0);
+            PointerCue.Margin = new Thickness(50, 14, 0, 0);
             PointerCue.Visibility = Visibility.Visible;
-            GuideText.Text = "NexPilot Prism Cursor";
+            GuideText.Text = "NexPilot Aurora Halo";
             GuideBadge.Visibility = Visibility.Visible;
             Show();
         });
