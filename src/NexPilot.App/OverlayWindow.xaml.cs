@@ -21,6 +21,7 @@ public partial class OverlayWindow : Window
     private IntPtr _previousForegroundWindow;
     private EmailReviewDraft? _currentDraft;
     private AssistantState _state = AssistantState.Ready;
+    private string _lastStatusDetail = "Ready — type or speak a command.";
 
     public event Action<string>? CommandSubmitted;
     public event Action? MicClicked;
@@ -219,6 +220,27 @@ public partial class OverlayWindow : Window
                 NotePill.Visibility = Visibility.Collapsed;
             }
 
+            // Update tiny Live Status Dot so user ALWAYS sees Ready / Listening / Working / Error cause!
+            var dotColor = state switch
+            {
+                AssistantState.Listening or AssistantState.Speaking => Color.FromRgb(56, 189, 248), // Cyan: active voice
+                AssistantState.Thinking or AssistantState.Opening or AssistantState.Typing or AssistantState.Scrolling or AssistantState.WaitingConfirmation => Color.FromRgb(245, 158, 11), // Amber: working/waiting
+                AssistantState.Error => Color.FromRgb(239, 68, 68), // Red: error (click dot for cause!)
+                AssistantState.Interrupted => Color.FromRgb(148, 163, 184), // Muted slate: stopped/paused
+                _ => Color.FromRgb(34, 197, 94) // Green: ready/done
+            };
+            StatusDotBtn.Foreground = new SolidColorBrush(dotColor);
+            _lastStatusDetail = !string.IsNullOrWhiteSpace(message)
+                ? message
+                : state switch
+                {
+                    AssistantState.Listening => "Listening — speak now (Ctrl+Alt+F12 to stop).",
+                    AssistantState.Speaking => "Speaking reply...",
+                    AssistantState.Error => "Something failed — open Settings > Open Log for details.",
+                    _ => "Ready — type or speak a command."
+                };
+            StatusDotBtn.ToolTip = _lastStatusDetail;
+
             OuterRing.Visibility = Visibility.Collapsed;
             InnerRing.Visibility = Visibility.Collapsed;
             OuterRing.Opacity = 0;
@@ -358,6 +380,11 @@ public partial class OverlayWindow : Window
     private void MicButton_Click(object sender, RoutedEventArgs e)
     {
         MicClicked?.Invoke();
+    }
+
+    private void StatusDotBtn_Click(object sender, RoutedEventArgs e)
+    {
+        ShowTransientNote(_lastStatusDetail, 4500);
     }
 
     // Clicking the Listening pill lets the user type anytime WITHOUT stopping Always Listening.

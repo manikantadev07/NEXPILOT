@@ -305,12 +305,29 @@ public sealed class OfflineSpeechService : IDisposable
     private readonly object _lock = new();
     private Process? _proc;
     private bool _disposed;
+    private bool _loggedNoTeluguVoice;
+
+    public static bool HasTeluguScript(string? text)
+    {
+        if (string.IsNullOrEmpty(text)) return false;
+        foreach (char ch in text)
+        {
+            if (ch is >= '\u0C00' and <= '\u0C7F') return true;
+        }
+        return false;
+    }
 
     public void Speak(string text)
     {
         if (_disposed || string.IsNullOrWhiteSpace(text)) return;
         var clean = text.Replace("\r", " ").Replace("\n", " ").Trim();
         if (clean.Length > 320) clean = clean[..320];
+
+        if (HasTeluguScript(clean) && !_loggedNoTeluguVoice)
+        {
+            _loggedNoTeluguVoice = true;
+            NexPilot.Core.AppLogger.Info("TTS", "Speaking Telugu reply via Windows SAPI/OneCore (install Windows Telugu voice pack if silent offline).");
+        }
 
         lock (_lock)
         {
@@ -321,8 +338,9 @@ public sealed class OfflineSpeechService : IDisposable
                 _proc?.StandardInput.WriteLine(clean);
                 _proc?.StandardInput.Flush();
             }
-            catch
+            catch (Exception ex)
             {
+                NexPilot.Core.AppLogger.Warn("TTS", $"Offline TTS write failed: {ex.Message}");
                 ResetWorkerLocked();
             }
         }
@@ -367,11 +385,22 @@ public sealed class OfflineSpeechService : IDisposable
             "[Console]::InputEncoding = [System.Text.Encoding]::UTF8; " +
             "Add-Type -AssemblyName System.Speech; " +
             "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; " +
-            "try { $s.SelectVoiceByHints([System.Speech.Synthesis.VoiceGender]::Female) } catch {}; " +
+            "$teVoice = $null; " +
+            "try { $teVoice = $s.GetInstalledVoices() | Where-Object { $_.Enabled -and $_.VoiceInfo.Culture.Name -like 'te*' } | Select-Object -First 1 } catch {}; " +
+            "$enVoice = $null; " +
+            "try { $enVoice = $s.GetInstalledVoices() | Where-Object { $_.Enabled -and $_.VoiceInfo.Gender -eq 'Female' -and $_.VoiceInfo.Culture.Name -like 'en*' } | Select-Object -First 1 } catch {}; " +
+            "if ($enVoice) { try { $s.SelectVoice($enVoice.VoiceInfo.Name) } catch {} } else { try { $s.SelectVoiceByHints([System.Speech.Synthesis.VoiceGender]::Female) } catch {} }; " +
             "$s.Volume = 100; $s.Rate = 2; " +
             "while ($null -ne ($line = [Console]::In.ReadLine())) { " +
             "if ($line -eq '__STOP__') { $s.SpeakAsyncCancelAll() } " +
-            "elseif ($line.Length -gt 0) { $s.SpeakAsyncCancelAll(); try { [void]$s.SpeakAsync($line) } catch {} } }";
+            "elseif ($line.Length -gt 0) { " +
+            "$s.SpeakAsyncCancelAll(); " +
+            "if ($line -match '[\\u0C00-\\u0C7F]') { " +
+            "if ($teVoice) { try { $s.SelectVoice($teVoice.VoiceInfo.Name); [void]$s.SpeakAsync($line) } catch {} } " +
+            "else { if ($enVoice) { try { $s.SelectVoice($enVoice.VoiceInfo.Name) } catch {} }; try { [void]$s.SpeakAsync('Done. Please see the reply on screen.') } catch {} } " +
+            "} else { " +
+            "if ($enVoice) { try { $s.SelectVoice($enVoice.VoiceInfo.Name) } catch {} }; try { [void]$s.SpeakAsync($line) } catch {} " +
+            "} } }";
         var psi = new ProcessStartInfo("powershell", $"-NoProfile -WindowStyle Hidden -Command \"{script}\"")
         {
             CreateNoWindow = true,
