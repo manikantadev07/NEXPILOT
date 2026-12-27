@@ -14,14 +14,17 @@
         <!-- Target outline highlight -->
         <Border x:Name="TargetOutline" CornerRadius="6" BorderBrush="#AA0A66FF" BorderThickness="2"
                 Background="#1A38BDF8" Visibility="Collapsed"/>
-        <!-- Click ripple -->
-        <Ellipse x:Name="Ripple" Width="36" Height="36" Stroke="#CC0A66FF" StrokeThickness="2.2"
-                 Fill="#2238BDF8" Visibility="Collapsed" RenderTransformOrigin="0.5,0.5"
+        <!-- Click ripple centered around cursor tip hotspot -->
+        <Ellipse x:Name="Ripple" Width="38" Height="38" Stroke="#DD67E8F9" StrokeThickness="2.2"
+                 Fill="#2638BDF8" Visibility="Collapsed" RenderTransformOrigin="0.5,0.5"
                  HorizontalAlignment="Left" VerticalAlignment="Top">
-            <Ellipse.RenderTransform><ScaleTransform x:Name="RippleScale" ScaleX="0.4" ScaleY="0.4"/></Ellipse.RenderTransform>
+            <Ellipse.RenderTransform><ScaleTransform x:Name="RippleScale" ScaleX="0.25" ScaleY="0.25"/></Ellipse.RenderTransform>
         </Ellipse>
-        <!-- Original NexPilot "Design A — Aurora Halo" Virtual AI Cursor -->
+        <!-- Original NexPilot "Design A — Aurora Halo" Virtual AI Cursor (always stays visible while clicking — zero ugly box!) -->
         <Canvas x:Name="PointerCue" Width="56" Height="56" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Top">
+            <Canvas.RenderTransform>
+                <ScaleTransform x:Name="PointerScale" CenterX="10" CenterY="10" ScaleX="1" ScaleY="1"/>
+            </Canvas.RenderTransform>
             <!-- Soft trailing arc swoosh behind the arrow -->
             <Path Data="M26,28 C33,36 39,45 43,53 L29,48 C27,41 24,35 20,30 Z" Opacity="0.45">
                 <Path.Fill>

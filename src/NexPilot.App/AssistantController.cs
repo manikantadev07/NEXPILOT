@@ -880,7 +880,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
     public async Task<ActionResult> ExecuteCreateBlenderSceneAsync(string prompt, bool backgroundRender, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        var slug = BlenderAutomation.Slugify(prompt, "nexpilot-model");
+        var slug = BlenderAutomation.Slugify(prompt, "NexPilot");
         var projectDir = System.IO.Path.Combine(BlenderAutomation.ProjectsRoot, $"{slug}-{DateTime.UtcNow:yyyyMMdd-HHmmss}");
         System.IO.Directory.CreateDirectory(projectDir);
         var previewPath = backgroundRender ? System.IO.Path.Combine(projectDir, "preview.png") : null;
@@ -1030,10 +1030,15 @@ public sealed class AssistantController : IActionExecutor, IDisposable
     {
         ct.ThrowIfCancellationRequested();
         var encoded = Uri.EscapeDataString(query.Trim());
-        // Open trusted legal CC0/downloadable 3D model libraries (Poly Haven + Sketchfab CC downloadable)
-        await ExecuteOpenSiteAsync("https://polyhaven.com/models", ct);
-        await ExecuteOpenSiteAsync($"https://sketchfab.com/search?features=downloadable&licenses=7c23a1ba438d4306920229c12afcb5f9&q={encoded}&type=models", ct);
-        return new ActionResult(true, AssistantState.Done, $"Opened legal free 3D asset libraries (Poly Haven & Sketchfab CC) for {query}. After downloading a .glb/.fbx/.obj file, ask me to import it into Blender or Unity.");
+        // Open ONE clean visible legal CC0/downloadable 3D model page matching user's preferred library (no multi-tab clutter or silent downloads!)
+        var qLower = query.Trim().ToLowerInvariant();
+        string targetUrl = qLower.Contains("polyhaven") || qLower.Contains("poly haven")
+            ? "https://polyhaven.com/models"
+            : qLower.Contains("sketchfab")
+                ? $"https://sketchfab.com/search?features=downloadable&licenses=7c23a1ba438d4306920229c12afcb5f9&q={encoded}&type=models"
+                : $"https://www.google.com/search?q={Uri.EscapeDataString($"free downloadable 3d model {query.Trim()} glb fbx cc0 (site:polyhaven.com OR site:sketchfab.com OR site:kenney.nl)")}";
+        await ExecuteOpenSiteAsync(targetUrl, ct);
+        return new ActionResult(true, AssistantState.Done, $"Opened free legal 3D model results for {query}. Choose the model you like and download it manually — then say 'import model into Blender' (or Unity).");
     }
 
     public async Task<ActionResult> ExecuteImport3DAssetAsync(string targetApp, string? query, CancellationToken ct)
@@ -1100,7 +1105,8 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         await Win32Interop.MoveMouseSmoothAsync(px, py, ct, steps: steps, stepDelayMs: 6, onStep: (cx, cy) => _cue.FollowCursorAt(cx, cy));
         var verb = button switch { "double" => "Double-clicking", "right" => "Right-clicking", _ => "Clicking" };
         var shortLabel = string.IsNullOrWhiteSpace(label) ? $"{verb}..." : $"{verb} {(label.Length > 30 ? label[..30] + "..." : label)}";
-        _cue.ShowHighlightAndRipple(highlightRect, shortLabel);
+        // Keep Aurora Halo cursor visible right at (px, py) with tip ripple & press pulse — NO rectangle box!
+        _cue.ShowCursorClickAt(px, py, shortLabel, button);
         _overlay.ShowTransientNote(shortLabel, 650);
         // Brief visible preview pause so user sees exactly WHAT is clicked and WHEN (Esc or moving mouse cancels!)
         await Task.Delay(220, ct);

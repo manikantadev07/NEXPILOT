@@ -128,7 +128,7 @@ public static class BlenderAutomation
         string? renderPreviewPath = null)
     {
         var p = (prompt ?? "").ToLowerInvariant();
-        var slug = Slugify(prompt ?? "", "nexpilot-model");
+        var slug = Slugify(prompt ?? "", "NexPilot");
         var blendPath = Path.Combine(projectDir, $"{slug}.blend");
         var glbPath = Path.Combine(projectDir, $"{slug}.glb");
 

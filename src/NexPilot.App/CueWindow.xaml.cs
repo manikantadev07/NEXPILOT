@@ -65,8 +65,67 @@ public partial class CueWindow : Window
             TargetOutline.Visibility = Visibility.Collapsed;
             Ripple.Visibility = Visibility.Collapsed;
             GuideBadge.Visibility = Visibility.Collapsed;
+            PointerCue.Margin = new Thickness(0, 0, 0, 0);
             PointerCue.Visibility = Visibility.Visible;
             if (!IsVisible) Show();
+            _hideTimer.Interval = TimeSpan.FromMilliseconds(850);
+            _hideTimer.Stop();
+            _hideTimer.Start();
+        });
+    }
+
+    public void ShowCursorClickAt(int physicalX, int physicalY, string? calloutLabel = null, string button = "left")
+    {
+        Dispatcher.Invoke(() =>
+        {
+            var r = ToDips(new Rect(physicalX, physicalY, 1, 1));
+            bool hasLabel = !string.IsNullOrWhiteSpace(calloutLabel);
+            const double tipOffsetX = 30.0;
+            const double tipOffsetY = 30.0;
+
+            Width = hasLabel ? 210 : 88;
+            Height = hasLabel ? 112 : 88;
+            Left = Math.Max(0, r.Left - tipOffsetX);
+            Top = Math.Max(0, r.Top - tipOffsetY);
+
+            // NEVER draw a rectangle box on clicks — keep Aurora Halo cursor visible right on the target!
+            TargetOutline.Visibility = Visibility.Collapsed;
+            PointerCue.Margin = new Thickness(tipOffsetX - 10, tipOffsetY - 10, 0, 0);
+            PointerCue.Visibility = Visibility.Visible;
+
+            // Ripple expands outward directly from the exact cursor tip hotspot
+            Ripple.Margin = new Thickness(tipOffsetX - 19, tipOffsetY - 19, 0, 0);
+            Ripple.Visibility = Visibility.Visible;
+            Ripple.Opacity = 0.92;
+
+            if (hasLabel)
+            {
+                GuideText.Text = calloutLabel!.Trim();
+                GuideBadge.HorizontalAlignment = System.Windows.HorizontalAlignment.Left;
+                GuideBadge.Margin = new Thickness(12, 0, 0, 4);
+                GuideBadge.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                GuideBadge.Visibility = Visibility.Collapsed;
+            }
+
+            if (!IsVisible) Show();
+
+            // Subtle tactile press animation on the cursor arrow itself
+            double pressedScale = button == "double" ? 0.78 : 0.84;
+            var pressAnim = new DoubleAnimationUsingKeyFrames { Duration = TimeSpan.FromMilliseconds(220) };
+            pressAnim.KeyFrames.Add(new LinearDoubleKeyFrame(1.0, KeyTime.FromPercent(0)));
+            pressAnim.KeyFrames.Add(new LinearDoubleKeyFrame(pressedScale, KeyTime.FromPercent(0.45)));
+            pressAnim.KeyFrames.Add(new LinearDoubleKeyFrame(1.0, KeyTime.FromPercent(1.0)));
+            PointerScale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleXProperty, pressAnim);
+            PointerScale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleYProperty, pressAnim);
+
+            var ripDur = TimeSpan.FromMilliseconds(520);
+            RippleScale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleXProperty, new DoubleAnimation(0.25, 1.55, ripDur));
+            RippleScale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleYProperty, new DoubleAnimation(0.25, 1.55, ripDur));
+            Ripple.BeginAnimation(OpacityProperty, new DoubleAnimation(0.92, 0, ripDur));
+
             _hideTimer.Interval = TimeSpan.FromMilliseconds(850);
             _hideTimer.Stop();
             _hideTimer.Start();
@@ -77,13 +136,19 @@ public partial class CueWindow : Window
     {
         Dispatcher.Invoke(() =>
         {
-            Width = 156;
-            Height = 98;
+            Width = 170;
+            Height = 104;
             TargetOutline.Visibility = Visibility.Collapsed;
-            Ripple.Visibility = Visibility.Collapsed;
-            PointerCue.Margin = new Thickness(50, 14, 0, 0);
+            PointerCue.Margin = new Thickness(56, 16, 0, 0);
             PointerCue.Visibility = Visibility.Visible;
-            GuideText.Text = "NexPilot Aurora Halo";
+            Ripple.Margin = new Thickness(47, 7, 0, 0);
+            Ripple.Opacity = 0.75;
+            RippleScale.ScaleX = 1.05;
+            RippleScale.ScaleY = 1.05;
+            Ripple.Visibility = Visibility.Visible;
+            GuideText.Text = "Aurora Halo Click";
+            GuideBadge.HorizontalAlignment = System.Windows.HorizontalAlignment.Center;
+            GuideBadge.Margin = new Thickness(0, 0, 0, 4);
             GuideBadge.Visibility = Visibility.Visible;
             Show();
         });
@@ -114,8 +179,16 @@ public partial class CueWindow : Window
         });
     }
 
-    public void ShowHighlightAndRipple(Rect targetBounds, string? calloutLabel = null)
+    public void ShowHighlightAndRipple(Rect targetBounds, string? calloutLabel = null, bool showBox = false)
     {
+        if (!showBox)
+        {
+            // Default: keep the Aurora Halo virtual cursor visible with circular tip ripple (no box!)
+            int cx = (int)Math.Round(targetBounds.Left + targetBounds.Width / 2.0);
+            int cy = (int)Math.Round(targetBounds.Top + targetBounds.Height / 2.0);
+            ShowCursorClickAt(cx, cy, calloutLabel);
+            return;
+        }
         Dispatcher.Invoke(() =>
         {
             var r = ToDips(targetBounds);

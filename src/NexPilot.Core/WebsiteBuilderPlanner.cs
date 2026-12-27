@@ -64,7 +64,7 @@ public static class WebsiteBuilderPlanner
         cleaned = Regex.Replace(cleaned, @"\s+", " ").Trim().Trim('-', ',', '.');
         if (cleaned.Length is >= 2 and <= 38 && cleaned.Any(char.IsAsciiLetterOrDigit))
             return cleaned;
-        return "NovaCraft Studio";
+        return "NexPilot";
     }
 
     public static GeneratedWebsiteFiles? TryExtractFromAiResponse(string? raw, string prompt)
