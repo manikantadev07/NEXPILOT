@@ -980,6 +980,27 @@ public sealed class GeminiLiveSession : IAsyncDisposable
         await SendJsonAsync(msg, ct);
     }
 
+    /// <summary>
+    /// Builds the official BidiGenerateContent realtimeInput.video payload (never uses deprecated "media" key).
+    /// </summary>
+    public static object BuildVideoFramePayload(byte[] jpegBytes) => new
+    {
+        realtimeInput = new
+        {
+            video = new
+            {
+                mimeType = "image/jpeg",
+                data = Convert.ToBase64String(jpegBytes)
+            }
+        }
+    };
+
+    public async Task SendVideoFrameJpegAsync(byte[] jpegBytes, CancellationToken ct = default)
+    {
+        if (!IsConnected || jpegBytes.Length == 0 || jpegBytes.Length > 260_000) return;
+        await SendJsonAsync(BuildVideoFramePayload(jpegBytes), ct);
+    }
+
     public async Task SendToolResponseAsync(string callId, string name, bool ok, string message, CancellationToken ct = default)
     {
         if (!IsConnected) return;

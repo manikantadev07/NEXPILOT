@@ -314,6 +314,7 @@ public partial class LaunchWindow : Window
         SetStartWithWindows.IsChecked = _settings.StartWithWindows;
         SetShowOnDesktop.IsChecked = _settings.ShowOnDesktop;
         SetListenOnLaunch.IsChecked = _settings.ListenOnLaunch;
+        SetVisualSharing.IsChecked = _settings.VisualSharingEnabled;
         SetReducedMotion.IsChecked = _settings.ReducedMotion;
         SetVoiceShortcutBox.Text = _settings.VoiceShortcut;
         SetStopShortcutBox.Text = _settings.StopShortcut;
@@ -584,6 +585,7 @@ public partial class LaunchWindow : Window
         _settings.StartWithWindows = SetStartWithWindows.IsChecked == true;
         _settings.ShowOnDesktop = SetShowOnDesktop.IsChecked == true;
         _settings.ListenOnLaunch = SetListenOnLaunch.IsChecked == true;
+        _settings.VisualSharingEnabled = SetVisualSharing.IsChecked == true;
         _settings.ReducedMotion = SetReducedMotion.IsChecked == true;
         if (!string.IsNullOrWhiteSpace(SetVoiceShortcutBox.Text))
             _settings.VoiceShortcut = SetVoiceShortcutBox.Text.Trim();

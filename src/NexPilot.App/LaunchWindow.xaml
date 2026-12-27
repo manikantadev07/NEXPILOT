@@ -363,7 +363,8 @@
                                     <CheckBox x:Name="SetStartWithWindows" Content="Start with Windows" Foreground="#E2E8F0" FontSize="12.5" Margin="0,0,0,6"/>
                                     <CheckBox x:Name="SetShowOnDesktop" Content="Show on desktop" Foreground="#E2E8F0" FontSize="12.5" Margin="0,0,0,6"/>
                                     <CheckBox x:Name="SetListenOnLaunch" Content="Listen on launch" Foreground="#E2E8F0" FontSize="12.5" Margin="0,0,0,6"/>
-                                    <CheckBox x:Name="SetReducedMotion" Content="Reduce motion" Foreground="#E2E8F0" FontSize="12.5" Margin="0,0,0,10"/>
+                                    <CheckBox x:Name="SetVisualSharing" Content="Live Screen Vision (SkyDive)" Foreground="#7DD3FC" FontSize="12.5" Margin="0,0,0,6"/>
+                                    <CheckBox x:Name="SetReducedMotion" Content="Reduce motion" Foreground="#E2E8F0" FontSize="12.5" Margin="0,0,0,8"/>
 
                                     <TextBlock Text="Voice shortcut" FontSize="11" Foreground="#94A3B8" Margin="0,0,0,3"/>
                                     <TextBox x:Name="SetVoiceShortcutBox" Style="{StaticResource DarkInputBox}" Height="34" Padding="10,0" Margin="0,0,0,7"/>

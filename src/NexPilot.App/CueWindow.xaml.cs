@@ -97,22 +97,33 @@ public partial class CueWindow : Window
         });
     }
 
-    public void ShowHighlightAndRipple(Rect targetBounds)
+    public void ShowHighlightAndRipple(Rect targetBounds, string? calloutLabel = null)
     {
         Dispatcher.Invoke(() =>
         {
             var r = ToDips(targetBounds);
             double pad = 8;
-            Width = Math.Max(48, r.Width + pad * 2);
-            Height = Math.Max(48, r.Height + pad * 2);
+            bool hasLabel = !string.IsNullOrWhiteSpace(calloutLabel);
+            double extraBottom = hasLabel ? 30 : 0;
+            Width = Math.Max(hasLabel ? 150 : 48, r.Width + pad * 2);
+            Height = Math.Max(48, r.Height + pad * 2) + extraBottom;
             Left = Math.Max(0, r.Left - pad);
             Top = Math.Max(0, r.Top - pad);
             PointerCue.Visibility = Visibility.Collapsed;
-            TargetOutline.Margin = new Thickness(pad - 2);
+            TargetOutline.Margin = new Thickness(pad - 2, pad - 2, pad - 2, pad - 2 + extraBottom);
             TargetOutline.Visibility = Visibility.Visible;
-            Ripple.Margin = new Thickness(Width / 2 - 18, Height / 2 - 18, 0, 0);
+            Ripple.Margin = new Thickness(Width / 2 - 18, (Height - extraBottom) / 2 - 18, 0, 0);
             Ripple.Visibility = Visibility.Visible;
             Ripple.Opacity = 0.85;
+            if (hasLabel)
+            {
+                GuideText.Text = calloutLabel!.Trim();
+                GuideBadge.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                GuideBadge.Visibility = Visibility.Collapsed;
+            }
             Show();
 
             var dur = TimeSpan.FromMilliseconds(520);
@@ -133,6 +144,7 @@ public partial class CueWindow : Window
             TargetOutline.Visibility = Visibility.Collapsed;
             Ripple.Visibility = Visibility.Collapsed;
             PointerCue.Visibility = Visibility.Collapsed;
+            GuideBadge.Visibility = Visibility.Collapsed;
             Hide();
         });
     }

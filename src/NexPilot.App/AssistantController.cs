@@ -33,6 +33,9 @@ public sealed class AssistantController : IActionExecutor, IDisposable
     private readonly object _reconnectGate = new();
     private readonly SemaphoreSlim _toolQueue = new(1, 1);
     private bool _reconnecting;
+    private CancellationTokenSource? _screenStreamCts;
+    private byte[]? _lastStreamedLuma;
+    private DateTimeOffset _lastStreamedFrameUtc = DateTimeOffset.MinValue;
 
     public ActionDispatcher Dispatcher { get; }
 
@@ -122,6 +125,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         _userStopped = true;
         _alwaysListening = false;
         _reconnectAttempts = 0;
+        StopLiveScreenStream();
         _overlay.SetAlwaysListening(false);
         _audio.StopCapture();
         _audio.StopPlayback();
@@ -129,6 +133,69 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         _cue.HideAll();
         _ = _live.DisposeAsync();
         Dispatcher.StopAll(reason);
+    }
+
+    private void StartLiveScreenStream()
+    {
+        StopLiveScreenStream();
+        if (!_settings.VisualSharingEnabled) return;
+        var cts = new CancellationTokenSource();
+        _screenStreamCts = cts;
+        _lastStreamedLuma = null;
+        _lastStreamedFrameUtc = DateTimeOffset.MinValue;
+
+        _ = Task.Run(async () =>
+        {
+            while (!cts.IsCancellationRequested && _live.IsConnected && _settings.VisualSharingEnabled)
+            {
+                try
+                {
+                    var fg = Win32Interop.GetForegroundWindow();
+                    var proc = Win32Interop.GetWindowProcessName(fg);
+                    var title = Win32Interop.GetWindowTitle(fg);
+                    // Privacy safety gate: NEVER stream frames from banking, payment, password manager, or CAPTCHA windows!
+                    if (SafetyGuard.IsBlockedProcess(proc) || SafetyGuard.IsSensitiveWindowTitle(title) || UiAutomationHelper.IsPasswordElementFocused())
+                    {
+                        await Task.Delay(1200, cts.Token);
+                        continue;
+                    }
+
+                    var frame = ScreenHelper.CaptureLiveStreamFrame();
+                    if (frame is not null && frame.JpegBytes.Length > 0)
+                    {
+                        var now = DateTimeOffset.UtcNow;
+                        bool changed = ScreenChangeDetector.DidScreenChangeMeaningfully(_lastStreamedLuma, frame.LumaHash);
+                        bool heartbeat = (now - _lastStreamedFrameUtc).TotalSeconds >= 3.0;
+                        if (changed || heartbeat)
+                        {
+                            await _live.SendVideoFrameJpegAsync(frame.JpegBytes, cts.Token);
+                            _lastStreamedLuma = frame.LumaHash;
+                            _lastStreamedFrameUtc = now;
+                        }
+                    }
+                    await Task.Delay(950, cts.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+                catch
+                {
+                    try { await Task.Delay(1200, cts.Token); } catch { break; }
+                }
+            }
+        }, cts.Token);
+    }
+
+    private void StopLiveScreenStream()
+    {
+        var old = Interlocked.Exchange(ref _screenStreamCts, null);
+        if (old is not null)
+        {
+            try { old.Cancel(); } catch { }
+            old.Dispose();
+        }
+        _lastStreamedLuma = null;
     }
 
     private (string? ApiKey, string? ProxyUrl, string? ProxyToken, bool HasAny) GetGeminiAuth()
@@ -278,6 +345,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         }
 
         // Never show Listening before capture AND Live session both succeed!
+        StartLiveScreenStream();
         _overlay.SetState(AssistantState.Listening, "Listening");
     }
 
@@ -319,6 +387,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
                     if (ok)
                     {
                         _reconnectAttempts = 0;
+                        StartLiveScreenStream();
                         _overlay.SetState(AssistantState.Listening, "Listening");
                         return;
                     }
@@ -929,9 +998,10 @@ public sealed class AssistantController : IActionExecutor, IDisposable
     private async Task<bool> MoveHoverAndClickAsync(int px, int py, Rect highlightRect, string button, CancellationToken ct, int steps = 12, string? label = null)
     {
         await Win32Interop.MoveMouseSmoothAsync(px, py, ct, steps: steps, stepDelayMs: 6, onStep: (cx, cy) => _cue.FollowCursorAt(cx, cy));
-        _cue.ShowHighlightAndRipple(highlightRect);
         var verb = button switch { "double" => "Double-clicking", "right" => "Right-clicking", _ => "Clicking" };
-        _overlay.ShowTransientNote(string.IsNullOrWhiteSpace(label) ? $"{verb} here..." : $"{verb} {label}...", 650);
+        var shortLabel = string.IsNullOrWhiteSpace(label) ? $"{verb}..." : $"{verb} {(label.Length > 30 ? label[..30] + "..." : label)}";
+        _cue.ShowHighlightAndRipple(highlightRect, shortLabel);
+        _overlay.ShowTransientNote(shortLabel, 650);
         // Brief visible preview pause so user sees exactly WHAT is clicked and WHEN (Esc or moving mouse cancels!)
         await Task.Delay(220, ct);
         if (Win32Interop.GetCursorPos(out var actual) && SafetyGuard.DidUserMoveMouseManually(px, py, actual.X, actual.Y, tolerancePx: 45))

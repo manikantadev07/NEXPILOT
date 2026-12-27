@@ -16,6 +16,11 @@ public sealed record ScreenCaptureResult(byte[] JpegBytes, Rectangle ScreenBound
 /// </summary>
 public static class ScreenHelper
 {
+    /// <summary>
+    /// Captures a compact 640px JPEG frame (~18-35 KB) for continuous 1 FPS live screen streaming into Gemini Live 1.
+    /// </summary>
+    public static ScreenCaptureResult? CaptureLiveStreamFrame() => CaptureActiveScreen(maxWidth: 640, jpegQuality: 52);
+
     public static ScreenCaptureResult? CaptureActiveScreen(int maxWidth = 1280, long jpegQuality = 82)
     {
         var sw = Stopwatch.StartNew();

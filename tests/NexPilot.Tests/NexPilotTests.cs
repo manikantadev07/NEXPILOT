@@ -1032,4 +1032,17 @@ public class NexPilotTests
         Assert.Equal(ActionType.PlayYouTubeVideo, p.Type);
         Assert.Contains(expectedContains, p.Target ?? "", StringComparison.OrdinalIgnoreCase);
     }
+
+    [Fact]
+    public void BuildsOfficialGeminiLiveVideoFramePayloadWithoutMediaKey()
+    {
+        var payload = GeminiLiveSession.BuildVideoFramePayload([0xFF, 0xD8, 0xFF, 0xE0]);
+        var json = System.Text.Json.JsonSerializer.Serialize(payload);
+        using var doc = System.Text.Json.JsonDocument.Parse(json);
+        var ri = doc.RootElement.GetProperty("realtimeInput");
+        Assert.False(ri.TryGetProperty("media", out _));
+        var vid = ri.GetProperty("video");
+        Assert.Equal("image/jpeg", vid.GetProperty("mimeType").GetString());
+        Assert.Equal(Convert.ToBase64String([0xFF, 0xD8, 0xFF, 0xE0]), vid.GetProperty("data").GetString());
+    }
 }
