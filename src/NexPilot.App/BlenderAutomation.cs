@@ -66,6 +66,50 @@ public static class BlenderAutomation
         return candidates.FirstOrDefault();
     }
 
+    public static string? ExtractAndFinalizeBlenderScript(string? rawResponse, string blendPath, string glbPath, string? renderPreviewPath = null)
+    {
+        if (string.IsNullOrWhiteSpace(rawResponse)) return null;
+        var text = rawResponse.Trim();
+        string script = text;
+
+        // 1. JSON payload {"script":"..."}
+        var jStart = text.IndexOf('{');
+        var jEnd = text.LastIndexOf('}');
+        if (jStart >= 0 && jEnd > jStart)
+        {
+            try
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(text[jStart..(jEnd + 1)]);
+                if (doc.RootElement.TryGetProperty("script", out var sc) && sc.ValueKind == System.Text.Json.JsonValueKind.String)
+                    script = sc.GetString() ?? "";
+            }
+            catch { }
+        }
+
+        // 2. Markdown ```python ... ``` fence
+        var fence = Regex.Match(script, @"```(?:python|py)?\s*\r?\n([\s\S]*?)```", RegexOptions.IgnoreCase);
+        if (fence.Success) script = fence.Groups[1].Value.Trim();
+
+        var (safe, _) = SafetyGuard.ValidateBlenderScript(script);
+        if (!safe) return null;
+
+        var sb = new StringBuilder(script.TrimEnd());
+        sb.AppendLine();
+        if (!script.Contains("save_as_mainfile", StringComparison.Ordinal))
+            sb.AppendLine($"bpy.ops.wm.save_as_mainfile(filepath=r\"{EscapePythonRaw(blendPath)}\")");
+        if (!script.Contains("export_scene.gltf", StringComparison.Ordinal))
+            sb.AppendLine($"bpy.ops.export_scene.gltf(filepath=r\"{EscapePythonRaw(glbPath)}\", export_format='GLB')");
+        if (!string.IsNullOrWhiteSpace(renderPreviewPath) && !script.Contains("render.render", StringComparison.Ordinal))
+        {
+            sb.AppendLine("bpy.context.scene.render.resolution_x = 1280");
+            sb.AppendLine("bpy.context.scene.render.resolution_y = 720");
+            sb.AppendLine("bpy.context.scene.render.image_settings.file_format = 'PNG'");
+            sb.AppendLine($"bpy.context.scene.render.filepath = r\"{EscapePythonRaw(renderPreviewPath)}\"");
+            sb.AppendLine("bpy.ops.render.render(write_still=True)");
+        }
+        return sb.ToString();
+    }
+
     public static string Slugify(string input, string fallback = "scene")
     {
         var clean = Regex.Replace((input ?? "").ToLowerInvariant(), @"[^a-z0-9]+", "-").Trim('-');
@@ -127,19 +171,33 @@ public static class BlenderAutomation
                 else:
                     obj.data.materials.append(mat)
 
-            def add_box(name, loc, scale, mat):
+            def add_box(name, loc, scale, mat, bevel=0.0):
                 bpy.ops.mesh.primitive_cube_add(location=loc)
                 obj = bpy.context.active_object
                 obj.name = name
                 obj.scale = scale
                 bpy.ops.object.transform_apply(scale=True)
+                if bevel > 0.0:
+                    mod = obj.modifiers.new(name="Bevel", type='BEVEL')
+                    mod.width = bevel
+                    mod.segments = 2
                 assign(obj, mat)
                 return obj
+
+            def smooth_obj(obj):
+                try:
+                    bpy.ops.object.select_all(action='DESELECT')
+                    obj.select_set(True)
+                    bpy.context.view_layer.objects.active = obj
+                    bpy.ops.object.shade_smooth()
+                except Exception:
+                    pass
 
             def add_cyl(name, loc, radius, depth, mat, rot=(0.0, 0.0, 0.0), verts=24):
                 bpy.ops.mesh.primitive_cylinder_add(vertices=verts, radius=radius, depth=depth, location=loc, rotation=rot)
                 obj = bpy.context.active_object
                 obj.name = name
+                smooth_obj(obj)
                 assign(obj, mat)
                 return obj
 
@@ -147,6 +205,7 @@ public static class BlenderAutomation
                 bpy.ops.mesh.primitive_uv_sphere_add(segments=segs, ring_count=16, radius=radius, location=loc)
                 obj = bpy.context.active_object
                 obj.name = name
+                smooth_obj(obj)
                 assign(obj, mat)
                 return obj
 
@@ -154,22 +213,31 @@ public static class BlenderAutomation
                 bpy.ops.mesh.primitive_cone_add(vertices=verts, radius1=r1, radius2=r2, depth=depth, location=loc)
                 obj = bpy.context.active_object
                 obj.name = name
+                smooth_obj(obj)
                 assign(obj, mat)
                 return obj
 
             def setup_studio(cam_loc=(8.0, -9.0, 6.0), target=(0.0, 0.0, 1.0)):
+                scene = bpy.context.scene
+                if scene.world is None:
+                    scene.world = bpy.data.worlds.new("StudioWorld")
+                scene.world.use_nodes = True
+                bg = scene.world.node_tree.nodes.get("Background")
+                if bg:
+                    bg.inputs[0].default_value = (0.04, 0.055, 0.09, 1.0)
+                    bg.inputs[1].default_value = 0.85
                 bpy.ops.object.light_add(type='SUN', location=(6.0, -6.0, 12.0), rotation=(0.7, 0.2, 0.5))
                 sun = bpy.context.active_object
-                sun.data.energy = 3.2
+                sun.data.energy = 3.6
                 bpy.ops.object.light_add(type='AREA', location=(-6.0, -4.0, 6.0), rotation=(1.0, 0.0, -0.8))
                 fill = bpy.context.active_object
-                fill.data.energy = 140.0
+                fill.data.energy = 180.0
                 bpy.ops.object.camera_add(location=cam_loc)
                 cam = bpy.context.active_object
                 direction = (target[0] - cam_loc[0], target[1] - cam_loc[1], target[2] - cam_loc[2])
                 import mathutils
                 cam.rotation_euler = mathutils.Vector(direction).to_track_quat('-Z', 'Y').to_euler()
-                bpy.context.scene.camera = cam
+                scene.camera = cam
             """);
         sb.AppendLine();
 

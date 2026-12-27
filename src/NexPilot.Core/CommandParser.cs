@@ -498,6 +498,14 @@ public static partial class CommandParser
             lower.Contains("థంబ్‌నెయిల్", StringComparison.OrdinalIgnoreCase))
             return new ActionProposal(id, ActionType.OpenSite, generation, Target: "Canva Thumbnails", Url: "https://www.canva.com/create/youtube-thumbnails/");
 
+        // Local FFmpeg Video Editing Pipeline (V17.4 — trim, 9:16 short, mute, mp3, thumbnail, speed, compress, add audio/voiceover, transition, logo overlay, green-screen bg, text caption)
+        if (IsVideoEditCommand(lower))
+            return new ActionProposal(id, ActionType.EditVideo, generation, Text: raw);
+
+        // Business Profile -> Responsive HTML/CSS/JS Website Code Generator (V17.4)
+        if (IsWebsiteBuildCommand(lower))
+            return new ActionProposal(id, ActionType.GenerateWebsite, generation, Text: raw);
+
         var sfxEn = Regex.Match(lower, @"^(?:find|search|download|get|free)?\s*(?:sound\s+effects?|sfx)\s+(?:for\s+)?(.+)$", RegexOptions.IgnoreCase);
         if (sfxEn.Success)
         {
@@ -570,6 +578,38 @@ public static partial class CommandParser
              s.Contains("టైప్", StringComparison.OrdinalIgnoreCase) || s.Contains("ప్లే", StringComparison.OrdinalIgnoreCase) ||
              s.Contains("సేవ్", StringComparison.OrdinalIgnoreCase) || s.Contains("చదువు", StringComparison.OrdinalIgnoreCase) ||
              s.Contains("వివరించు", StringComparison.OrdinalIgnoreCase)))
+            return true;
+        return false;
+    }
+
+    private static bool IsVideoEditCommand(string lower)
+    {
+        if (lower.Contains("youtube", StringComparison.OrdinalIgnoreCase) || lower.Contains("యూట్యూబ్", StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (lower.Contains("video", StringComparison.OrdinalIgnoreCase) || lower.Contains("వీడియో", StringComparison.OrdinalIgnoreCase) ||
+            lower.Contains("clip", StringComparison.OrdinalIgnoreCase) || lower.Contains("short", StringComparison.OrdinalIgnoreCase) ||
+            lower.Contains("reel", StringComparison.OrdinalIgnoreCase) || lower.Contains("రీల్", StringComparison.OrdinalIgnoreCase) ||
+            lower.Contains("షార్ట్", StringComparison.OrdinalIgnoreCase))
+        {
+            if (Regex.IsMatch(lower, @"\b(trim|cut|mute|remove\s+audio|strip\s+audio|extract\s+audio|to\s+mp3|compress|reduce\s+size|speed\s*up|slow\s*mo|slow\s+motion|vertical|9:16|add\s+(?:music|audio|bgm|sfx|sound|voiceover|logo|watermark|text|caption|transition|fade)|replace\s+background|remove\s+background|green\s+screen|save\s+thumbnail|extract\s+thumbnail|edit\s+video|fade\s+in|fade\s+out|transition)\b", RegexOptions.IgnoreCase))
+                return true;
+            if (lower.Contains("కట్") || lower.Contains("ట్రిమ్") || lower.Contains("మ్యూట్") ||
+                lower.Contains("ఆడియో తీసే") || lower.Contains("ఆడియో ఎక్స్") || lower.Contains("కంప్రెస్") ||
+                lower.Contains("స్పీడ్") || lower.Contains("స్లో మోషన్") || lower.Contains("ట్రాన్సిషన్") ||
+                lower.Contains("లోగో") || lower.Contains("వాయిస్ ఓవర్") || lower.Contains("బ్యాక్‌గ్రౌండ్") ||
+                lower.Contains("బ్యాక్గ్రౌండ్") || lower.Contains("ఎడిట్") || lower.Contains("మ్యూజిక్ యాడ్") ||
+                lower.Contains("సౌండ్ ఎఫెక్ట్ యాడ్") || lower.Contains("షార్ట్ గా మార్చు") || lower.Contains("రీల్ గా మార్చు"))
+                return true;
+        }
+        return false;
+    }
+
+    private static bool IsWebsiteBuildCommand(string lower)
+    {
+        if (Regex.IsMatch(lower, @"\b(?:create|build|make|design|generate|code|write)\s+(?:a\s+|an\s+|the\s+|my\s+)?(?:responsive\s+|modern\s+|business\s+|landing\s+|portfolio\s+|agency\s+|restaurant\s+|clinic\s+|store\s+|personal\s+)*(?:website|web\s*site|landing\s*page|business\s+site|portfolio\s+site)\b", RegexOptions.IgnoreCase))
+            return true;
+        if ((lower.Contains("వెబ్‌సైట్") || lower.Contains("వెబ్సైట్") || lower.Contains("వెబ్ సైట్")) &&
+            (lower.Contains("తయారు") || lower.Contains("క్రియేట్") || lower.Contains("కోడ్") || lower.Contains("డిజైన్") || lower.Contains("చేయి") || lower.Contains("చెయ్")))
             return true;
         return false;
     }

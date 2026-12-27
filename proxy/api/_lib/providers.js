@@ -10,7 +10,8 @@ const fastTextCache = new Map(); // normalizedPrompt -> { text, expiresAt }
 const MAX_CACHE_ENTRIES = 64;
 const CACHE_TTL_MS = 5 * 60_000;
 const DEFAULT_PROVIDER_TIMEOUT_MS = 7000;
-const MAX_SILENT_ATTEMPTS = 3;
+const FAST_PROVIDER_TIMEOUT_MS = 5500;
+const MAX_SILENT_ATTEMPTS = 11;
 
 export function getProviderRegistry() {
   return [
@@ -173,14 +174,40 @@ export function getConfiguredStatusMap() {
   return map;
 }
 
-export function parseRetryAfterMs(resp) {
-  const hdr = resp.headers.get("retry-after");
-  if (!hdr) return resp.status === 429 ? 60_000 : 0;
-  const num = Number(hdr);
-  if (Number.isFinite(num) && num > 0) return Math.min(3_600_000, Math.ceil(num) * 1000);
-  const dt = Date.parse(hdr);
-  if (!Number.isNaN(dt)) return Math.min(3_600_000, Math.max(15_000, dt - Date.now()));
-  return resp.status === 429 ? 60_000 : 0;
+export function clearProviderCooldowns() {
+  cooldownUntil.clear();
+}
+
+export function extractErrorMessage(raw) {
+  if (!raw) return "";
+  if (typeof raw === "string") return raw.slice(0, 400);
+  const msg = raw?.error?.message ?? raw?.message ?? raw?.detail ?? raw?.error ?? "";
+  return typeof msg === "string" ? msg.slice(0, 400) : "";
+}
+
+export function computeCooldownMs(status, errorText = "", retryAfterHeader = null) {
+  const txt = String(errorText || "");
+  if (status === 401 || status === 403) return 300_000;
+  if (status === 402 || /insufficient[_\s-]?quota|exceeded.*quota|quota.*exceed|out\s+of\s+quota|billing|credits?\s+(?:exhaust|deplet|limit)|payment\s+required/i.test(txt)) {
+    return 120_000;
+  }
+  if (retryAfterHeader) {
+    const num = Number(retryAfterHeader);
+    if (Number.isFinite(num) && num > 0) return Math.min(3_600_000, Math.ceil(num) * 1000);
+    const dt = Date.parse(retryAfterHeader);
+    if (!Number.isNaN(dt)) return Math.min(3_600_000, Math.max(15_000, dt - Date.now()));
+  }
+  if (status === 429 || /rate[_\s-]?limit|too\s+many\s+requests|resource[_\s-]?exhausted|daily\s+limit/i.test(txt)) {
+    return 60_000;
+  }
+  if (status === 500 || status === 502 || status === 503 || status === 504 || status === 529 || /overload|temporarily\s+unavailable/i.test(txt)) {
+    return 20_000;
+  }
+  return 0;
+}
+
+export function parseRetryAfterMs(resp, errorText = "") {
+  return computeCooldownMs(resp?.status ?? 0, errorText, resp?.headers?.get?.("retry-after") ?? null);
 }
 
 export function selectRoutes({ needsVision = false, fastMode = false, preferGemini = false } = {}) {
@@ -241,11 +268,12 @@ export function shouldRetryWithoutThinking(status, errorText) {
   return /thinking|thinkingConfig|thinkingBudget|unknown name/i.test(errorText);
 }
 
-async function callSingleProvider(provider, { systemPrompt, userPrompt, jsonMode = false, responseSchema = null, imageBase64 = "", maxTokens = 512, enableGoogleSearch = false, fastMode = false, timeoutMs = DEFAULT_PROVIDER_TIMEOUT_MS }) {
+async function callSingleProvider(provider, { systemPrompt, userPrompt, jsonMode = false, responseSchema = null, imageBase64 = "", maxTokens = 512, enableGoogleSearch = false, fastMode = false, timeoutMs = 0 }) {
   const secret = process.env[provider.secretEnv].trim();
   const model = (process.env[provider.modelEnv] || provider.defaultModel).trim();
+  const effectiveTimeoutMs = timeoutMs > 0 ? timeoutMs : (fastMode ? FAST_PROVIDER_TIMEOUT_MS : DEFAULT_PROVIDER_TIMEOUT_MS);
   const ac = new AbortController();
-  const timer = setTimeout(() => ac.abort(), timeoutMs);
+  const timer = setTimeout(() => ac.abort(), effectiveTimeoutMs);
   const started = Date.now();
 
   try {
@@ -289,7 +317,7 @@ async function callSingleProvider(provider, { systemPrompt, userPrompt, jsonMode
         ({ r: resp, j: raw } = await sendGemini(false));
       }
       if (!resp.ok) {
-        return { ok: false, status: resp.status, retryMs: parseRetryAfterMs(resp), ms: Date.now() - started };
+        return { ok: false, status: resp.status, retryMs: parseRetryAfterMs(resp, extractErrorMessage(raw)), ms: Date.now() - started };
       }
       const text = extractCandidateText(raw);
       return { ok: Boolean(text), text, status: resp.status, retryMs: 0, ms: Date.now() - started };
@@ -306,7 +334,7 @@ async function callSingleProvider(provider, { systemPrompt, userPrompt, jsonMode
         body: JSON.stringify({ model, system: systemPrompt, max_tokens: maxTokens, messages: [{ role: "user", content }] })
       });
       const raw = await resp.json().catch(() => ({}));
-      if (!resp.ok) return { ok: false, status: resp.status, retryMs: parseRetryAfterMs(resp), ms: Date.now() - started };
+      if (!resp.ok) return { ok: false, status: resp.status, retryMs: parseRetryAfterMs(resp, extractErrorMessage(raw)), ms: Date.now() - started };
       const text = (raw?.content ?? []).filter((c) => c.type === "text").map((c) => c.text ?? "").join("");
       return { ok: Boolean(text), text, status: resp.status, retryMs: 0, ms: Date.now() - started };
     }
@@ -322,7 +350,7 @@ async function callSingleProvider(provider, { systemPrompt, userPrompt, jsonMode
         })
       });
       const raw = await resp.json().catch(() => ({}));
-      if (!resp.ok) return { ok: false, status: resp.status, retryMs: parseRetryAfterMs(resp), ms: Date.now() - started };
+      if (!resp.ok) return { ok: false, status: resp.status, retryMs: parseRetryAfterMs(resp, extractErrorMessage(raw)), ms: Date.now() - started };
       const text = (raw?.message?.content ?? []).map((c) => c.text ?? "").join("");
       return { ok: Boolean(text), text, status: resp.status, retryMs: 0, ms: Date.now() - started };
     }
@@ -338,7 +366,7 @@ async function callSingleProvider(provider, { systemPrompt, userPrompt, jsonMode
         })
       });
       const raw = await resp.json().catch(() => ({}));
-      if (!resp.ok) return { ok: false, status: resp.status, retryMs: parseRetryAfterMs(resp), ms: Date.now() - started };
+      if (!resp.ok) return { ok: false, status: resp.status, retryMs: parseRetryAfterMs(resp, extractErrorMessage(raw)), ms: Date.now() - started };
       const text = String(raw?.result?.response ?? "");
       return { ok: Boolean(text), text, status: resp.status, retryMs: 0, ms: Date.now() - started };
     }
@@ -363,12 +391,12 @@ async function callSingleProvider(provider, { systemPrompt, userPrompt, jsonMode
       body: JSON.stringify(body)
     });
     const raw = await resp.json().catch(() => ({}));
-    if (!resp.ok) return { ok: false, status: resp.status, retryMs: parseRetryAfterMs(resp), ms: Date.now() - started };
+    if (!resp.ok) return { ok: false, status: resp.status, retryMs: parseRetryAfterMs(resp, extractErrorMessage(raw)), ms: Date.now() - started };
     const text = String(raw?.choices?.[0]?.message?.content ?? "");
     return { ok: Boolean(text), text, status: resp.status, retryMs: 0, ms: Date.now() - started };
   } catch (err) {
     console.warn(`nexpilot-proxy: route ${provider.id} failed (${err?.name || "error"}) in ${Date.now() - started}ms`);
-    return { ok: false, status: 0, retryMs: 0, ms: Date.now() - started };
+    return { ok: false, status: 0, retryMs: 15_000, ms: Date.now() - started };
   } finally {
     clearTimeout(timer);
   }
@@ -395,7 +423,8 @@ export async function runSilentFailover(opts) {
     return { ok: false, status: 503, error: "Cloud AI is temporarily busy. Local controls and browser search are ready." };
   }
 
-  for (const provider of routes.slice(0, MAX_SILENT_ATTEMPTS)) {
+  const maxAttempts = Math.min(routes.length, MAX_SILENT_ATTEMPTS);
+  for (const provider of routes.slice(0, maxAttempts)) {
     const res = await callSingleProvider(provider, { ...opts, userPrompt: safePrompt });
     if (res.ok) {
       console.info(`nexpilot-proxy: ok provider=${provider.id} ms=${res.ms}`);
@@ -403,9 +432,9 @@ export async function runSilentFailover(opts) {
       return { ok: true, text: res.text, status: 200 };
     }
     if (res.retryMs > 0) {
-      cooldownUntil.set(provider.id, Date.now() + res.retryMs);
+      markProviderCooldown(provider.id, res.retryMs);
     }
-    console.warn(`nexpilot-proxy: failover provider=${provider.id} status=${res.status} ms=${res.ms}`);
+    console.warn(`nexpilot-proxy: failover provider=${provider.id} status=${res.status} cooldownMs=${res.retryMs} ms=${res.ms}`);
   }
 
   return { ok: false, status: 503, error: "Cloud AI is temporarily busy. Local controls and browser search are ready." };

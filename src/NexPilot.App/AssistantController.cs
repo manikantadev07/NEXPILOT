@@ -885,32 +885,70 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         System.IO.Directory.CreateDirectory(projectDir);
         var previewPath = backgroundRender ? System.IO.Path.Combine(projectDir, "preview.png") : null;
 
-        // 1. Try cloud AI custom script ONLY if a central session is already active & healthy (fast fallback to procedural template!)
+        // 1. Try cloud AI custom script (Direct BYOK Groq/Gemini FIRST for speed, then Central/Proxy; fast fallback to procedural template!)
         string? scriptToRun = null;
         string? blendPath = System.IO.Path.Combine(projectDir, $"{slug}.blend");
         string? glbPath = System.IO.Path.Combine(projectDir, $"{slug}.glb");
         string kindLabel = "custom";
 
+        const string blenderSysPrompt =
+            "Write a clean, safe Blender 3.x/4.x/5.x Python script using ONLY `bpy` and `math` (optionally `mathutils`). " +
+            "Use detailed geometry, PBR Principled BSDF materials, smooth shading, sun + area studio lighting, and a framed camera. " +
+            "FORBIDDEN: os, subprocess, urllib, requests, socket, eval, exec, __import__, ctypes, winreg, shutil.rmtree. " +
+            "Return ONLY JSON: {\"script\":\"...\",\"summary\":\"...\"}.";
+
         var cs = await GetCentralSessionAsync();
-        if (cs.Ready && !_central.IsInCooldown)
+        var activeAi = GetActiveTextAiAuth();
+        var gemAuth = GetGeminiAuth();
+        bool useDirectMulti = activeAi.Profile.Kind != AiProviderKind.Gemini && activeAi.Ready;
+
+        try
         {
-            using var aiCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            aiCts.CancelAfter(TimeSpan.FromSeconds(8));
-            var aiRes = await _central.GenerateBlenderScriptAsync(cs.Url!, cs.AnonKey!, cs.AccessToken!, prompt, blendPath!, aiCts.Token);
-            if (aiRes.Ok && SafetyGuard.ValidateBlenderScript(aiRes.Script).Safe)
-                scriptToRun = aiRes.Script;
-        }
-        else if (!cs.Ready)
-        {
-            var gemAuth = GetGeminiAuth();
-            if (!string.IsNullOrWhiteSpace(gemAuth.ProxyUrl) && !string.IsNullOrWhiteSpace(gemAuth.ProxyToken))
+            if (cs.Ready && !_central.IsInCooldown)
             {
                 using var aiCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                aiCts.CancelAfter(TimeSpan.FromSeconds(8));
-                var pxRes = await _gemini.GenerateBlenderScriptViaProxyAsync(gemAuth.ProxyUrl!, gemAuth.ProxyToken!, prompt, blendPath!, aiCts.Token);
-                if (pxRes.Ok && SafetyGuard.ValidateBlenderScript(pxRes.Script).Safe)
-                    scriptToRun = pxRes.Script;
+                aiCts.CancelAfter(TimeSpan.FromSeconds(10));
+                var aiRes = await _central.GenerateBlenderScriptAsync(cs.Url!, cs.AnonKey!, cs.AccessToken!, prompt, blendPath!, aiCts.Token);
+                if (aiRes.Ok)
+                    scriptToRun = BlenderAutomation.ExtractAndFinalizeBlenderScript(aiRes.Script, blendPath!, glbPath!, previewPath);
             }
+            else if (useDirectMulti)
+            {
+                using var aiCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                aiCts.CancelAfter(TimeSpan.FromSeconds(11));
+                var aiRes = await _multiAi.GenerateTextAsync(activeAi.Profile, activeAi.ApiKey, activeAi.BaseUrl, activeAi.Model,
+                    $"Create detailed Blender 3D scene: {prompt}\nSave .blend to: {blendPath}", blenderSysPrompt, aiCts.Token, maxTokens: 1600);
+                if (aiRes.Ok)
+                {
+                    scriptToRun = BlenderAutomation.ExtractAndFinalizeBlenderScript(aiRes.Text, blendPath!, glbPath!, previewPath);
+                    AppLogger.Info("Blender", $"Direct BYOK ({activeAi.Profile.Id}) script ok={(scriptToRun is not null)}");
+                }
+            }
+            else if (!string.IsNullOrWhiteSpace(gemAuth.ApiKey))
+            {
+                using var aiCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                aiCts.CancelAfter(TimeSpan.FromSeconds(11));
+                var gRes = await _gemini.GenerateTextAsync(gemAuth.ApiKey, _settings.TextModel,
+                    $"Create detailed Blender 3D scene: {prompt}\nSave .blend to: {blendPath}", blenderSysPrompt, aiCts.Token,
+                    responseMimeType: "application/json", maxOutputTokens: 1600);
+                if (gRes.Ok)
+                {
+                    scriptToRun = BlenderAutomation.ExtractAndFinalizeBlenderScript(gRes.Text, blendPath!, glbPath!, previewPath);
+                    AppLogger.Info("Blender", $"Direct Gemini script ok={(scriptToRun is not null)}");
+                }
+            }
+            else if (!string.IsNullOrWhiteSpace(gemAuth.ProxyUrl) && !string.IsNullOrWhiteSpace(gemAuth.ProxyToken))
+            {
+                using var aiCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                aiCts.CancelAfter(TimeSpan.FromSeconds(11));
+                var pxRes = await _gemini.GenerateBlenderScriptViaProxyAsync(gemAuth.ProxyUrl!, gemAuth.ProxyToken!, prompt, blendPath!, aiCts.Token);
+                if (pxRes.Ok)
+                    scriptToRun = BlenderAutomation.ExtractAndFinalizeBlenderScript(pxRes.Script, blendPath!, glbPath!, previewPath);
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Warn("Blender", $"AI script generation fell back to procedural template: {ex.Message}");
         }
 
         // 2. Built-in zero-latency parametric bpy template (works offline & with zero API key!)
@@ -933,6 +971,54 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         return new ActionResult(run.Ok, run.Ok ? AssistantState.Done : AssistantState.Error, run.Message, run.Ok ? null : "blender_failed");
     }
 
+    public async Task<ActionResult> ExecuteEditVideoAsync(string instruction, string? fileHint, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var res = await VideoAutomation.ExecuteAsync(instruction, fileHint, ct);
+        return new ActionResult(res.Ok, res.Ok ? AssistantState.Done : AssistantState.Error, res.Message, res.Ok ? null : "video_edit_failed");
+    }
+
+    public async Task<ActionResult> ExecuteGenerateWebsiteAsync(string profilePrompt, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        GeneratedWebsiteFiles? site = null;
+        const string webSysPrompt =
+            "You are a senior frontend designer. Generate a clean, responsive, modern, single-business HTML5/CSS3/vanilla-JS website with zero external JS frameworks. " +
+            "Never use eval() or document.cookie. " +
+            "Return ONLY valid JSON: {\"indexHtml\":\"<!DOCTYPE html>...\",\"stylesCss\":\"...\",\"appJs\":\"...\",\"summary\":\"...\"}.";
+
+        var activeAi = GetActiveTextAiAuth();
+        var gemAuth = GetGeminiAuth();
+        try
+        {
+            if (activeAi.Profile.Kind != AiProviderKind.Gemini && activeAi.Ready)
+            {
+                using var aiCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                aiCts.CancelAfter(TimeSpan.FromSeconds(11));
+                var r = await _multiAi.GenerateTextAsync(activeAi.Profile, activeAi.ApiKey, activeAi.BaseUrl, activeAi.Model,
+                    $"Business profile & goal: {profilePrompt}", webSysPrompt, aiCts.Token, maxTokens: 2800);
+                if (r.Ok) site = WebsiteBuilderPlanner.TryExtractFromAiResponse(r.Text, profilePrompt);
+            }
+            else if (!string.IsNullOrWhiteSpace(gemAuth.ApiKey))
+            {
+                using var aiCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                aiCts.CancelAfter(TimeSpan.FromSeconds(11));
+                var r = await _gemini.GenerateTextAsync(gemAuth.ApiKey, _settings.TextModel,
+                    $"Business profile & goal: {profilePrompt}", webSysPrompt, aiCts.Token,
+                    responseMimeType: "application/json", maxOutputTokens: 2800);
+                if (r.Ok) site = WebsiteBuilderPlanner.TryExtractFromAiResponse(r.Text, profilePrompt);
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Warn("WebStudio", $"AI website generation fell back to preset template: {ex.Message}");
+        }
+
+        site ??= WebsiteBuilderPlanner.BuildModernTemplate(profilePrompt);
+        var saved = await WebsiteAutomation.SaveAndOpenAsync(site, ct);
+        return new ActionResult(saved.Ok, saved.Ok ? AssistantState.Done : AssistantState.Error, saved.Message, saved.Ok ? null : "web_save_failed");
+    }
+
     public Task<ActionResult> ExecuteCreateUnityProjectAsync(string prompt, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
@@ -944,10 +1030,10 @@ public sealed class AssistantController : IActionExecutor, IDisposable
     {
         ct.ThrowIfCancellationRequested();
         var encoded = Uri.EscapeDataString(query.Trim());
-        // Open trusted free CC0/downloadable 3D model search + Google free GLB/FBX search in browser
+        // Open trusted legal CC0/downloadable 3D model libraries (Poly Haven + Sketchfab CC downloadable)
+        await ExecuteOpenSiteAsync("https://polyhaven.com/models", ct);
         await ExecuteOpenSiteAsync($"https://sketchfab.com/search?features=downloadable&licenses=7c23a1ba438d4306920229c12afcb5f9&q={encoded}&type=models", ct);
-        await ExecuteOpenSiteAsync($"https://www.google.com/search?q={Uri.EscapeDataString($"free downloadable 3d model {query.Trim()} glb fbx cc0")}", ct);
-        return new ActionResult(true, AssistantState.Done, $"Opened free downloadable 3D model search for {query}. After downloading, ask me to import the model into Blender or Unity.");
+        return new ActionResult(true, AssistantState.Done, $"Opened legal free 3D asset libraries (Poly Haven & Sketchfab CC) for {query}. After downloading a .glb/.fbx/.obj file, ask me to import it into Blender or Unity.");
     }
 
     public async Task<ActionResult> ExecuteImport3DAssetAsync(string targetApp, string? query, CancellationToken ct)

@@ -1,0 +1,444 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace NexPilot.Core;
+
+public sealed record GeneratedWebsiteFiles(
+    string BusinessName,
+    string Category,
+    string Slug,
+    string IndexHtml,
+    string StylesCss,
+    string AppJs,
+    string ReadmeMd,
+    string Summary
+);
+
+/// <summary>
+/// Clean, modern, zero-dependency business-profile website code generator (V17.4).
+/// Generates real responsive HTML5 + CSS3 + vanilla JS tailored to the user's business profile
+/// (offline fallback template + JSON extractor for Groq/Gemini bespoke code generation).
+/// </summary>
+public static class WebsiteBuilderPlanner
+{
+    public static string Slugify(string? input, string fallback = "nexpilot-site")
+    {
+        var clean = Regex.Replace((input ?? "").ToLowerInvariant(), @"[^a-z0-9]+", "-").Trim('-');
+        if (string.IsNullOrEmpty(clean)) return fallback;
+        return clean.Length > 36 ? clean[..36].Trim('-') : clean;
+    }
+
+    public static string DetectCategory(string? prompt)
+    {
+        var p = (prompt ?? "").ToLowerInvariant();
+        if (Regex.IsMatch(p, @"\b(restaurant|cafe|coffee|bakery|biryani|food|hotel|kitchen|dining)\b") || p.Contains("రెస్టారెంట్") || p.Contains("కేఫ్") || p.Contains("ఫుడ్"))
+            return "restaurant";
+        if (Regex.IsMatch(p, @"\b(clinic|doctor|hospital|dental|health|pharmacy|medical)\b") || p.Contains("క్లినిక్") || p.Contains("హాస్పిటల్"))
+            return "clinic";
+        if (Regex.IsMatch(p, @"\b(shop|store|ecommerce|boutique|fashion|retail|mart|salon|spa)\b") || p.Contains("షాప్") || p.Contains("స్టోర్"))
+            return "store";
+        if (Regex.IsMatch(p, @"\b(gym|fitness|yoga|training|coach|sports)\b") || p.Contains("జిమ్") || p.Contains("ఫిట్నెస్"))
+            return "fitness";
+        if (Regex.IsMatch(p, @"\b(school|academy|tuition|course|institute|coaching|education)\b") || p.Contains("కోర్స్") || p.Contains("ఇన్స్టిట్యూట్"))
+            return "education";
+        if (Regex.IsMatch(p, @"\b(portfolio|photographer|designer|freelancer|developer|creator|studio)\b") || p.Contains("పోర్ట్‌ఫోలియో") || p.Contains("స్టూడియో"))
+            return "portfolio";
+        if (Regex.IsMatch(p, @"\b(agency|marketing|consulting|architecture|real\s*estate|construction|solar)\b") || p.Contains("ఏజెన్సీ") || p.Contains("బిజినెస్"))
+            return "agency";
+        return "startup";
+    }
+
+    public static string ExtractBusinessName(string? prompt)
+    {
+        var raw = (prompt ?? "").Trim();
+        var named = Regex.Match(raw, @"(?:called|named|for)\s+[""']?([A-Za-z0-9][A-Za-z0-9 &\-\.]{1,42})[""']?(?:\s+(?:restaurant|cafe|bakery|clinic|agency|store|shop|startup|studio|business|website|site|app)|$)", RegexOptions.IgnoreCase);
+        if (named.Success)
+        {
+            var val = named.Groups[1].Value.Trim().Trim('-', '.', ',');
+            if (val.Length >= 2 && !Regex.IsMatch(val, @"^(?:a|an|the|my|our|this)$", RegexOptions.IgnoreCase))
+                return val;
+        }
+        var cleaned = Regex.Replace(raw, @"\b(create|build|make|design|generate|code|write|a|an|the|website|web\s*site|landing\s*page|business\s*profile|profile|for|with|using)\b", " ", RegexOptions.IgnoreCase);
+        cleaned = Regex.Replace(cleaned, @"\s+", " ").Trim().Trim('-', ',', '.');
+        if (cleaned.Length is >= 2 and <= 38 && cleaned.Any(char.IsAsciiLetterOrDigit))
+            return cleaned;
+        return "NovaCraft Studio";
+    }
+
+    public static GeneratedWebsiteFiles? TryExtractFromAiResponse(string? raw, string prompt)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var start = raw.IndexOf('{');
+        var end = raw.LastIndexOf('}');
+        if (start < 0 || end <= start) return null;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(raw[start..(end + 1)]);
+            var r = doc.RootElement;
+            var html = r.TryGetProperty("indexHtml", out var h) ? h.GetString() ?? "" : "";
+            var css = r.TryGetProperty("stylesCss", out var c) ? c.GetString() ?? "" : "";
+            var js = r.TryGetProperty("appJs", out var j) ? j.GetString() ?? "" : "";
+            var summary = r.TryGetProperty("summary", out var sm) ? sm.GetString() ?? "Generated bespoke responsive website." : "Generated bespoke responsive website.";
+
+            if (html.Length < 80 || !html.Contains("<html", StringComparison.OrdinalIgnoreCase) || css.Length < 40)
+                return null;
+            // Basic safety guard: forbid dangerous JS patterns in generated preview sites
+            var lowerJs = (html + "\n" + js).ToLowerInvariant();
+            if (lowerJs.Contains("eval(") || lowerJs.Contains("document.cookie") || lowerJs.Contains("localstorage.clear"))
+                return null;
+
+            var name = ExtractBusinessName(prompt);
+            var cat = DetectCategory(prompt);
+            var readme = $"# {name}\n\nGenerated by NexPilot V17.4 ({cat}).\n\nOpen `index.html` in any browser to preview.\n";
+            return new GeneratedWebsiteFiles(name, cat, Slugify(name), html, css, js, readme, summary);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public static GeneratedWebsiteFiles BuildModernTemplate(string prompt)
+    {
+        var name = ExtractBusinessName(prompt);
+        var category = DetectCategory(prompt);
+        var slug = Slugify(name);
+        var safeName = WebUtility.HtmlEncode(name);
+        var safePrompt = WebUtility.HtmlEncode(string.IsNullOrWhiteSpace(prompt) ? name : prompt.Trim());
+
+        var (accent, accent2, badge, headline, subline, cta, stats, services) = category switch
+        {
+            "restaurant" => (
+                "#F59E0B", "#EF4444", "Artisan Dining • Fresh Daily",
+                $"Signature flavors crafted at {safeName}.",
+                "Seasonal menus, wood-fired classics, and warm hospitality designed for effortless table reservations and takeaway orders.",
+                "Reserve a Table",
+                new[] { ("4.9★", "Guest Rating"), ("45+", "Signature Dishes"), ("20 min", "Avg Delivery") },
+                new[] { ("Chef's Specials", "Curated daily tasting plates prepared from local produce."), ("Online Ordering", "Fast pickup and doorstep packing with live status updates."), ("Private Events", "Custom catering menus for birthdays, launches, and teams.") }
+            ),
+            "clinic" => (
+                "#0EA5E9", "#10B981", "Trusted Healthcare • Modern Diagnostics",
+                $"Patient-first care at {safeName}.",
+                "Experienced specialists, transparent appointment slots, and calm modern facilities focused on fast recovery.",
+                "Book Appointment",
+                new[] { ("15+", "Specialists"), ("12K+", "Patients Served"), ("Same Day", "Consultations") },
+                new[] { ("General & Family Care", "Preventive checkups, diagnostics, and ongoing wellness plans."), ("Digital Reports", "Fast lab results shared securely straight to your phone."), ("Emergency Support", "Rapid triage and guided care every day of the week.") }
+            ),
+            "store" => (
+                "#8B5CF6", "#EC4899", "Curated Collection • Fast Dispatch",
+                $"Elevate everyday essentials with {safeName}.",
+                "Hand-picked quality products, transparent pricing, and hassle-free returns built around modern shoppers.",
+                "Shop Collection",
+                new[] { ("250+", "Curated Items"), ("48 hr", "Express Dispatch"), ("30-Day", "Easy Returns") },
+                new[] { ("New Arrivals", "Fresh seasonal drops released every Friday with limited stock."), ("Quality Guaranteed", "Every product inspected before dispatch for lasting durability."), ("Gift Concierge", "Custom packaging and notes for celebrations and teams.") }
+            ),
+            "fitness" => (
+                "#22C55E", "#06B6D4", "Strength • Mobility • Coaching",
+                $"Train smarter and stronger at {safeName}.",
+                "Personal coaching, structured strength blocks, and high-energy group sessions tailored to real schedules.",
+                "Start Free Trial",
+                new[] { ("6 AM", "Early Sessions"), ("1:1", "Personal Coaching"), ("94%", "Goal Completion") },
+                new[] { ("Strength Conditioning", "Progressive barbell and functional programming for every level."), ("Mobility & Recovery", "Guided stretching, breathwork, and injury prevention."), ("Nutrition Guidance", "Simple sustainable meal targets built around local foods.") }
+            ),
+            "education" => (
+                "#3B82F6", "#6366F1", "Structured Learning • Practical Projects",
+                $"Build job-ready skills with {safeName}.",
+                "Hands-on cohorts, mentor feedback, and real portfolio projects designed to accelerate career growth.",
+                "Explore Cohorts",
+                new[] { ("98%", "Learner Satisfaction"), ("40+", "Hands-on Labs"), ("1:1", "Mentor Reviews") },
+                new[] { ("Guided Curriculum", "Step-by-step modules moving from fundamentals to production."), ("Live Doubt Sessions", "Interactive weekly reviews with experienced practitioners."), ("Career Readiness", "Portfolio polishing, mock interviews, and project showcases.") }
+            ),
+            "portfolio" => (
+                "#38BDF8", "#A78BFA", "Selected Work • Design & Craft",
+                $"Thoughtful digital work by {safeName}.",
+                "Clean visual systems, fast interfaces, and memorable storytelling crafted for ambitious founders and creators.",
+                "Start a Project",
+                new[] { ("35+", "Shipped Projects"), ("100%", "On-Time Delivery"), ("Global", "Remote Clients") },
+                new[] { ("Brand & UI Design", "Crisp typography, design tokens, and responsive layouts."), ("Frontend Engineering", "Accessible, fast HTML/CSS/JS built with clean architecture."), ("Launch Support", "Performance tuning, polish passes, and handoff documentation.") }
+            ),
+            "agency" => (
+                "#06B6D4", "#3B82F6", "Strategy • Design • Execution",
+                $"Scale faster with {safeName}.",
+                "Senior strategy, design, and engineering partners helping growing businesses turn ideas into measurable outcomes.",
+                "Schedule Discovery",
+                new[] { ("3.4x", "Avg ROI Lift"), ("60+", "Client Launches"), ("24 hr", "Response SLA") },
+                new[] { ("Brand Positioning", "Clear messaging and visual identity that earns immediate trust."), ("Web Platforms", "High-converting responsive websites engineered for speed."), ("Growth Analytics", "Clean conversion tracking and focused monthly iterations.") }
+            ),
+            _ => (
+                "#38BDF8", "#6366F1", "Modern Business Profile • Ready to Launch",
+                $"Launch smarter with {safeName}.",
+                "A clean, responsive digital presence engineered to highlight your offer, build instant trust, and convert visitors into inquiries.",
+                "Get Started",
+                new[] { ("99.9%", "Uptime Ready"), ("<1s", "Page Load"), ("Mobile", "Responsive First") },
+                new[] { ("Core Offering", "Clear value proposition tailored to your ideal customers."), ("Trusted Process", "Simple transparent steps from first message to delivery."), ("Fast Support", "Direct contact form and clean call-to-action flows.") }
+            )
+        };
+
+        var statsHtml = new StringBuilder();
+        foreach (var (val, label) in stats)
+        {
+            statsHtml.AppendLine($"        <div class=\"stat-card\"><strong>{WebUtility.HtmlEncode(val)}</strong><span>{WebUtility.HtmlEncode(label)}</span></div>");
+        }
+
+        var cardsHtml = new StringBuilder();
+        int idx = 1;
+        foreach (var (title, desc) in services)
+        {
+            cardsHtml.AppendLine($"""
+                  <article class="service-card reveal">
+                    <span class="card-num">0{idx++}</span>
+                    <h3>{WebUtility.HtmlEncode(title)}</h3>
+                    <p>{WebUtility.HtmlEncode(desc)}</p>
+                  </article>
+            """);
+        }
+
+        string html = $$"""
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' https: data:;" />
+  <title>{{safeName}} — Official Website</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="navbar">
+    <a class="brand" href="#top">{{safeName}}</a>
+    <nav class="nav-links" id="navLinks">
+      <a href="#services">Services</a>
+      <a href="#about">About</a>
+      <a href="#contact" class="nav-cta">{{cta}}</a>
+    </nav>
+    <button class="menu-btn" id="menuBtn" aria-label="Toggle Menu">☰</button>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="pill">{{WebUtility.HtmlEncode(badge)}}</div>
+      <h1>{{headline}}</h1>
+      <p class="lead">{{WebUtility.HtmlEncode(subline)}}</p>
+      <div class="hero-actions">
+        <a href="#contact" class="btn primary">{{cta}}</a>
+        <a href="#services" class="btn ghost">Explore Services</a>
+      </div>
+      <div class="stats-grid">
+{{statsHtml}}      </div>
+    </section>
+
+    <section class="section" id="services">
+      <div class="section-head">
+        <span class="eyebrow">WHAT WE DO</span>
+        <h2>Built around real customer outcomes</h2>
+      </div>
+      <div class="cards-grid">
+{{cardsHtml}}      </div>
+    </section>
+
+    <section class="section split reveal" id="about">
+      <div>
+        <span class="eyebrow">BUSINESS PROFILE</span>
+        <h2>Designed specifically for {{safeName}}</h2>
+        <p class="muted">Brief: {{safePrompt}}</p>
+        <p class="muted">Every section uses semantic HTML5, responsive CSS Grid/Flexbox, accessible focus contrast, and lightweight vanilla JavaScript with zero bloated frameworks.</p>
+      </div>
+      <div class="highlight-panel">
+        <div class="dot-row"><i></i><i></i><i></i><span>Live Preview Ready</span></div>
+        <ul>
+          <li>✓ Mobile, tablet &amp; desktop fluid layout</li>
+          <li>✓ Instant offline preview (zero dependencies)</li>
+          <li>✓ Clean customizable CSS theme tokens</li>
+          <li>✓ Client-side inquiry validation built in</li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="section contact-section reveal" id="contact">
+      <div class="contact-card">
+        <span class="eyebrow">GET IN TOUCH</span>
+        <h2>{{cta}}</h2>
+        <p class="muted">Send a quick message to see how our responsive inquiry flow works (local preview only — connect your form backend before publishing).</p>
+        <form id="inquiryForm" novalidate>
+          <div class="form-row">
+            <input type="text" id="senderName" placeholder="Your name" required />
+            <input type="email" id="senderEmail" placeholder="you@example.com" required />
+          </div>
+          <textarea id="senderMsg" rows="4" placeholder="Tell us what you need..." required></textarea>
+          <button type="submit" class="btn primary">Send Inquiry</button>
+          <p class="form-status" id="formStatus" role="status"></p>
+        </form>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <span>© <span id="year"></span> {{safeName}}. Crafted with NexPilot Web Studio.</span>
+  </footer>
+  <script src="app.js"></script>
+</body>
+</html>
+""";
+
+        string css = $$"""
+:root {
+  --bg: #080c14;
+  --surface: rgba(18, 25, 38, 0.85);
+  --border: rgba(148, 163, 184, 0.16);
+  --text: #f1f5f9;
+  --muted: #94a3b8;
+  --accent: {{accent}};
+  --accent-2: {{accent2}};
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html { scroll-behavior: smooth; }
+body {
+  font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  background: radial-gradient(circle at 18% 0%, color-mix(in srgb, var(--accent) 18%, transparent), transparent 42%),
+              radial-gradient(circle at 86% 18%, color-mix(in srgb, var(--accent-2) 16%, transparent), transparent 40%),
+              var(--bg);
+  color: var(--text);
+  line-height: 1.6;
+  min-height: 100vh;
+}
+
+.navbar {
+  position: sticky; top: 0; z-index: 50;
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 16px 6vw;
+  background: rgba(8, 12, 20, 0.78);
+  backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--border);
+}
+.brand { font-weight: 700; font-size: 1.15rem; color: var(--text); text-decoration: none; letter-spacing: -0.02em; }
+.nav-links { display: flex; align-items: center; gap: 24px; }
+.nav-links a { color: var(--muted); text-decoration: none; font-size: 0.94rem; transition: color .2s; }
+.nav-links a:hover { color: var(--text); }
+.nav-cta { padding: 8px 16px; border-radius: 999px; background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: #fff !important; font-weight: 600; }
+.menu-btn { display: none; background: none; border: 1px solid var(--border); color: var(--text); padding: 6px 10px; border-radius: 8px; cursor: pointer; }
+
+.hero { max-width: 1120px; margin: 0 auto; padding: 92px 6vw 64px; text-align: center; }
+.pill {
+  display: inline-block; padding: 6px 14px; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--surface);
+  color: var(--accent); font-size: 0.82rem; font-weight: 600; margin-bottom: 22px;
+}
+h1 { font-size: clamp(2.2rem, 5vw, 4.1rem); line-height: 1.08; letter-spacing: -0.03em; max-width: 16ch; margin: 0 auto 20px; }
+.lead { color: var(--muted); font-size: clamp(1rem, 1.8vw, 1.18rem); max-width: 60ch; margin: 0 auto 32px; }
+.hero-actions { display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; margin-bottom: 52px; }
+
+.btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  padding: 12px 24px; border-radius: 12px; font-weight: 600; font-size: 0.96rem;
+  text-decoration: none; cursor: pointer; border: none; transition: transform .18s, opacity .18s;
+}
+.btn:hover { transform: translateY(-2px); }
+.btn.primary { background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: #fff; }
+.btn.ghost { background: var(--surface); border: 1px solid var(--border); color: var(--text); }
+
+.stats-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; max-width: 760px; margin: 0 auto; }
+.stat-card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 20px 14px; }
+.stat-card strong { display: block; font-size: 1.6rem; color: var(--text); }
+.stat-card span { color: var(--muted); font-size: 0.85rem; }
+
+.section { max-width: 1120px; margin: 0 auto; padding: 72px 6vw; }
+.section-head { margin-bottom: 32px; }
+.eyebrow { color: var(--accent); font-size: 0.78rem; font-weight: 700; letter-spacing: 0.14em; }
+h2 { font-size: clamp(1.7rem, 3.2vw, 2.5rem); letter-spacing: -0.02em; margin-top: 8px; }
+.muted { color: var(--muted); margin-top: 12px; }
+
+.cards-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 20px; }
+.service-card {
+  background: var(--surface); border: 1px solid var(--border); border-radius: 18px;
+  padding: 28px; transition: border-color .2s, transform .2s;
+}
+.service-card:hover { border-color: var(--accent); transform: translateY(-4px); }
+.card-num { color: var(--accent); font-weight: 700; font-size: 0.85rem; }
+.service-card h3 { margin: 12px 0 8px; font-size: 1.2rem; }
+.service-card p { color: var(--muted); font-size: 0.95rem; }
+
+.split { display: grid; grid-template-columns: 1.1fr 0.9fr; gap: 36px; align-items: center; }
+.highlight-panel { background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 26px; }
+.dot-row { display: flex; align-items: center; gap: 6px; margin-bottom: 18px; color: var(--muted); font-size: 0.85rem; }
+.dot-row i { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); opacity: 0.75; }
+.dot-row span { margin-left: 8px; }
+.highlight-panel ul { list-style: none; display: grid; gap: 12px; color: var(--text); }
+
+.contact-card { background: var(--surface); border: 1px solid var(--border); border-radius: 22px; padding: 40px; max-width: 720px; margin: 0 auto; }
+form { display: grid; gap: 14px; margin-top: 24px; }
+.form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+input, textarea {
+  width: 100%; padding: 12px 14px; border-radius: 12px;
+  border: 1px solid var(--border); background: rgba(8, 12, 20, 0.75);
+  color: var(--text); font: inherit;
+}
+input:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.form-status { min-height: 22px; font-size: 0.92rem; color: var(--accent); }
+
+footer { text-align: center; padding: 36px 6vw 52px; color: var(--muted); border-top: 1px solid var(--border); font-size: 0.88rem; }
+
+.reveal { opacity: 0; transform: translateY(18px); transition: opacity .55s ease, transform .55s ease; }
+.reveal.visible { opacity: 1; transform: translateY(0); }
+
+@media (max-width: 768px) {
+  .nav-links { display: none; position: absolute; top: 64px; right: 6vw; background: #0f172a; border: 1px solid var(--border); border-radius: 14px; padding: 16px; flex-direction: column; align-items: stretch; }
+  .nav-links.open { display: flex; }
+  .menu-btn { display: inline-flex; }
+  .stats-grid, .split, .form-row { grid-template-columns: 1fr; }
+  .contact-card { padding: 26px; }
+}
+""";
+
+        string js = """
+document.getElementById("year").textContent = new Date().getFullYear();
+
+const menuBtn = document.getElementById("menuBtn");
+const navLinks = document.getElementById("navLinks");
+if (menuBtn && navLinks) {
+  menuBtn.addEventListener("click", () => navLinks.classList.toggle("open"));
+}
+
+const observer = new IntersectionObserver((entries) => {
+  for (const e of entries) {
+    if (e.isIntersecting) e.target.classList.add("visible");
+  }
+}, { threshold: 0.14 });
+document.querySelectorAll(".reveal").forEach((el) => observer.observe(el));
+
+const form = document.getElementById("inquiryForm");
+const status = document.getElementById("formStatus");
+if (form && status) {
+  form.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const name = document.getElementById("senderName").value.trim();
+    const email = document.getElementById("senderEmail").value.trim();
+    const msg = document.getElementById("senderMsg").value.trim();
+    if (!name || !email.includes("@") || msg.length < 4) {
+      status.textContent = "Please fill in your name, a valid email, and a short message.";
+      return;
+    }
+    status.textContent = `Thanks ${name}! Preview captured locally — connect Formspree/your API before going live.`;
+    form.reset();
+  });
+}
+""";
+
+        string readme = $"""
+# {name}
+
+Generated by **NexPilot V17.4 Web Studio** (`{category}` preset).
+
+## Files
+- `index.html` — Semantic, responsive HTML5 page with CSP header
+- `styles.css` — Modern dark-glass CSS with editable `:root` color tokens
+- `app.js` — Mobile nav toggle, scroll reveals, and inquiry validation
+""";
+
+        return new GeneratedWebsiteFiles(name, category, slug, html, css, js, readme,
+            $"Created responsive {category} website for {name} (index.html, styles.css, app.js).");
+    }
+}

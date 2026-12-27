@@ -60,6 +60,12 @@ public sealed class FakeExecutor : IActionExecutor
     public Task<ActionResult> ExecuteLinuxLessonAsync(string input, CancellationToken ct) =>
         Task.FromResult(new ActionResult(true, AssistantState.Done, $"Linux lesson: {input}"));
 
+    public Task<ActionResult> ExecuteEditVideoAsync(string instruction, string? fileHint, CancellationToken ct) =>
+        Task.FromResult(new ActionResult(true, AssistantState.Done, $"Edited video: {instruction}"));
+
+    public Task<ActionResult> ExecuteGenerateWebsiteAsync(string profilePrompt, CancellationToken ct) =>
+        Task.FromResult(new ActionResult(true, AssistantState.Done, $"Generated website: {profilePrompt}"));
+
     public Task<ActionResult> ExecuteOpenSiteAsync(string url, CancellationToken ct) =>
         Task.FromResult(new ActionResult(true, AssistantState.Done, $"Opened {url}"));
 
@@ -1055,5 +1061,96 @@ public class NexPilotTests
         Assert.DoesNotContain("gsk_", redacted);
         Assert.DoesNotContain("eyJhbGci", redacted);
         Assert.Contains("[REDACTED]", redacted);
+    }
+
+    [Theory]
+    [InlineData("trim video from 0:05 to 0:20", VideoEditOp.Trim)]
+    [InlineData("వీడియో 0:05 నుండి 0:20 వరకు కట్ చెయ్", VideoEditOp.Trim)]
+    [InlineData("convert video to vertical 9:16 short", VideoEditOp.VerticalShort)]
+    [InlineData("mute video", VideoEditOp.Mute)]
+    [InlineData("extract audio from video", VideoEditOp.ExtractAudio)]
+    [InlineData("save thumbnail from video at 0:03", VideoEditOp.ExtractThumbnail)]
+    [InlineData("speed up video 2x", VideoEditOp.Speed)]
+    [InlineData("compress video", VideoEditOp.Compress)]
+    [InlineData("add voiceover to video", VideoEditOp.AddAudio)]
+    [InlineData("add fade transition to video", VideoEditOp.FadeTransition)]
+    [InlineData("add logo to video", VideoEditOp.LogoOverlay)]
+    [InlineData("replace green screen background in video", VideoEditOp.ChromaKeyBg)]
+    [InlineData("add text \"NexPilot\" to video", VideoEditOp.TextOverlay)]
+    public void DetectsAndParsesLocalVideoEditCommands(string input, VideoEditOp expectedOp)
+    {
+        var p = CommandParser.TryParseLocal(input, 1);
+        Assert.NotNull(p);
+        Assert.Equal(ActionType.EditVideo, p.Type);
+        Assert.Null(ActionDispatcher.ValidateProposal(p));
+        Assert.Equal(expectedOp, VideoEditPlanner.DetectOperation(input));
+    }
+
+    [Fact]
+    public void VideoEditPlannerBuildsSafeNonDestructiveArgs()
+    {
+        var input = @"C:\Videos\demo.mp4";
+        var outDir = @"C:\Videos\NexPilotEdits";
+
+        var trim = VideoEditPlanner.BuildPlan("trim video from 0:05 to 0:25", input, outDir);
+        Assert.True(trim.Ok);
+        Assert.NotEqual(input, trim.OutputPath);
+        Assert.Contains("00:05.000", trim.FfmpegArgs);
+        Assert.Contains("00:25.000", trim.FfmpegArgs);
+
+        var speed4 = VideoEditPlanner.BuildPlan("speed up video 4x", input, outDir, inputHasAudio: true);
+        Assert.True(speed4.Ok);
+        Assert.Contains("atempo=2,atempo=2", speed4.FfmpegArgs);
+
+        var fade = VideoEditPlanner.BuildPlan("add fade transition to video", input, outDir, inputHasAudio: true, durationSeconds: 12.0);
+        Assert.True(fade.Ok);
+        Assert.Contains(fade.FfmpegArgs, a => a.Contains("fade=t=out", StringComparison.Ordinal));
+
+        var voiceover = VideoEditPlanner.BuildPlan("add voiceover to video", input, outDir, audioPath: @"C:\Audio\vo.wav", inputHasAudio: true);
+        Assert.True(voiceover.Ok);
+        Assert.Contains(voiceover.FfmpegArgs, a => a.Contains("volume=0.95", StringComparison.Ordinal));
+
+        var mp3 = VideoEditPlanner.BuildPlan("extract audio from video", input, outDir);
+        Assert.True(mp3.Ok);
+        Assert.EndsWith(".mp3", mp3.OutputPath);
+
+        var chroma = VideoEditPlanner.BuildPlan("replace green screen background in video", input, outDir);
+        Assert.True(chroma.Ok);
+        Assert.Contains(chroma.FfmpegArgs, a => a.Contains("chromakey", StringComparison.Ordinal));
+
+        var badTrim = VideoEditPlanner.BuildPlan("trim video from 0:30 to 0:10", input, outDir);
+        Assert.False(badTrim.Ok);
+    }
+
+    [Theory]
+    [InlineData("create a website for Spicy House restaurant", "restaurant")]
+    [InlineData("build a landing page for Zenith dental clinic", "clinic")]
+    [InlineData("design a portfolio website for Ravi Studio", "portfolio")]
+    [InlineData("బిజినెస్ వెబ్‌సైట్ తయారు చెయ్", "agency")]
+    public void ParsesAndGeneratesModernBusinessWebsites(string input, string expectedCategory)
+    {
+        var p = CommandParser.TryParseLocal(input, 1);
+        Assert.NotNull(p);
+        Assert.Equal(ActionType.GenerateWebsite, p.Type);
+        Assert.Null(ActionDispatcher.ValidateProposal(p));
+
+        var site = WebsiteBuilderPlanner.BuildModernTemplate(input);
+        Assert.Equal(expectedCategory, site.Category);
+        Assert.Contains("<!DOCTYPE html>", site.IndexHtml);
+        Assert.Contains("Content-Security-Policy", site.IndexHtml);
+        Assert.Contains(":root", site.StylesCss);
+        Assert.Contains("IntersectionObserver", site.AppJs);
+    }
+
+    [Fact]
+    public void WebsiteAiExtractorRejectsUnsafeEvalAndAcceptsValidJson()
+    {
+        var unsafeJson = "{\"indexHtml\":\"<!DOCTYPE html><html><body>eval(123)</body></html>\",\"stylesCss\":\"body{color:red;background:#000;margin:0;padding:0;}\",\"appJs\":\"eval('x')\"}";
+        Assert.Null(WebsiteBuilderPlanner.TryExtractFromAiResponse(unsafeJson, "demo"));
+
+        var validJson = "{\"indexHtml\":\"<!DOCTYPE html><html><head><title>Demo</title></head><body><h1>Welcome to Demo Business Site Here</h1></body></html>\",\"stylesCss\":\"body{margin:0;padding:0;background:#080c14;color:#fff;font-family:sans-serif;}\",\"appJs\":\"console.log('ready');\",\"summary\":\"Built demo site.\"}";
+        var extracted = WebsiteBuilderPlanner.TryExtractFromAiResponse(validJson, "website for Demo");
+        Assert.NotNull(extracted);
+        Assert.Equal("Built demo site.", extracted.Summary);
     }
 }

@@ -51,6 +51,8 @@ public enum ActionType
     Import3DAsset,
     SearchInstallApp,
     LinuxLesson,
+    EditVideo,
+    GenerateWebsite,
     TypeText,
     PressKey,
     SearchYouTube,

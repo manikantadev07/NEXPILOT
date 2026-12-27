@@ -6,8 +6,8 @@ import { markProviderCooldown, parseRetryAfterMs, selectRoutes, shouldRetryWitho
 import { redactSensitiveInput, verifyProxyRequest } from "./_lib/security.js";
 
 const SYSTEM_PROMPT = "Reply in 1-2 short natural spoken sentences in the user's single language (Telugu, English, Hindi, Tamil, Kannada, Malayalam, etc.). No filler.";
-const MAX_STREAM_ATTEMPTS = 3;
-const FIRST_BYTE_TIMEOUT_MS = 6500;
+const MAX_STREAM_ATTEMPTS = 11;
+const FIRST_BYTE_TIMEOUT_MS = 5000;
 
 function extractDeltaFromJsonLine(rawJson) {
   try {
@@ -58,11 +58,12 @@ async function openUpstreamStream(provider, userPrompt, maxTokens, signal) {
           body: makeBody(false)
         });
       } else {
-        return { ok: false, status: resp.status, retryMs: parseRetryAfterMs(resp) };
+        return { ok: false, status: resp.status, retryMs: parseRetryAfterMs(resp, errBody) };
       }
     }
     if (!resp.ok || !resp.body) {
-      return { ok: false, status: resp.status, retryMs: parseRetryAfterMs(resp) };
+      const errBody = !resp.ok ? await resp.text().catch(() => "") : "";
+      return { ok: false, status: resp.status, retryMs: parseRetryAfterMs(resp, errBody) };
     }
     return { ok: true, resp };
   }
@@ -84,7 +85,8 @@ async function openUpstreamStream(provider, userPrompt, maxTokens, signal) {
       })
     });
     if (!resp.ok || !resp.body) {
-      return { ok: false, status: resp.status, retryMs: parseRetryAfterMs(resp) };
+      const errBody = !resp.ok ? await resp.text().catch(() => "") : "";
+      return { ok: false, status: resp.status, retryMs: parseRetryAfterMs(resp, errBody) };
     }
     return { ok: true, resp };
   }
@@ -129,7 +131,7 @@ export async function POST(request) {
       const sendEvent = (payload) => controller.enqueue(encoder.encode(`data: ${payload}\n\n`));
       let emittedAny = false;
 
-      for (const provider of routes.slice(0, MAX_STREAM_ATTEMPTS)) {
+      for (const provider of routes.slice(0, Math.min(routes.length, MAX_STREAM_ATTEMPTS))) {
         const ac = new AbortController();
         const timer = setTimeout(() => ac.abort(), FIRST_BYTE_TIMEOUT_MS);
         try {
@@ -137,6 +139,7 @@ export async function POST(request) {
           if (!opened.ok) {
             clearTimeout(timer);
             markProviderCooldown(provider.id, opened.retryMs);
+            console.warn(`nexpilot-proxy: stream failover provider=${provider.id} status=${opened.status} cooldownMs=${opened.retryMs}`);
             continue;
           }
 
