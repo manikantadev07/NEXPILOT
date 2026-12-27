@@ -1045,4 +1045,15 @@ public class NexPilotTests
         Assert.Equal("image/jpeg", vid.GetProperty("mimeType").GetString());
         Assert.Equal(Convert.ToBase64String([0xFF, 0xD8, 0xFF, 0xE0]), vid.GetProperty("data").GetString());
     }
+
+    [Fact]
+    public void AppLoggerRedactsSecretsCleanly()
+    {
+        var raw = "err key=AIzaSyTest12345678901234567890 groq=gsk_abcdefghij123456789012345 Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9";
+        var redacted = AppLogger.Redact(raw);
+        Assert.DoesNotContain("AIzaSy", redacted);
+        Assert.DoesNotContain("gsk_", redacted);
+        Assert.DoesNotContain("eyJhbGci", redacted);
+        Assert.Contains("[REDACTED]", redacted);
+    }
 }

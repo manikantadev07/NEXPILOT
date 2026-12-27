@@ -84,7 +84,10 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             await _toolQueue.WaitAsync();
             try
             {
+                var swTool = Stopwatch.StartNew();
                 var res = await Dispatcher.DispatchAsync(prop);
+                swTool.Stop();
+                AppLogger.Info("Tool", $"{prop.Type} ok={res.Ok} ms={swTool.ElapsedMilliseconds} msg={res.Message}");
                 var toolName = ActionDispatcher.ActionTypeToToolName(prop.Type);
                 await _live.SendToolResponseAsync(prop.CallId, toolName, res.Ok, res.Message);
             }
@@ -96,6 +99,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         _live.ConnectionClosed += OnLiveConnectionClosed;
         _live.ErrorOccurred += err =>
         {
+            AppLogger.Error("Live", err);
             if (!_alwaysListening || _userStopped)
             {
                 _overlay.SetState(AssistantState.Error, err);
@@ -308,7 +312,11 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         if (!csVoice.Ready && (!auth.HasAny || _settings.CentralManagedMode))
         {
             _overlay.SetAlwaysListening(false);
-            const string msg = "Please sign in to your NexPilot account in Settings for live voice.";
+            var hasGroqOnly = !string.IsNullOrWhiteSpace(_creds.Read(WindowsCredentialStore.GroqTarget));
+            var msg = hasGroqOnly
+                ? "Groq works for fast typed answers. For live voice, add a Gemini key or Proxy token in Settings."
+                : "Please add a Gemini key or Proxy token in Settings for live voice.";
+            AppLogger.Warn("Voice", msg);
             _overlay.SetState(AssistantState.Error, msg);
             _speech.Speak(msg);
             return;
@@ -319,6 +327,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         {
             _overlay.SetAlwaysListening(false);
             var msg = micErr ?? "Microphone unavailable.";
+            AppLogger.Error("Mic", msg);
             _overlay.SetState(AssistantState.Error, msg);
             _speech.Speak(msg);
             return;
@@ -331,6 +340,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
 
         Dispatcher.BeginNewRequest();
         _overlay.SetState(AssistantState.Thinking, "Connecting voice...");
+        AppLogger.Info("Voice", $"Connecting Live (hasDirectGemini={!string.IsNullOrWhiteSpace(auth.ApiKey)}, hasProxy={!string.IsNullOrWhiteSpace(auth.ProxyToken)}, visual={_settings.VisualSharingEnabled})");
         // Reuse already-fetched session (saves a duplicate lookup / token refresh!)
         var (liveOk, liveErr) = await ConnectLiveWithAuthAsync(auth, csVoice);
         if (!liveOk)
@@ -339,12 +349,14 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             _overlay.SetAlwaysListening(false);
             _audio.StopCapture();
             var msg = liveErr ?? "Gemini Live unavailable.";
+            AppLogger.Error("Voice", msg);
             _overlay.SetState(AssistantState.Error, msg);
             _speech.Speak(msg);
             return;
         }
 
         // Never show Listening before capture AND Live session both succeed!
+        AppLogger.Info("Voice", "Live connected and listening.");
         StartLiveScreenStream();
         _overlay.SetState(AssistantState.Listening, "Listening");
     }
@@ -635,6 +647,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         if (reply.Ok)
         {
             var answer = reply.Text.Trim();
+            AppLogger.Info("TextAI", $"provider={(useMulti ? active.Profile.Id : (!string.IsNullOrWhiteSpace(gemAuth.ApiKey) ? "gemini-direct" : "proxy"))} len={answer.Length}");
             _overlay.ShowStreamingReply(answer, isFinal: true);
             _overlay.SetState(AssistantState.Done, answer);
             _speech.Speak(answer);
@@ -644,6 +657,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         else
         {
             var err = reply.Error ?? "AI request failed.";
+            AppLogger.Error("TextAI", err);
             _overlay.ShowTransientNote(err, 3200);
             _overlay.SetState(AssistantState.Error, err);
             _speech.Speak(err);

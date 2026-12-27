@@ -385,7 +385,8 @@
                                     <TextBlock Text="ACCOUNT" FontSize="11" FontWeight="Bold" Foreground="#38BDF8" Margin="0,0,0,6"/>
                                     <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
                                         <TextBlock x:Name="InternalAccountText" Text="Signed out" FontSize="11.5" Foreground="#CBD5E1" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                                        <Button Content="Sign Out" Padding="10,4" Background="#1E293B" Foreground="#F8FAFC" BorderBrush="#334155" BorderThickness="1" FontSize="11" Cursor="Hand" Click="InternalSignOut_Click"/>
+                                        <Button Content="Sign Out" Padding="10,4" Background="#1E293B" Foreground="#F8FAFC" BorderBrush="#334155" BorderThickness="1" FontSize="11" Cursor="Hand" Click="InternalSignOut_Click" Margin="0,0,8,0"/>
+                                        <Button Content="Open Log" Padding="10,4" Background="#0E1A2A" Foreground="#7DD3FC" BorderBrush="#2D405C" BorderThickness="1" FontSize="11" Cursor="Hand" Click="OpenLog_Click"/>
                                     </StackPanel>
                                 </StackPanel>
 
@@ -402,13 +403,19 @@
                                     <TextBlock Text="Provider" FontSize="11" Foreground="#94A3B8" Margin="0,0,0,2"/>
                                     <ComboBox x:Name="QuickProviderCombo" Height="29" Margin="0,0,0,6" SelectionChanged="QuickProviderCombo_SelectionChanged"/>
 
+                                    <StackPanel x:Name="QuickBaseUrlPanel" Visibility="Collapsed" Margin="0,0,0,5">
+                                        <TextBlock Text="Base URL (for Custom / FreeLLM / Ollama)" FontSize="10.5" Foreground="#94A3B8" Margin="0,0,0,2"/>
+                                        <TextBox x:Name="QuickBaseUrlBox" Style="{StaticResource DarkInputBox}" Height="30" Padding="9,0" FontSize="11.5"/>
+                                    </StackPanel>
+
                                     <TextBlock Text="Paste API Key" FontSize="11" Foreground="#94A3B8" Margin="0,0,0,2"/>
                                     <PasswordBox x:Name="QuickApiKeyBox" Style="{StaticResource DarkPasswordBox}" Height="34" Padding="10,0,34,0" PasswordChanged="QuickApiKeyBox_PasswordChanged" Margin="0,0,0,7"/>
 
-                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
-                                        <Button Style="{StaticResource PrimaryBlueBtn}" Content="Save API Key" Height="32" Padding="14,4" FontSize="12" Click="QuickSaveKey_Click" Margin="0,0,10,0"/>
-                                        <TextBlock x:Name="QuickApiStatus" FontSize="10.5" Foreground="#7DD3FC" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="195"/>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                        <Button Style="{StaticResource PrimaryBlueBtn}" Content="Save API Key" Height="32" Padding="14,4" FontSize="12" Click="QuickSaveKey_Click" Margin="0,0,8,0"/>
+                                        <Button x:Name="QuickTestKeyBtn" Content="Test Key" Height="32" Padding="12,4" FontSize="12" Background="#162235" Foreground="#7DD3FC" BorderBrush="#2D405C" BorderThickness="1" Cursor="Hand" Click="QuickTestKey_Click"/>
                                     </StackPanel>
+                                    <TextBlock x:Name="QuickApiStatus" FontSize="10.5" Foreground="#7DD3FC" TextWrapping="Wrap" Margin="0,0,0,8"/>
 
                                     <TextBlock Text="MICROPHONE &amp; LANGUAGE" FontSize="11" FontWeight="Bold" Foreground="#38BDF8" Margin="0,0,0,5"/>
                                     <ComboBox x:Name="SetMicCombo" Height="29" Margin="0,0,0,6"/>

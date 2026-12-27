@@ -529,7 +529,16 @@ public partial class LaunchWindow : Window
         var p = QuickProviderCombo.SelectedItem as AiProviderProfile;
         if (p is null) return;
         QuickDetectBadge.Text = "Model: Auto";
-        QuickApiStatus.Text = $"Auto-selects best {p.DisplayName} model.";
+        QuickBaseUrlPanel.Visibility = p.EditableBaseUrl ? Visibility.Visible : Visibility.Collapsed;
+        if (p.EditableBaseUrl)
+        {
+            QuickBaseUrlBox.Text = _settings.ProviderBaseUrls.TryGetValue(p.Id, out var u) && !string.IsNullOrWhiteSpace(u)
+                ? u
+                : p.DefaultBaseUrl;
+        }
+        QuickApiStatus.Text = p.EditableBaseUrl
+            ? $"Enter HTTPS Base URL + key for {p.DisplayName}."
+            : $"Auto-selects best {p.DisplayName} model.";
     }
 
     private void QuickApiKeyBox_PasswordChanged(object sender, RoutedEventArgs e)
@@ -558,6 +567,16 @@ public partial class LaunchWindow : Window
             QuickApiStatus.Text = "Please paste your API key first.";
             return;
         }
+        if (profile.EditableBaseUrl)
+        {
+            var baseUrl = QuickBaseUrlBox.Text.Trim();
+            if (!MultiProviderAiClient.IsValidProviderBaseUrl(baseUrl))
+            {
+                QuickApiStatus.Text = "Enter a valid https:// Base URL (or http://localhost).";
+                return;
+            }
+            _settings.ProviderBaseUrls[profile.Id] = baseUrl;
+        }
 
         if (!string.IsNullOrWhiteSpace(key) && !string.IsNullOrEmpty(profile.CredentialTarget))
             _creds.Write(profile.CredentialTarget, key);
@@ -567,8 +586,61 @@ public partial class LaunchWindow : Window
         _settings.ProviderModels[profile.Id] = profile.DefaultModel;
         if (profile.Id == "gemini") _settings.TextModel = profile.DefaultModel;
         QuickApiKeyBox.Clear();
-        QuickApiStatus.Text = $"Saved! Active: {profile.DisplayName} (auto model).";
+        QuickApiStatus.Text = $"Saved! Active: {profile.DisplayName}. Click Test Key to measure speed.";
+        AppLogger.Info("Settings", $"Saved provider={profile.Id} editableUrl={profile.EditableBaseUrl}");
         SettingsUpdated?.Invoke(_settings);
+    }
+
+    private async void QuickTestKey_Click(object sender, RoutedEventArgs e)
+    {
+        var profile = QuickProviderCombo.SelectedItem as AiProviderProfile;
+        if (profile is null) return;
+        var typedKey = QuickApiKeyBox.Password.Trim();
+        var key = !string.IsNullOrEmpty(typedKey)
+            ? typedKey
+            : (!string.IsNullOrEmpty(profile.CredentialTarget) ? _creds.Read(profile.CredentialTarget) : null);
+        if (profile.RequiresKey && string.IsNullOrWhiteSpace(key))
+        {
+            QuickApiStatus.Text = "Paste or save an API key first to test.";
+            return;
+        }
+        var baseUrl = profile.EditableBaseUrl && !string.IsNullOrWhiteSpace(QuickBaseUrlBox.Text)
+            ? QuickBaseUrlBox.Text.Trim()
+            : (_settings.ProviderBaseUrls.TryGetValue(profile.Id, out var savedUrl) ? savedUrl : profile.DefaultBaseUrl);
+
+        QuickTestKeyBtn.IsEnabled = false;
+        QuickApiStatus.Text = $"Testing {profile.DisplayName}...";
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            GeminiTextResult res;
+            if (profile.Kind == AiProviderKind.Gemini)
+            {
+                using var gc = new GeminiClient();
+                res = await gc.TestTextConnectionAsync(key!, _settings.TextModel);
+            }
+            else
+            {
+                using var mc = new MultiProviderAiClient();
+                res = await mc.TestConnectionAsync(profile, key, baseUrl, profile.DefaultModel);
+            }
+            sw.Stop();
+            var msg = res.Ok
+                ? $"OK in {sw.ElapsedMilliseconds} ms ({profile.DisplayName})!"
+                : $"Failed ({sw.ElapsedMilliseconds} ms): {res.Error}";
+            QuickApiStatus.Text = msg;
+            AppLogger.Info("TestKey", $"{profile.Id} ok={res.Ok} ms={sw.ElapsedMilliseconds} err={res.Error}");
+        }
+        catch (Exception ex)
+        {
+            sw.Stop();
+            QuickApiStatus.Text = $"Error: {ex.Message}";
+            AppLogger.Error("TestKey", ex.Message);
+        }
+        finally
+        {
+            QuickTestKeyBtn.IsEnabled = true;
+        }
     }
 
     private void InternalSignOut_Click(object sender, RoutedEventArgs e)
@@ -578,6 +650,16 @@ public partial class LaunchWindow : Window
         InternalAccountText.Text = "Signed out";
         SettingsUpdated?.Invoke(_settings);
         ShowScreen("login");
+    }
+
+    private void OpenLog_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            AppLogger.Info("UI", "User opened diagnostic log.");
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("notepad.exe", $"\"{AppLogger.LogPath}\"") { UseShellExecute = true });
+        }
+        catch { }
     }
 
     private void SaveInternalSettings_Click(object sender, RoutedEventArgs e)

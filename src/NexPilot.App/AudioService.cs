@@ -19,9 +19,18 @@ public sealed class AudioService : IDisposable
     private bool _disposed;
 
     public bool IsCapturing { get; private set; }
+    private DateTimeOffset _playbackActiveUntilUtc = DateTimeOffset.MinValue;
     public bool IsPlayingOutput
     {
-        get { lock (_playLock) return _waveOut?.PlaybackState == PlaybackState.Playing; }
+        get
+        {
+            lock (_playLock)
+            {
+                // BufferedWaveProvider never stops WaveOutEvent on drain — check REAL buffered bytes!
+                return _waveOut?.PlaybackState == PlaybackState.Playing &&
+                       (_playBuffer?.BufferedBytes > 0 || DateTimeOffset.UtcNow < _playbackActiveUntilUtc);
+            }
+        }
     }
     public event Action<float>? MicLevelChanged;
     public event Action<byte[]>? AudioChunkCaptured;
@@ -112,6 +121,9 @@ public sealed class AudioService : IDisposable
                     _waveOut.Init(_playBuffer);
                 }
                 _playBuffer.AddSamples(pcm24kMono, 0, pcm24kMono.Length);
+                // Track exact duration of audio in flight (24kHz * 2 bytes/sample = 48000 B/s)
+                var remainingSec = _playBuffer.BufferedBytes / 48000.0 + 0.08;
+                _playbackActiveUntilUtc = DateTimeOffset.UtcNow.AddSeconds(remainingSec);
                 if (_waveOut.PlaybackState != PlaybackState.Playing)
                     _waveOut.Play();
             }
@@ -128,6 +140,7 @@ public sealed class AudioService : IDisposable
     {
         lock (_playLock)
         {
+            _playbackActiveUntilUtc = DateTimeOffset.MinValue;
             try { _waveOut?.Stop(); } catch { }
             try { _playBuffer?.ClearBuffer(); } catch { }
         }
@@ -351,19 +364,20 @@ public sealed class OfflineSpeechService : IDisposable
         if (_proc is { HasExited: false }) return;
         ResetWorkerLocked();
         var script =
+            "[Console]::InputEncoding = [System.Text.Encoding]::UTF8; " +
             "Add-Type -AssemblyName System.Speech; " +
             "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; " +
             "try { $s.SelectVoiceByHints([System.Speech.Synthesis.VoiceGender]::Female) } catch {}; " +
             "$s.Volume = 100; $s.Rate = 2; " +
             "while ($null -ne ($line = [Console]::In.ReadLine())) { " +
             "if ($line -eq '__STOP__') { $s.SpeakAsyncCancelAll() } " +
-            "elseif ($line.Length -gt 0) { $s.SpeakAsyncCancelAll(); [void]$s.SpeakAsync($line) } }";
+            "elseif ($line.Length -gt 0) { $s.SpeakAsyncCancelAll(); try { [void]$s.SpeakAsync($line) } catch {} } }";
         var psi = new ProcessStartInfo("powershell", $"-NoProfile -WindowStyle Hidden -Command \"{script}\"")
         {
             CreateNoWindow = true,
             UseShellExecute = false,
             RedirectStandardInput = true,
-            StandardInputEncoding = System.Text.Encoding.UTF8
+            StandardInputEncoding = new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false)
         };
         _proc = Process.Start(psi);
     }
