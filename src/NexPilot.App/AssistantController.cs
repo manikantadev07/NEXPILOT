@@ -205,13 +205,14 @@ public sealed class AssistantController : IActionExecutor, IDisposable
     private (string? ApiKey, string? ProxyUrl, string? ProxyToken, bool HasAny) GetGeminiAuth()
     {
         var apiKey = _creds.Read(WindowsCredentialStore.GeminiTarget);
-        if (!string.IsNullOrWhiteSpace(apiKey))
-            return (apiKey, null, null, true);
-        var proxyUrl = _settings.ProxyUrl?.Trim().TrimEnd('/');
-        var proxyToken = _creds.Read(WindowsCredentialStore.ProxyTokenTarget);
-        if (GeminiClient.IsValidProxyUrl(proxyUrl) && !string.IsNullOrWhiteSpace(proxyToken))
-            return (null, proxyUrl, proxyToken, true);
-        return (null, null, null, false);
+        var (proxyUrl, proxyToken) = EmbeddedFirebaseConfig.LoadProxyAuth(_settings, _creds);
+        bool hasProxy = GeminiClient.IsValidProxyUrl(proxyUrl) && !string.IsNullOrWhiteSpace(proxyToken);
+        bool hasDirect = !string.IsNullOrWhiteSpace(apiKey);
+        return (
+            hasDirect ? apiKey : null,
+            hasProxy ? proxyUrl : null,
+            hasProxy ? proxyToken : null,
+            hasDirect || hasProxy);
     }
 
     private async Task<(string? Url, string? AnonKey, string? AccessToken, string? UserId, bool Ready)> GetCentralSessionAsync()
@@ -256,7 +257,12 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             return (false, "Please sign in to your NexPilot account in Settings for live voice.");
 
         if (!string.IsNullOrWhiteSpace(auth.ApiKey))
-            return await _live.ConnectAsync(auth.ApiKey, _settings.LiveModel, () => Dispatcher.CurrentGeneration);
+        {
+            var direct = await _live.ConnectAsync(auth.ApiKey, _settings.LiveModel, () => Dispatcher.CurrentGeneration);
+            if (direct.Ok || string.IsNullOrWhiteSpace(auth.ProxyUrl) || string.IsNullOrWhiteSpace(auth.ProxyToken))
+                return direct;
+            AppLogger.Warn("Voice", $"Direct Live failed ({direct.Error}); falling back to Vercel proxy.");
+        }
         return await _live.ConnectViaProxyAsync(auth.ProxyUrl!, auth.ProxyToken!, _settings.LiveModel, () => Dispatcher.CurrentGeneration);
     }
 
@@ -968,6 +974,22 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         var projectDir = System.IO.Path.Combine(BlenderAutomation.ProjectsRoot, $"{slug}-{DateTime.UtcNow:yyyyMMdd-HHmmss}");
         System.IO.Directory.CreateDirectory(projectDir);
         var previewPath = backgroundRender ? System.IO.Path.Combine(projectDir, "preview.png") : null;
+
+        // 0. Instant Hollywood-grade 3D Cinematic Title + Sacred Golden Arrow preset (<1s, zero API wait!)
+        var safePrompt = prompt;
+        var pLow = safePrompt.ToLowerInvariant();
+        if (pLow.Contains("ramayan") || safePrompt.Contains("రామాయణ") || pLow.Contains("title") || safePrompt.Contains("టైటిల్") || pLow.Contains("arrow") || safePrompt.Contains("బాణం"))
+        {
+            var titleBuilt = BlenderAutomation.BuildProceduralSceneScript(safePrompt, projectDir, exportGlb: true, renderPreviewPath: previewPath);
+            var titleRun = await BlenderAutomation.ExecuteScriptAsync(titleBuilt.Script, backgroundRender ? previewPath : titleBuilt.BlendPath, backgroundRender, ct, projectDir, titleBuilt.GlbPath);
+            if (titleRun.Ok && !backgroundRender)
+            {
+                await Task.Delay(150, ct);
+                _apps.TryFocusExistingWindow("Blender");
+                return new ActionResult(true, AssistantState.Done, "Opened Blender and built your 3D cinematic gold title with animated sacred arrow (.blend and .glb saved).");
+            }
+            return new ActionResult(titleRun.Ok, titleRun.Ok ? AssistantState.Done : AssistantState.Error, titleRun.Message, titleRun.Ok ? null : "blender_failed");
+        }
 
         // 1. Try cloud AI custom script (Direct BYOK Groq/Gemini FIRST for speed, then Central/Proxy; fast fallback to procedural template!)
         string? scriptToRun = null;

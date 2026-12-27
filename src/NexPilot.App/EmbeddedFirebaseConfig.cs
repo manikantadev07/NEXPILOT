@@ -7,35 +7,51 @@ namespace NexPilot.App;
 
 /// <summary>
 /// Reads the gitignored runtime.local.json embedded into NexPilot.exe at publish time so end users
-/// never have to paste a Firebase Web API key manually to use Google / Apple / Email login.
+/// never have to paste a Firebase Web API key or Vercel Proxy token manually to use NexPilot.
 /// </summary>
 internal static class EmbeddedFirebaseConfig
 {
-    public sealed record Config(string ApiKey, string AuthDomain, string ProjectId, string AppId);
+    public sealed record Config(string ApiKey, string AuthDomain, string ProjectId, string AppId, string ProxyUrl = "", string ProxyToken = "");
 
     private static Config? _cached;
 
     public static Config Load(NexPilotSettings settings, ICredentialStore creds)
     {
-        if (_cached is null)
-        {
-            _cached = TryLoadFromEmbeddedResource() ?? TryLoadFromDisk() ?? new Config("", "", "", "");
-        }
+        EnsureLoaded();
 
         var apiKey = !string.IsNullOrWhiteSpace(creds.Read(WindowsCredentialStore.FirebaseApiKeyTarget))
             ? creds.Read(WindowsCredentialStore.FirebaseApiKeyTarget)!.Trim()
-            : _cached.ApiKey;
+            : _cached!.ApiKey;
         var projectId = !string.IsNullOrWhiteSpace(settings.FirebaseProjectId)
             ? settings.FirebaseProjectId.Trim()
-            : (!string.IsNullOrWhiteSpace(_cached.ProjectId) ? _cached.ProjectId : "nexpilotdesktop");
+            : (!string.IsNullOrWhiteSpace(_cached!.ProjectId) ? _cached.ProjectId : "nexpilotdesktop");
         var authDomain = !string.IsNullOrWhiteSpace(settings.FirebaseAuthDomain)
             ? settings.FirebaseAuthDomain.Trim()
-            : (!string.IsNullOrWhiteSpace(_cached.AuthDomain) ? _cached.AuthDomain : $"{projectId}.firebaseapp.com");
+            : (!string.IsNullOrWhiteSpace(_cached!.AuthDomain) ? _cached.AuthDomain : $"{projectId}.firebaseapp.com");
         var appId = !string.IsNullOrWhiteSpace(settings.FirebaseAppId)
             ? settings.FirebaseAppId.Trim()
-            : _cached.AppId;
+            : _cached!.AppId;
+        var proxyUrl = !string.IsNullOrWhiteSpace(settings.ProxyUrl)
+            ? settings.ProxyUrl.Trim().TrimEnd('/')
+            : _cached!.ProxyUrl.TrimEnd('/');
+        var proxyToken = !string.IsNullOrWhiteSpace(creds.Read(WindowsCredentialStore.ProxyTokenTarget))
+            ? creds.Read(WindowsCredentialStore.ProxyTokenTarget)!.Trim()
+            : _cached!.ProxyToken;
 
-        return new Config(apiKey, authDomain, projectId, appId);
+        return new Config(apiKey, authDomain, projectId, appId, proxyUrl, proxyToken);
+    }
+
+    public static (string? ProxyUrl, string? ProxyToken) LoadProxyAuth(NexPilotSettings settings, ICredentialStore creds)
+    {
+        var cfg = Load(settings, creds);
+        var url = string.IsNullOrWhiteSpace(cfg.ProxyUrl) ? null : cfg.ProxyUrl;
+        var tok = string.IsNullOrWhiteSpace(cfg.ProxyToken) ? null : cfg.ProxyToken;
+        return (url, tok);
+    }
+
+    private static void EnsureLoaded()
+    {
+        _cached ??= TryLoadFromEmbeddedResource() ?? TryLoadFromDisk() ?? new Config("", "", "", "");
     }
 
     private static Config? TryLoadFromEmbeddedResource()
@@ -75,7 +91,9 @@ internal static class EmbeddedFirebaseConfig
             r.TryGetProperty("firebaseApiKey", out var k) ? k.GetString()?.Trim() ?? "" : "",
             r.TryGetProperty("firebaseAuthDomain", out var d) ? d.GetString()?.Trim() ?? "" : "",
             r.TryGetProperty("firebaseProjectId", out var p) ? p.GetString()?.Trim() ?? "" : "",
-            r.TryGetProperty("firebaseAppId", out var a) ? a.GetString()?.Trim() ?? "" : ""
+            r.TryGetProperty("firebaseAppId", out var a) ? a.GetString()?.Trim() ?? "" : "",
+            r.TryGetProperty("proxyUrl", out var pu) ? pu.GetString()?.Trim() ?? "" : "",
+            r.TryGetProperty("proxyToken", out var pt) ? pt.GetString()?.Trim() ?? "" : ""
         );
     }
 }

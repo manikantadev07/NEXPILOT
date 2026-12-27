@@ -357,6 +357,13 @@ public partial class LaunchWindow : Window
             SetMicCombo.SelectedIndex = 0;
 
         QuickProviderCombo.SelectedValue = AiProviderCatalog.GetOrDefault(_settings.ActiveAiProvider).Id;
+        var (pUrl, pTok) = EmbeddedFirebaseConfig.LoadProxyAuth(_settings, _creds);
+        ProxyStatusText.Text = !string.IsNullOrWhiteSpace(pUrl) && !string.IsNullOrWhiteSpace(pTok)
+            ? $"Connected: {new Uri(pUrl).Host} (ready)"
+            : "Proxy token missing — paste above.";
+        ProxyStatusText.Foreground = !string.IsNullOrWhiteSpace(pTok)
+            ? new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(74, 222, 128))
+            : new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(251, 191, 36));
         _revealedVaultIds.Clear();
         RenderVaultKeys();
         InternalSettingsStatus.Text = "";
@@ -825,6 +832,58 @@ public partial class LaunchWindow : Window
         finally
         {
             QuickTestKeyBtn.IsEnabled = true;
+        }
+    }
+
+    private void SaveProxyToken_Click(object sender, RoutedEventArgs e)
+    {
+        var tok = ProxyTokenBox.Password.Trim();
+        if (string.IsNullOrWhiteSpace(tok))
+        {
+            ProxyStatusText.Text = "Paste a proxy token first (or keep built-in).";
+            return;
+        }
+        _creds.Write(WindowsCredentialStore.ProxyTokenTarget, tok);
+        ProxyTokenBox.Clear();
+        ProxyStatusText.Text = "Proxy token saved securely! Click Test.";
+        ProxyStatusText.Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(74, 222, 128));
+        AppLogger.Info("Settings", "Updated ProxyToken override.");
+        SettingsUpdated?.Invoke(_settings);
+    }
+
+    private async void TestProxy_Click(object sender, RoutedEventArgs e)
+    {
+        var (pUrl, pTok) = EmbeddedFirebaseConfig.LoadProxyAuth(_settings, _creds);
+        var overrideTok = ProxyTokenBox.Password.Trim();
+        if (!string.IsNullOrEmpty(overrideTok)) pTok = overrideTok;
+        if (string.IsNullOrWhiteSpace(pUrl) || string.IsNullOrWhiteSpace(pTok))
+        {
+            ProxyStatusText.Text = "Proxy URL or token is missing.";
+            return;
+        }
+        TestProxyBtn.IsEnabled = false;
+        ProxyStatusText.Text = "Testing Vercel proxy...";
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            using var gc = new GeminiClient();
+            var res = await gc.GenerateTextViaProxyAsync(pUrl, pTok, "Reply with OK");
+            sw.Stop();
+            ProxyStatusText.Text = res.Ok
+                ? $"Proxy OK in {sw.ElapsedMilliseconds} ms!"
+                : $"Proxy failed ({sw.ElapsedMilliseconds} ms): {res.Error}";
+            ProxyStatusText.Foreground = res.Ok
+                ? new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(74, 222, 128))
+                : new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(252, 165, 165));
+        }
+        catch (Exception ex)
+        {
+            sw.Stop();
+            ProxyStatusText.Text = $"Proxy error: {ex.Message}";
+        }
+        finally
+        {
+            TestProxyBtn.IsEnabled = true;
         }
     }
 

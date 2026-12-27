@@ -327,9 +327,9 @@
 
             <!-- ═══ SCREEN 4: UNIFIED INTERNAL SETTINGS (Opens right inside the app via '•••' or Tray!) ═══ -->
             <Grid x:Name="InternalSettingsScreen" Visibility="Collapsed" Background="#E6070A10" Panel.ZIndex="25">
-                <Border Width="820" MaxHeight="548" HorizontalAlignment="Center" VerticalAlignment="Center"
+                <Border Width="820" MaxHeight="568" HorizontalAlignment="Center" VerticalAlignment="Center"
                         CornerRadius="16" Background="#0D141F" BorderBrush="#243246" BorderThickness="1"
-                        Padding="26,18">
+                        Padding="26,14">
                     <Grid>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
@@ -359,36 +359,51 @@
 
                                 <!-- Left Column: Startup, Controls & Account -->
                                 <StackPanel Grid.Column="0">
-                                    <TextBlock Text="STARTUP &amp; CONTROLS" FontSize="11" FontWeight="Bold" Foreground="#38BDF8" Margin="0,0,0,7"/>
-                                    <CheckBox x:Name="SetStartWithWindows" Content="Start with Windows" Foreground="#E2E8F0" FontSize="12.5" Margin="0,0,0,6"/>
-                                    <CheckBox x:Name="SetShowOnDesktop" Content="Show on desktop" Foreground="#E2E8F0" FontSize="12.5" Margin="0,0,0,6"/>
-                                    <CheckBox x:Name="SetListenOnLaunch" Content="Listen on launch" Foreground="#E2E8F0" FontSize="12.5" Margin="0,0,0,6"/>
-                                    <CheckBox x:Name="SetVisualSharing" Content="Live Screen Vision (SkyDive)" Foreground="#7DD3FC" FontSize="12.5" Margin="0,0,0,6"/>
-                                    <CheckBox x:Name="SetAlwaysShowCursor" Content="Always show live virtual cursor" Foreground="#7DD3FC" FontSize="12.5" Margin="0,0,0,6"/>
-                                    <CheckBox x:Name="SetReducedMotion" Content="Reduce motion" Foreground="#E2E8F0" FontSize="12.5" Margin="0,0,0,8"/>
+                                    <TextBlock Text="STARTUP &amp; CONTROLS" FontSize="11" FontWeight="Bold" Foreground="#38BDF8" Margin="0,0,0,5"/>
+                                    <CheckBox x:Name="SetStartWithWindows" Content="Start with Windows" Foreground="#E2E8F0" FontSize="12" Margin="0,0,0,4"/>
+                                    <CheckBox x:Name="SetShowOnDesktop" Content="Show on desktop" Foreground="#E2E8F0" FontSize="12" Margin="0,0,0,4"/>
+                                    <CheckBox x:Name="SetListenOnLaunch" Content="Listen on launch" Foreground="#E2E8F0" FontSize="12" Margin="0,0,0,4"/>
+                                    <CheckBox x:Name="SetVisualSharing" Content="Live Screen Vision (SkyDive)" Foreground="#7DD3FC" FontSize="12" Margin="0,0,0,4"/>
+                                    <CheckBox x:Name="SetAlwaysShowCursor" Content="Always show live virtual cursor" Foreground="#7DD3FC" FontSize="12" Margin="0,0,0,4"/>
+                                    <CheckBox x:Name="SetReducedMotion" Content="Reduce motion" Foreground="#E2E8F0" FontSize="12" Margin="0,0,0,6"/>
 
-                                    <TextBlock Text="Voice shortcut" FontSize="11" Foreground="#94A3B8" Margin="0,0,0,3"/>
-                                    <TextBox x:Name="SetVoiceShortcutBox" Style="{StaticResource DarkInputBox}" Height="34" Padding="10,0" Margin="0,0,0,7"/>
+                                    <TextBlock Text="Voice shortcut" FontSize="10.5" Foreground="#94A3B8" Margin="0,0,0,2"/>
+                                    <TextBox x:Name="SetVoiceShortcutBox" Style="{StaticResource DarkInputBox}" Height="29" Padding="9,0" FontSize="12" Margin="0,0,0,5"/>
 
-                                    <TextBlock Text="Stop shortcut" FontSize="11" Foreground="#94A3B8" Margin="0,0,0,3"/>
-                                    <TextBox x:Name="SetStopShortcutBox" Style="{StaticResource DarkInputBox}" Height="34" Padding="10,0" Margin="0,0,0,12"/>
+                                    <TextBlock Text="Stop shortcut" FontSize="10.5" Foreground="#94A3B8" Margin="0,0,0,2"/>
+                                    <TextBox x:Name="SetStopShortcutBox" Style="{StaticResource DarkInputBox}" Height="29" Padding="9,0" FontSize="12" Margin="0,0,0,8"/>
 
-                                    <TextBlock Text="BROWSER &amp; GMAIL" FontSize="11" FontWeight="Bold" Foreground="#38BDF8" Margin="0,0,0,6"/>
-                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                    <TextBlock Text="BROWSER &amp; GMAIL" FontSize="10.5" FontWeight="Bold" Foreground="#38BDF8" Margin="0,0,0,4"/>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
                                         <RadioButton x:Name="SetBrowserChrome" Content="Chrome" GroupName="ib" Foreground="#E2E8F0" Margin="0,0,16,0"/>
                                         <RadioButton x:Name="SetBrowserEdge" Content="Edge" GroupName="ib" Foreground="#E2E8F0"/>
                                     </StackPanel>
-                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                                         <RadioButton x:Name="SetGmailVisible" Content="Visible Gmail" GroupName="ig" Foreground="#E2E8F0" Margin="0,0,14,0"/>
                                         <RadioButton x:Name="SetGmailApi" Content="Gmail API" GroupName="ig" Foreground="#E2E8F0"/>
                                     </StackPanel>
 
-                                    <TextBlock Text="ACCOUNT" FontSize="11" FontWeight="Bold" Foreground="#38BDF8" Margin="0,0,0,6"/>
-                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
-                                        <TextBlock x:Name="InternalAccountText" Text="Signed out" FontSize="11.5" Foreground="#CBD5E1" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                                        <Button Content="Sign Out" Padding="10,4" Background="#1E293B" Foreground="#F8FAFC" BorderBrush="#334155" BorderThickness="1" FontSize="11" Cursor="Hand" Click="InternalSignOut_Click" Margin="0,0,8,0"/>
-                                        <Button Content="Open Log" Padding="10,4" Background="#0E1A2A" Foreground="#7DD3FC" BorderBrush="#2D405C" BorderThickness="1" FontSize="11" Cursor="Hand" Click="OpenLog_Click"/>
+                                    <TextBlock Text="ACCOUNT" FontSize="10.5" FontWeight="Bold" Foreground="#38BDF8" Margin="0,0,0,4"/>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                        <TextBlock x:Name="InternalAccountText" Text="Signed out" FontSize="11" Foreground="#CBD5E1" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                        <Button Content="Sign Out" Padding="9,3" Background="#1E293B" Foreground="#F8FAFC" BorderBrush="#334155" BorderThickness="1" FontSize="10.5" Cursor="Hand" Click="InternalSignOut_Click" Margin="0,0,7,0"/>
+                                        <Button Content="Open Log" Padding="9,3" Background="#0E1A2A" Foreground="#7DD3FC" BorderBrush="#2D405C" BorderThickness="1" FontSize="10.5" Cursor="Hand" Click="OpenLog_Click"/>
                                     </StackPanel>
+
+                                    <TextBlock Text="CLOUD PROXY (9 FREE AI)" FontSize="10.5" FontWeight="Bold" Foreground="#38BDF8" Margin="0,0,0,3"/>
+                                    <Grid Margin="0,0,0,3">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="6"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="5"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <PasswordBox Grid.Column="0" x:Name="ProxyTokenBox" Style="{StaticResource DarkPasswordBox}" Height="28" Padding="9,0" ToolTip="Optional override — built-in token already active"/>
+                                        <Button Grid.Column="2" Content="Save" Height="28" Padding="10,2" Background="#1E293B" Foreground="#F8FAFC" BorderBrush="#334155" BorderThickness="1" FontSize="10.5" Cursor="Hand" Click="SaveProxyToken_Click"/>
+                                        <Button Grid.Column="4" x:Name="TestProxyBtn" Content="Test" Height="28" Padding="10,2" Background="#0E1A2A" Foreground="#7DD3FC" BorderBrush="#2D405C" BorderThickness="1" FontSize="10.5" Cursor="Hand" Click="TestProxy_Click"/>
+                                    </Grid>
+                                    <TextBlock x:Name="ProxyStatusText" Text="Built-in proxy active" FontSize="10" Foreground="#4ADE80" TextWrapping="Wrap"/>
                                 </StackPanel>
 
                                 <!-- Right Column: Multi-Key Custom API Vault (AI Studio Secrets style), Mic & Address Book -->

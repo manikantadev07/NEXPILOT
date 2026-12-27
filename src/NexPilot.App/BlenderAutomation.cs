@@ -133,6 +133,7 @@ public static class BlenderAutomation
         var glbPath = Path.Combine(projectDir, $"{slug}.glb");
 
         string kind =
+            p.Contains("ramayan") || p.Contains("రామాయణ") || p.Contains("title") || p.Contains("టైటిల్") || p.Contains("logo") || p.Contains("లోగో") || p.Contains("arrow") || p.Contains("బాణం") || p.Contains("bow") || p.Contains("ధనుస్") ? "cinematic_title" :
             p.Contains("car") || p.Contains("vehicle") || p.Contains("కారు") || p.Contains("కార్") ? "car" :
             p.Contains("house") || p.Contains("home") || p.Contains("villa") || p.Contains("ఇల్లు") ? "house" :
             p.Contains("city") || p.Contains("building") || p.Contains("tower") || p.Contains("నగరం") ? "city" :
@@ -172,11 +173,12 @@ public static class BlenderAutomation
                     obj.data.materials.append(mat)
 
             def add_box(name, loc, scale, mat, bevel=0.0):
-                bpy.ops.mesh.primitive_cube_add(location=loc)
+                bpy.ops.mesh.primitive_cube_add(location=(0.0, 0.0, 0.0))
                 obj = bpy.context.active_object
                 obj.name = name
                 obj.scale = scale
-                bpy.ops.object.transform_apply(scale=True)
+                bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+                obj.location = loc
                 if bevel > 0.0:
                     mod = obj.modifiers.new(name="Bevel", type='BEVEL')
                     mod.width = bevel
@@ -243,6 +245,137 @@ public static class BlenderAutomation
 
         switch (kind)
         {
+            case "cinematic_title":
+                var displayTitle = ExtractCinematicTitle(prompt ?? "");
+                sb.AppendLine($"TITLE_TEXT = \"{EscapePythonRaw(displayTitle)}\"");
+                sb.AppendLine("""
+                    scene = bpy.context.scene
+                    scene.frame_start = 1
+                    scene.frame_end = 144
+                    scene.render.fps = 24
+                    for eng in ('BLENDER_EEVEE', 'BLENDER_EEVEE_NEXT'):
+                        try:
+                            scene.render.engine = eng
+                            break
+                        except Exception:
+                            pass
+
+                    # Deep midnight-navy cinematic studio world (#020713)
+                    if scene.world is None:
+                        scene.world = bpy.data.worlds.new("EpicWorld")
+                    scene.world.use_nodes = True
+                    bg = scene.world.node_tree.nodes.get("Background")
+                    if bg:
+                        bg.inputs[0].default_value = (0.002, 0.006, 0.022, 1.0)
+                        bg.inputs[1].default_value = 0.7
+
+                    gold_face = make_mat("ChampagneGold", (0.94, 0.78, 0.48, 1.0), metallic=0.92, roughness=0.22)
+                    gold_shaft = make_mat("ArrowGold", (0.96, 0.80, 0.44, 1.0), metallic=0.88, roughness=0.30)
+                    gold_edge = make_mat("AntiqueBronze", (0.76, 0.54, 0.24, 1.0), metallic=0.92, roughness=0.28)
+                    gold_glow = make_mat("ArrowTipGlow", (1.0, 0.84, 0.44, 1.0), metallic=0.80, roughness=0.18, emission=(1.0, 0.74, 0.25, 1.0))
+
+                    # Bold double-beveled 3D extruded Title Text
+                    bpy.ops.object.text_add(location=(0.0, 0.0, 0.30), rotation=(math.pi / 2.0, 0.0, 0.0))
+                    txt_obj = bpy.context.active_object
+                    txt_obj.name = "HeroTitle"
+                    txt_obj.data.body = TITLE_TEXT
+                    txt_obj.data.align_x = 'CENTER'
+                    txt_obj.data.align_y = 'CENTER'
+                    txt_obj.data.size = 1.65 if len(TITLE_TEXT) <= 10 else 1.25
+                    txt_obj.data.space_character = 1.08
+                    txt_obj.data.extrude = 0.20
+                    txt_obj.data.bevel_depth = 0.032
+                    txt_obj.data.bevel_resolution = 4
+                    assign(txt_obj, gold_face)
+
+                    # Measure width so underline & sacred arrow match text proportionally
+                    bpy.context.view_layer.update()
+                    title_w = max(6.4, txt_obj.dimensions.x * 1.06)
+
+                    # Symmetrical beveled gold rule / underline bar
+                    add_box("GoldUnderline", (0.0, 0.0, -0.68), (title_w * 0.49, 0.065, 0.038), gold_edge, bevel=0.012)
+
+                    # Ornate 3D Sacred Golden Arrow (animated slide-in beneath title!)
+                    arrow_root = bpy.data.objects.new("SacredArrow", None)
+                    scene.collection.objects.link(arrow_root)
+                    arrow_root.location = (-title_w * 1.45, -0.05, -1.24)
+                    arrow_len = title_w * 0.68
+
+                    shaft = add_cyl("ArrowShaft", (0.0, 0.0, 0.0), 0.044, arrow_len, gold_shaft, rot=(0.0, math.pi / 2.0, 0.0), verts=24)
+                    shaft.parent = arrow_root
+
+                    head = add_cone("ArrowHead", (arrow_len * 0.5 + 0.40, 0.0, 0.0), 0.22, 0.01, 0.88, gold_glow, verts=4)
+                    head.rotation_euler = (0.0, math.pi / 2.0, 0.0)
+                    head.scale = (1.0, 0.40, 1.0)
+                    head.parent = arrow_root
+
+                    collar = add_cyl("ArrowCollar", (arrow_len * 0.48, 0.0, 0.0), 0.088, 0.14, gold_edge, rot=(0.0, math.pi / 2.0, 0.0), verts=16)
+                    collar.parent = arrow_root
+
+                    tail_ring = add_cyl("ArrowTailRing", (-arrow_len * 0.48, 0.0, 0.0), 0.072, 0.12, gold_edge, rot=(0.0, math.pi / 2.0, 0.0), verts=16)
+                    tail_ring.parent = arrow_root
+
+                    # Sleek twin feather fletching vanes attached cleanly right onto the tail shaft!
+                    for side in (-1, 1):
+                        fletch = add_box(f"ArrowFletch_{side}", (-arrow_len * 0.40, 0.0, side * 0.135), (0.48, 0.016, 0.085), gold_edge, bevel=0.006)
+                        fletch.rotation_euler = (0.0, side * 0.26, 0.0)
+                        fletch.parent = arrow_root
+
+                    # Animate arrow flying smoothly into center beneath the title (frames 1 -> 55)
+                    arrow_root.keyframe_insert(data_path="location", frame=1)
+                    arrow_root.location = (0.0, -0.05, -1.24)
+                    arrow_root.keyframe_insert(data_path="location", frame=55)
+                    arrow_root.location = (0.08, -0.05, -1.24)
+                    arrow_root.keyframe_insert(data_path="location", frame=144)
+
+                    # Subtle tiny gold dust motes
+                    ember_mat = make_mat("GoldDust", (1.0, 0.72, 0.28, 1.0), emission=(1.0, 0.68, 0.20, 1.0))
+                    ember_positions = [(-4.2, 0.8, 1.35), (-2.6, 1.0, 1.65), (2.9, 0.9, 1.52), (4.6, 0.7, 0.95), (-4.7, 0.6, -1.65), (3.9, 0.8, -1.78), (0.6, 1.0, 1.80), (-0.9, 1.1, -1.88)]
+                    for idx, ep in enumerate(ember_positions):
+                        add_sphere(f"GoldEmber_{idx}", ep, 0.022, ember_mat, segs=10)
+
+                    # Cinematic 3-point + arrow reflector + cool rim studio lighting
+                    bpy.ops.object.light_add(type='AREA', location=(-4.6, -8.8, 3.8), rotation=(1.22, 0.0, -0.45))
+                    key = bpy.context.active_object
+                    key.data.energy = 820.0
+                    key.data.color = (1.0, 0.88, 0.68)
+                    key.data.size = 6.5
+
+                    bpy.ops.object.light_add(type='AREA', location=(5.6, -7.2, 2.2), rotation=(1.35, 0.0, 0.58))
+                    fill = bpy.context.active_object
+                    fill.data.energy = 420.0
+                    fill.data.color = (0.98, 0.82, 0.58)
+                    fill.data.size = 5.5
+
+                    bpy.ops.object.light_add(type='AREA', location=(0.0, -7.6, -1.35), rotation=(1.55, 0.0, 0.0))
+                    arrow_light = bpy.context.active_object
+                    arrow_light.data.energy = 520.0
+                    arrow_light.data.color = (1.0, 0.86, 0.56)
+                    arrow_light.data.size = 8.0
+
+                    bpy.ops.object.light_add(type='AREA', location=(0.0, 4.4, 4.0), rotation=(-1.18, 0.0, 0.0))
+                    rim = bpy.context.active_object
+                    rim.data.energy = 320.0
+                    rim.data.color = (0.45, 0.72, 1.0)
+                    rim.data.size = 8.0
+
+                    # Wide royal cinema framing with generous dark margins around title & arrow
+                    import mathutils
+                    cam_dist = max(16.2, title_w * 1.92)
+                    bpy.ops.object.camera_add(location=(0.0, -cam_dist * 1.12, -0.22))
+                    cam = bpy.context.active_object
+                    cam.data.lens = 50.0
+                    direction = (0.0, 0.0, -0.28)
+                    cam.rotation_euler = mathutils.Vector((direction[0] - cam.location.x, direction[1] - cam.location.y, direction[2] - cam.location.z)).to_track_quat('-Z', 'Y').to_euler()
+                    scene.camera = cam
+                    cam.keyframe_insert(data_path="location", frame=1)
+                    cam.location = (0.0, -cam_dist * 0.96, -0.22)
+                    cam.keyframe_insert(data_path="location", frame=144)
+
+                    scene.frame_set(80)
+                    """);
+                break;
+
             case "car":
                 sb.AppendLine("""
                     road = add_box("Road", (0, 0, -0.05), (14, 5, 0.05), make_mat("RoadMat", (0.12, 0.13, 0.15, 1), roughness=0.85))
@@ -567,6 +700,21 @@ public static class BlenderAutomation
         {
             return (false, $"Software install failed: {ex.Message}");
         }
+    }
+
+    public static string ExtractCinematicTitle(string prompt)
+    {
+        var raw = (prompt ?? "").Trim();
+        var lower = raw.ToLowerInvariant();
+        if (lower.Contains("ramayan") || raw.Contains("రామాయణ"))
+            return "RAMAYANA";
+        var m = Regex.Match(raw, "[\"“”']([^\"“”']{2,22})[\"“”']");
+        if (m.Success) return m.Groups[1].Value.Trim().ToUpperInvariant();
+        var cleaned = Regex.Replace(lower, @"\b(create|make|build|design|render|generate|blender|in|with|using|a|an|the|3d|cinematic|epic|gold|golden|title|logo|video|intro|animation|and|arrow|bow|model|scene)\b", " ");
+        cleaned = Regex.Replace(cleaned, @"[^a-z0-9\s]", " ");
+        cleaned = Regex.Replace(cleaned, @"\s+", " ").Trim().ToUpperInvariant();
+        if (cleaned.Length is >= 2 and <= 18) return cleaned;
+        return "NEXPILOT";
     }
 
     private static string EscapePythonRaw(string path) => path.Replace("\"", "\\\"").TrimEnd('\\');
