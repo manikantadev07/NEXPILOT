@@ -20,13 +20,38 @@
                  HorizontalAlignment="Left" VerticalAlignment="Top">
             <Ellipse.RenderTransform><ScaleTransform x:Name="RippleScale" ScaleX="0.4" ScaleY="0.4"/></Ellipse.RenderTransform>
         </Ellipse>
-        <!-- Small blue angled pointer + soft glow (03-Typing.png) -->
-        <Canvas x:Name="PointerCue" Width="40" Height="40" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Top">
-            <Ellipse Width="28" Height="28" Canvas.Left="0" Canvas.Top="0" Fill="#4438BDF8">
-                <Ellipse.Effect><BlurEffect Radius="10"/></Ellipse.Effect>
+        <!-- Original NexPilot "Prism Dart" Virtual AI Cursor (unique dual-faceted chevron, zero SkyDive copy!) -->
+        <Canvas x:Name="PointerCue" Width="48" Height="48" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Top">
+            <!-- Soft dual-tone cyan-to-indigo halo -->
+            <Ellipse Width="34" Height="34" Canvas.Left="-4" Canvas.Top="-4" Fill="#3338BDF8">
+                <Ellipse.Effect><BlurEffect Radius="11"/></Ellipse.Effect>
             </Ellipse>
-            <Path Data="M2,2 L9,20 L12,13 L19,10 Z" Fill="#0A66FF" Stroke="#FFFFFF" StrokeThickness="1.3"
-                  StrokeLineJoin="Round" Canvas.Left="6" Canvas.Top="6"/>
+            <!-- Subtle luminous tip ring marking exact click hotspot -->
+            <Ellipse Width="10" Height="10" Canvas.Left="4" Canvas.Top="4"
+                     Stroke="#B4E4FF" StrokeThickness="1.3" Fill="#4438BDF8"/>
+            <!-- Outer stealth bevel facet (deep sapphire-indigo) -->
+            <Path Data="M8,8 L34,19 L21,23 L17,36 Z" Stroke="#E0F2FE" StrokeThickness="1.25" StrokeLineJoin="Round">
+                <Path.Fill>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                        <GradientStop Color="#0EA5E9" Offset="0.0"/>
+                        <GradientStop Color="#1D4ED8" Offset="0.55"/>
+                        <GradientStop Color="#0F172A" Offset="1.0"/>
+                    </LinearGradientBrush>
+                </Path.Fill>
+                <Path.Effect>
+                    <DropShadowEffect Color="#0284C7" BlurRadius="8" ShadowDepth="1" Opacity="0.65"/>
+                </Path.Effect>
+            </Path>
+            <!-- Inner lit crystal facet (creates crisp 3D folded-prism look) -->
+            <Path Data="M8,8 L34,19 L21,23 Z">
+                <Path.Fill>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,0.8">
+                        <GradientStop Color="#E0F2FE" Offset="0.0"/>
+                        <GradientStop Color="#38BDF8" Offset="0.65"/>
+                        <GradientStop Color="#0284C7" Offset="1.0"/>
+                    </LinearGradientBrush>
+                </Path.Fill>
+            </Path>
         </Canvas>
         <!-- SkyDive-style floating guide callout badge next to target highlight -->
         <Border x:Name="GuideBadge" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Bottom"

@@ -345,6 +345,12 @@ public partial class App : System.Windows.Application
         ov.UpdateLayout();
         SaveWin(ov, "04-Overlay-Compact.png", false);
         ov.Close();
+
+        var cue = new CueWindow();
+        cue.ShowPointerPreviewForTest();
+        cue.UpdateLayout();
+        SaveWin(cue, "07-Virtual-Cursor.png", false);
+        cue.Close();
     }
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)

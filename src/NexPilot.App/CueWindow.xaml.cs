@@ -58,17 +58,34 @@ public partial class CueWindow : Window
         Dispatcher.BeginInvoke(() =>
         {
             var r = ToDips(new Rect(physicalX, physicalY, 1, 1));
-            Width = 44;
-            Height = 44;
-            Left = Math.Max(0, r.Left - 6);
-            Top = Math.Max(0, r.Top - 6);
+            Width = 56;
+            Height = 56;
+            Left = Math.Max(0, r.Left - 8);
+            Top = Math.Max(0, r.Top - 8);
             TargetOutline.Visibility = Visibility.Collapsed;
             Ripple.Visibility = Visibility.Collapsed;
+            GuideBadge.Visibility = Visibility.Collapsed;
             PointerCue.Visibility = Visibility.Visible;
             if (!IsVisible) Show();
-            _hideTimer.Interval = TimeSpan.FromMilliseconds(800);
+            _hideTimer.Interval = TimeSpan.FromMilliseconds(850);
             _hideTimer.Stop();
             _hideTimer.Start();
+        });
+    }
+
+    public void ShowPointerPreviewForTest()
+    {
+        Dispatcher.Invoke(() =>
+        {
+            Width = 140;
+            Height = 90;
+            TargetOutline.Visibility = Visibility.Collapsed;
+            Ripple.Visibility = Visibility.Collapsed;
+            PointerCue.Margin = new Thickness(44, 18, 0, 0);
+            PointerCue.Visibility = Visibility.Visible;
+            GuideText.Text = "NexPilot Prism Cursor";
+            GuideBadge.Visibility = Visibility.Visible;
+            Show();
         });
     }
 
