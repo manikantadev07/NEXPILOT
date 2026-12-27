@@ -2,7 +2,7 @@
 // Emits `data: {"delta":"..."}\n\n` chunks immediately as Groq/Gemini/OpenAI-compatible providers stream.
 // Zero user API keys required; silent failover before first token only. Never exposes provider/key info.
 
-import { markProviderCooldown, parseRetryAfterMs, selectRoutes, shouldRetryWithoutThinking } from "./_lib/providers.js";
+import { callSingleProvider, markProviderCooldown, parseRetryAfterMs, selectRoutes, shouldRetryWithoutThinking } from "./_lib/providers.js";
 import { redactSensitiveInput, verifyProxyRequest } from "./_lib/security.js";
 
 const SYSTEM_PROMPT = "Reply in 1-2 short natural spoken sentences in the user's single language (Telugu, English, Hindi, Tamil, Kannada, Malayalam, etc.). No filler.";
@@ -117,7 +117,7 @@ export async function POST(request) {
   }
 
   const safePrompt = redactSensitiveInput(prompt);
-  const routes = selectRoutes({ fastMode: true }).filter((p) => p.kind === "openai_compat" || p.kind === "gemini");
+  const routes = selectRoutes({ fastMode: true });
   if (routes.length === 0) {
     return new Response(JSON.stringify({ ok: false, error: "Cloud AI is temporarily busy." }), {
       status: 503,
@@ -132,6 +132,31 @@ export async function POST(request) {
       let emittedAny = false;
 
       for (const provider of routes.slice(0, Math.min(routes.length, MAX_STREAM_ATTEMPTS))) {
+        if (provider.kind !== "openai_compat" && provider.kind !== "gemini") {
+          try {
+            const res = await callSingleProvider(provider, {
+              systemPrompt: SYSTEM_PROMPT,
+              userPrompt: safePrompt,
+              maxTokens: 280,
+              fastMode: true,
+              timeoutMs: FIRST_BYTE_TIMEOUT_MS
+            });
+            if (res.ok && res.text) {
+              sendEvent(JSON.stringify({ delta: res.text }));
+              sendEvent("[DONE]");
+              controller.close();
+              return;
+            }
+            if (res.retryMs > 0) {
+              markProviderCooldown(provider.id, res.retryMs);
+            }
+            console.warn(`nexpilot-proxy: stream failover provider=${provider.id} status=${res.status} cooldownMs=${res.retryMs}`);
+          } catch {
+            markProviderCooldown(provider.id, 15_000);
+          }
+          continue;
+        }
+
         const ac = new AbortController();
         const timer = setTimeout(() => ac.abort(), FIRST_BYTE_TIMEOUT_MS);
         try {
@@ -180,6 +205,8 @@ export async function POST(request) {
             controller.close();
             return;
           }
+          markProviderCooldown(provider.id, 15_000);
+          console.warn(`nexpilot-proxy: stream timeout/error provider=${provider.id} cooldownMs=15000`);
         }
       }
 

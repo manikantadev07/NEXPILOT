@@ -268,7 +268,7 @@ export function shouldRetryWithoutThinking(status, errorText) {
   return /thinking|thinkingConfig|thinkingBudget|unknown name/i.test(errorText);
 }
 
-async function callSingleProvider(provider, { systemPrompt, userPrompt, jsonMode = false, responseSchema = null, imageBase64 = "", maxTokens = 512, enableGoogleSearch = false, fastMode = false, timeoutMs = 0 }) {
+export async function callSingleProvider(provider, { systemPrompt, userPrompt, jsonMode = false, responseSchema = null, imageBase64 = "", maxTokens = 512, enableGoogleSearch = false, fastMode = false, timeoutMs = 0 }) {
   const secret = process.env[provider.secretEnv].trim();
   const model = (process.env[provider.modelEnv] || provider.defaultModel).trim();
   const effectiveTimeoutMs = timeoutMs > 0 ? timeoutMs : (fastMode ? FAST_PROVIDER_TIMEOUT_MS : DEFAULT_PROVIDER_TIMEOUT_MS);
