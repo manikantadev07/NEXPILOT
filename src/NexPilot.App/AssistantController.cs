@@ -134,7 +134,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         _audio.StopCapture();
         _audio.StopPlayback();
         _speech.Stop();
-        _cue.HideAll();
+        _cue.HideAndDisablePersistent();
         _ = _live.DisposeAsync();
         Dispatcher.StopAll(reason);
     }
@@ -276,6 +276,47 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         return (profile, key, baseUrl, model, ready);
     }
 
+    private List<(AiProviderProfile Profile, string? ApiKey, string BaseUrl, string Model, string Label)> GetDirectByokCandidates(bool needsVision = false)
+    {
+        var list = new List<(AiProviderProfile Profile, string? ApiKey, string BaseUrl, string Model, string Label)>();
+        if (_settings.CentralManagedMode) return list;
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        void TryAdd(AiProviderProfile profile, string? key, string? baseUrl, string? model, string label)
+        {
+            if (needsVision && !profile.SupportsVision) return;
+            if (profile.RequiresKey && string.IsNullOrWhiteSpace(key)) return;
+            var dedupe = $"{profile.Id}|{(key ?? "").Trim()}";
+            if (!seen.Add(dedupe)) return;
+            var effUrl = string.IsNullOrWhiteSpace(baseUrl) ? profile.DefaultBaseUrl : baseUrl.Trim();
+            var effModel = string.IsNullOrWhiteSpace(model)
+                ? (profile.Id == "gemini" ? _settings.TextModel : profile.DefaultModel)
+                : model.Trim();
+            list.Add((profile, key?.Trim(), effUrl, effModel, label));
+        }
+
+        // 1. User's multi-key Custom API Vault entries in exact sequential order!
+        foreach (var entry in _settings.CustomApiKeys)
+        {
+            var prof = AiProviderCatalog.Find(entry.ProviderId);
+            if (prof is null) continue;
+            var secret = _creds.Read(entry.CredentialTarget);
+            var label = string.IsNullOrWhiteSpace(entry.Label) ? prof.Id : $"{prof.Id}:{entry.Label}";
+            TryAdd(prof, secret, entry.BaseUrl, entry.Model, label);
+        }
+
+        // 2. Legacy single-slot active provider / Gemini key (deduped)
+        var active = GetActiveTextAiAuth();
+        if (active.Ready)
+            TryAdd(active.Profile, active.ApiKey, active.BaseUrl, active.Model, active.Profile.Id);
+
+        var gemKey = _creds.Read(WindowsCredentialStore.GeminiTarget);
+        if (!string.IsNullOrWhiteSpace(gemKey))
+            TryAdd(AiProviderCatalog.GetOrDefault("gemini"), gemKey, null, _settings.TextModel, "gemini-direct");
+
+        return list;
+    }
+
     private async Task<VisionTargetResult> FindTargetWithAuthAsync(byte[] jpegBytes, string description, CancellationToken ct)
     {
         var cs = await GetCentralSessionAsync();
@@ -287,16 +328,21 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         if (_settings.CentralManagedMode)
             return new VisionTargetResult(false, false, 0, 0, "", false, "Please sign in to your NexPilot account in Settings to use screen vision.");
 
-        var active = GetActiveTextAiAuth();
-        if (active.Profile.Kind != AiProviderKind.Gemini && active.Profile.SupportsVision && active.Ready)
-            return await _multiAi.FindScreenTargetAsync(active.Profile, active.ApiKey, active.BaseUrl, active.Model, jpegBytes, description, ct);
+        foreach (var cand in GetDirectByokCandidates(needsVision: true))
+        {
+            var vRes = cand.Profile.Kind == AiProviderKind.Gemini
+                ? await _gemini.FindScreenTargetAsync(cand.ApiKey!, cand.Model, jpegBytes, description, ct)
+                : await _multiAi.FindScreenTargetAsync(cand.Profile, cand.ApiKey, cand.BaseUrl, cand.Model, jpegBytes, description, ct);
+            if (vRes.Ok) return vRes;
+            AppLogger.Warn("Vision", $"Vault failover from {cand.Label}: {vRes.Error}");
+        }
 
         var auth = GetGeminiAuth();
         if (!auth.HasAny)
             return new VisionTargetResult(false, false, 0, 0, "", false, "Sign in to NexPilot in Settings to use screen vision.");
-        if (!string.IsNullOrWhiteSpace(auth.ApiKey))
-            return await _gemini.FindScreenTargetAsync(auth.ApiKey, _settings.TextModel, jpegBytes, description, ct);
-        return await _gemini.FindScreenTargetViaProxyAsync(auth.ProxyUrl!, auth.ProxyToken!, jpegBytes, description, ct);
+        if (!string.IsNullOrWhiteSpace(auth.ProxyUrl) && !string.IsNullOrWhiteSpace(auth.ProxyToken))
+            return await _gemini.FindScreenTargetViaProxyAsync(auth.ProxyUrl!, auth.ProxyToken!, jpegBytes, description, ct);
+        return new VisionTargetResult(false, false, 0, 0, "", false, "Screen vision failed across configured providers.");
     }
 
     public async Task ToggleVoiceAsync()
@@ -357,6 +403,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
 
         // Never show Listening before capture AND Live session both succeed!
         AppLogger.Info("Voice", "Live connected and listening.");
+        _cue.SetPersistentMode(_settings.AlwaysShowVirtualCursor);
         StartLiveScreenStream();
         _overlay.SetState(AssistantState.Listening, "Listening");
     }
@@ -590,11 +637,10 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             return;
         }
 
-        // 3. Fallback BYOK / Proxy (only when CentralManagedMode is disabled by admin)
-        var active = GetActiveTextAiAuth();
+        // 3. Fallback BYOK Vault (sequential one-after-another!) -> Proxy (9 free providers sequentially!)
+        var byokList = GetDirectByokCandidates(needsVision: false);
         var gemAuth = GetGeminiAuth();
-        bool useMulti = active.Profile.Kind != AiProviderKind.Gemini && active.Ready;
-        if (!useMulti && !gemAuth.HasAny)
+        if (byokList.Count == 0 && !gemAuth.HasAny)
         {
             if (!isEmailRequest)
             {
@@ -611,11 +657,17 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         _overlay.SetState(AssistantState.Thinking, "Thinking");
         if (isEmailRequest)
         {
-            var draft = useMulti
-                ? await _multiAi.DraftEmailAsync(active.Profile, active.ApiKey, active.BaseUrl, active.Model, text, _settings.AddressBook)
-                : !string.IsNullOrWhiteSpace(gemAuth.ApiKey)
-                    ? await _gemini.DraftEmailAsync(gemAuth.ApiKey, _settings.TextModel, text, _settings.AddressBook)
-                    : await _gemini.DraftEmailViaProxyAsync(gemAuth.ProxyUrl!, gemAuth.ProxyToken!, text, _settings.AddressBook);
+            (bool Ok, string To, string Subject, string Body, string? Error) draft = (false, "", "", "", "Failed to draft email.");
+            foreach (var cand in byokList)
+            {
+                draft = cand.Profile.Kind == AiProviderKind.Gemini
+                    ? await _gemini.DraftEmailAsync(cand.ApiKey!, cand.Model, text, _settings.AddressBook)
+                    : await _multiAi.DraftEmailAsync(cand.Profile, cand.ApiKey, cand.BaseUrl, cand.Model, text, _settings.AddressBook);
+                if (draft.Ok) break;
+                AppLogger.Warn("DraftAI", $"Vault failover from {cand.Label}: {draft.Error}");
+            }
+            if (!draft.Ok && !string.IsNullOrWhiteSpace(gemAuth.ProxyUrl) && !string.IsNullOrWhiteSpace(gemAuth.ProxyToken))
+                draft = await _gemini.DraftEmailViaProxyAsync(gemAuth.ProxyUrl!, gemAuth.ProxyToken!, text, _settings.AddressBook);
             if (!draft.Ok)
             {
                 _overlay.SetState(AssistantState.Error, draft.Error ?? "Failed to draft email.");
@@ -639,15 +691,31 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             _overlay.ShowStreamingReply(streamed.ToString(), isFinal: false);
         }
 
-        var reply = useMulti
-            ? await _multiAi.StreamTextAsync(active.Profile, active.ApiKey, active.BaseUrl, active.Model, text, OnStreamDelta, "Be brief and helpful. Respond in the user's single language (Telugu or English) in plain spoken sentences.")
-            : !string.IsNullOrWhiteSpace(gemAuth.ApiKey)
-                ? await _gemini.StreamTextAsync(gemAuth.ApiKey, _settings.TextModel, text, OnStreamDelta, "Be brief and helpful. Respond in the user's single language (Telugu or English) in plain spoken sentences.")
-                : await _gemini.StreamTextViaProxyAsync(gemAuth.ProxyUrl!, gemAuth.ProxyToken!, text, OnStreamDelta);
+        GeminiTextResult reply = new(false, "", "AI request failed.");
+        string winnerLabel = "proxy";
+        foreach (var cand in byokList)
+        {
+            streamed.Clear();
+            reply = cand.Profile.Kind == AiProviderKind.Gemini
+                ? await _gemini.StreamTextAsync(cand.ApiKey!, cand.Model, text, OnStreamDelta, "Be brief and helpful. Respond in the user's single language (Telugu or English) in plain spoken sentences.")
+                : await _multiAi.StreamTextAsync(cand.Profile, cand.ApiKey, cand.BaseUrl, cand.Model, text, OnStreamDelta, "Be brief and helpful. Respond in the user's single language (Telugu or English) in plain spoken sentences.");
+            if (reply.Ok)
+            {
+                winnerLabel = cand.Label;
+                break;
+            }
+            AppLogger.Warn("TextAI", $"Vault failover from {cand.Label}: {reply.Error}");
+            if (streamed.Length > 0) break; // Never splice half-sentences from two providers!
+        }
+        if (!reply.Ok && streamed.Length == 0 && !string.IsNullOrWhiteSpace(gemAuth.ProxyUrl) && !string.IsNullOrWhiteSpace(gemAuth.ProxyToken))
+        {
+            reply = await _gemini.StreamTextViaProxyAsync(gemAuth.ProxyUrl!, gemAuth.ProxyToken!, text, OnStreamDelta);
+            winnerLabel = "proxy";
+        }
         if (reply.Ok)
         {
             var answer = reply.Text.Trim();
-            AppLogger.Info("TextAI", $"provider={(useMulti ? active.Profile.Id : (!string.IsNullOrWhiteSpace(gemAuth.ApiKey) ? "gemini-direct" : "proxy"))} len={answer.Length}");
+            AppLogger.Info("TextAI", $"provider={winnerLabel} len={answer.Length}");
             _overlay.ShowStreamingReply(answer, isFinal: true);
             _overlay.SetState(AssistantState.Done, answer);
             _speech.Speak(answer);
@@ -774,22 +842,39 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             ok ? $"Focused {titleOrProcess}." : $"Window '{titleOrProcess}' not found."));
     }
 
-    public Task<ActionResult> ExecuteWindowActionAsync(string action, string? targetWindow, CancellationToken ct)
+    public async Task<ActionResult> ExecuteWindowActionAsync(string action, string? targetWindow, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         if (action == "list")
         {
             var wins = Win32Interop.ListVisibleWindowTitles(10);
-            return Task.FromResult(new ActionResult(true, AssistantState.Done,
-                wins.Count == 0 ? "No visible windows found." : "Open windows: " + string.Join(", ", wins)));
+            return new ActionResult(true, AssistantState.Done,
+                wins.Count == 0 ? "No visible windows found." : "Open windows: " + string.Join(", ", wins));
         }
         IntPtr hwnd = string.IsNullOrWhiteSpace(targetWindow)
             ? Win32Interop.GetForegroundWindow()
             : Win32Interop.FindVisibleWindowByTitleOrProcess(CommandParser.NormalizeAppAlias(targetWindow));
         if (hwnd == IntPtr.Zero)
-            return Task.FromResult(new ActionResult(false, AssistantState.Error, $"Window '{targetWindow ?? "active"}' not found."));
+            return new ActionResult(false, AssistantState.Error, $"Window '{targetWindow ?? "active"}' not found.");
 
         var title = Win32Interop.GetWindowTitle(hwnd);
+        var verb = action switch { "minimize" => "Minimized", "maximize" => "Maximized", "restore" => "Restored", "close" => "Closed", _ => action };
+
+        // Realistic virtual cursor click on the actual window title-bar button (—, □, ✕)!
+        if (action is "minimize" or "maximize" or "restore" or "close")
+        {
+            var btn = UiAutomationHelper.FindWindowCaptionButtonBounds(hwnd, action);
+            if (btn.Ok && btn.Bounds is not null)
+            {
+                var r = btn.Bounds.Value;
+                int bx = (int)Math.Round(r.Left + r.Width / 2.0);
+                int by = (int)Math.Round(r.Top + r.Height / 2.0);
+                if (!await MoveHoverAndClickAsync(bx, by, r, "left", ct, steps: 14, label: btn.Message))
+                    return new ActionResult(false, AssistantState.Interrupted, $"{verb} cancelled because you moved the mouse.");
+                return new ActionResult(true, AssistantState.Done, $"{verb} {title}.");
+            }
+        }
+
         bool ok = action switch
         {
             "minimize" => Win32Interop.MinimizeWindow(hwnd),
@@ -798,9 +883,8 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             "close" => Win32Interop.CloseWindowGracefully(hwnd),
             _ => false
         };
-        var verb = action switch { "minimize" => "Minimized", "maximize" => "Maximized", "restore" => "Restored", "close" => "Closed", _ => action };
-        return Task.FromResult(new ActionResult(ok, ok ? AssistantState.Done : AssistantState.Error,
-            ok ? $"{verb} {title}." : $"Could not {action} {title}."));
+        return new ActionResult(ok, ok ? AssistantState.Done : AssistantState.Error,
+            ok ? $"{verb} {title}." : $"Could not {action} {title}.");
     }
 
     public async Task<ActionResult> ExecuteReadScreenTextAsync(ExecutionContextSnapshot ctx, CancellationToken ct)
@@ -898,9 +982,8 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             "Return ONLY JSON: {\"script\":\"...\",\"summary\":\"...\"}.";
 
         var cs = await GetCentralSessionAsync();
-        var activeAi = GetActiveTextAiAuth();
+        var byokBlender = GetDirectByokCandidates(needsVision: false);
         var gemAuth = GetGeminiAuth();
-        bool useDirectMulti = activeAi.Profile.Kind != AiProviderKind.Gemini && activeAi.Ready;
 
         try
         {
@@ -912,32 +995,31 @@ public sealed class AssistantController : IActionExecutor, IDisposable
                 if (aiRes.Ok)
                     scriptToRun = BlenderAutomation.ExtractAndFinalizeBlenderScript(aiRes.Script, blendPath!, glbPath!, previewPath);
             }
-            else if (useDirectMulti)
+            if (scriptToRun is null)
             {
-                using var aiCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                aiCts.CancelAfter(TimeSpan.FromSeconds(11));
-                var aiRes = await _multiAi.GenerateTextAsync(activeAi.Profile, activeAi.ApiKey, activeAi.BaseUrl, activeAi.Model,
-                    $"Create detailed Blender 3D scene: {prompt}\nSave .blend to: {blendPath}", blenderSysPrompt, aiCts.Token, maxTokens: 1600);
-                if (aiRes.Ok)
+                foreach (var cand in byokBlender)
                 {
-                    scriptToRun = BlenderAutomation.ExtractAndFinalizeBlenderScript(aiRes.Text, blendPath!, glbPath!, previewPath);
-                    AppLogger.Info("Blender", $"Direct BYOK ({activeAi.Profile.Id}) script ok={(scriptToRun is not null)}");
+                    using var aiCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    aiCts.CancelAfter(TimeSpan.FromSeconds(11));
+                    var aiRes = cand.Profile.Kind == AiProviderKind.Gemini
+                        ? await _gemini.GenerateTextAsync(cand.ApiKey!, cand.Model,
+                            $"Create detailed Blender 3D scene: {prompt}\nSave .blend to: {blendPath}", blenderSysPrompt, aiCts.Token,
+                            responseMimeType: "application/json", maxOutputTokens: 1600)
+                        : await _multiAi.GenerateTextAsync(cand.Profile, cand.ApiKey, cand.BaseUrl, cand.Model,
+                            $"Create detailed Blender 3D scene: {prompt}\nSave .blend to: {blendPath}", blenderSysPrompt, aiCts.Token, maxTokens: 1600);
+                    if (aiRes.Ok)
+                    {
+                        scriptToRun = BlenderAutomation.ExtractAndFinalizeBlenderScript(aiRes.Text, blendPath!, glbPath!, previewPath);
+                        if (scriptToRun is not null)
+                        {
+                            AppLogger.Info("Blender", $"Direct BYOK ({cand.Label}) script ok=true");
+                            break;
+                        }
+                    }
+                    AppLogger.Warn("Blender", $"Vault failover from {cand.Label}: {aiRes.Error}");
                 }
             }
-            else if (!string.IsNullOrWhiteSpace(gemAuth.ApiKey))
-            {
-                using var aiCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                aiCts.CancelAfter(TimeSpan.FromSeconds(11));
-                var gRes = await _gemini.GenerateTextAsync(gemAuth.ApiKey, _settings.TextModel,
-                    $"Create detailed Blender 3D scene: {prompt}\nSave .blend to: {blendPath}", blenderSysPrompt, aiCts.Token,
-                    responseMimeType: "application/json", maxOutputTokens: 1600);
-                if (gRes.Ok)
-                {
-                    scriptToRun = BlenderAutomation.ExtractAndFinalizeBlenderScript(gRes.Text, blendPath!, glbPath!, previewPath);
-                    AppLogger.Info("Blender", $"Direct Gemini script ok={(scriptToRun is not null)}");
-                }
-            }
-            else if (!string.IsNullOrWhiteSpace(gemAuth.ProxyUrl) && !string.IsNullOrWhiteSpace(gemAuth.ProxyToken))
+            if (scriptToRun is null && !string.IsNullOrWhiteSpace(gemAuth.ProxyUrl) && !string.IsNullOrWhiteSpace(gemAuth.ProxyToken))
             {
                 using var aiCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 aiCts.CancelAfter(TimeSpan.FromSeconds(11));
@@ -987,26 +1069,24 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             "Never use eval() or document.cookie. " +
             "Return ONLY valid JSON: {\"indexHtml\":\"<!DOCTYPE html>...\",\"stylesCss\":\"...\",\"appJs\":\"...\",\"summary\":\"...\"}.";
 
-        var activeAi = GetActiveTextAiAuth();
-        var gemAuth = GetGeminiAuth();
+        var byokWeb = GetDirectByokCandidates(needsVision: false);
         try
         {
-            if (activeAi.Profile.Kind != AiProviderKind.Gemini && activeAi.Ready)
+            foreach (var cand in byokWeb)
             {
                 using var aiCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 aiCts.CancelAfter(TimeSpan.FromSeconds(11));
-                var r = await _multiAi.GenerateTextAsync(activeAi.Profile, activeAi.ApiKey, activeAi.BaseUrl, activeAi.Model,
-                    $"Business profile & goal: {profilePrompt}", webSysPrompt, aiCts.Token, maxTokens: 2800);
-                if (r.Ok) site = WebsiteBuilderPlanner.TryExtractFromAiResponse(r.Text, profilePrompt);
-            }
-            else if (!string.IsNullOrWhiteSpace(gemAuth.ApiKey))
-            {
-                using var aiCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                aiCts.CancelAfter(TimeSpan.FromSeconds(11));
-                var r = await _gemini.GenerateTextAsync(gemAuth.ApiKey, _settings.TextModel,
-                    $"Business profile & goal: {profilePrompt}", webSysPrompt, aiCts.Token,
-                    responseMimeType: "application/json", maxOutputTokens: 2800);
-                if (r.Ok) site = WebsiteBuilderPlanner.TryExtractFromAiResponse(r.Text, profilePrompt);
+                var r = cand.Profile.Kind == AiProviderKind.Gemini
+                    ? await _gemini.GenerateTextAsync(cand.ApiKey!, cand.Model,
+                        $"Business profile & goal: {profilePrompt}", webSysPrompt, aiCts.Token,
+                        responseMimeType: "application/json", maxOutputTokens: 2800)
+                    : await _multiAi.GenerateTextAsync(cand.Profile, cand.ApiKey, cand.BaseUrl, cand.Model,
+                        $"Business profile & goal: {profilePrompt}", webSysPrompt, aiCts.Token, maxTokens: 2800);
+                if (r.Ok)
+                {
+                    site = WebsiteBuilderPlanner.TryExtractFromAiResponse(r.Text, profilePrompt);
+                    if (site is not null) break;
+                }
             }
         }
         catch (Exception ex)
@@ -1203,8 +1283,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
 
     private bool HasAnyVisionAuth()
     {
-        var active = GetActiveTextAiAuth();
-        if (active.Profile.Kind != AiProviderKind.Gemini && active.Profile.SupportsVision && active.Ready)
+        if (GetDirectByokCandidates(needsVision: true).Count > 0)
             return true;
         return GetGeminiAuth().HasAny;
     }
@@ -1388,7 +1467,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         }
         finally
         {
-            _cue.HideAll();
+            _cue.HideActionFeedbackKeepCursor();
         }
     }
 
@@ -1423,11 +1502,29 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         Win32Interop.SendKeyName("slash");
     }
 
-    public Task<ActionResult> ExecutePressKeyAsync(string keyName, ExecutionContextSnapshot ctx, CancellationToken ct)
+    public async Task<ActionResult> ExecutePressKeyAsync(string keyName, ExecutionContextSnapshot ctx, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
+        // Realistic virtual cursor click on the active browser tab's '×' Close button when closing a tab!
+        if (keyName.Equals("ctrl+w", StringComparison.OrdinalIgnoreCase))
+        {
+            var title = Win32Interop.GetWindowTitle(ctx.ActiveWindowHandle);
+            if (title.Contains("Chrome", StringComparison.OrdinalIgnoreCase) || title.Contains("Edge", StringComparison.OrdinalIgnoreCase))
+            {
+                var closeTab = UiAutomationHelper.FindActiveBrowserTabCloseButtonBounds(ctx.ActiveWindowHandle);
+                if (closeTab.Ok && closeTab.Bounds is not null)
+                {
+                    var r = closeTab.Bounds.Value;
+                    int tx = (int)Math.Round(r.Left + r.Width / 2.0);
+                    int ty = (int)Math.Round(r.Top + r.Height / 2.0);
+                    if (!await MoveHoverAndClickAsync(tx, ty, r, "left", ct, steps: 14, label: "Close tab"))
+                        return new ActionResult(false, AssistantState.Interrupted, "Tab close cancelled because you moved the mouse.");
+                    return new ActionResult(true, AssistantState.Done, "Closed active tab.");
+                }
+            }
+        }
         bool ok = Win32Interop.SendKeyName(keyName);
-        return Task.FromResult(new ActionResult(ok, ok ? AssistantState.Done : AssistantState.Error, ok ? $"Pressed {keyName}." : $"Unsupported key '{keyName}'."));
+        return new ActionResult(ok, ok ? AssistantState.Done : AssistantState.Error, ok ? $"Pressed {keyName}." : $"Unsupported key '{keyName}'.");
     }
 
     public async Task<ActionResult> ExecuteSearchYouTubeAsync(string query, ExecutionContextSnapshot ctx, CancellationToken ct)
@@ -1603,7 +1700,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
                         if (bodyField.Bounds is not null) _cue.ShowPointerAt(bodyField.Bounds);
                         await Task.Delay(20, ct);
                         await Win32Interop.TypeUnicodeByGraphemeAsync(body, _ => { }, ct);
-                        _cue.HideAll();
+                        _cue.HideActionFeedbackKeepCursor();
                     }
                 }
             }

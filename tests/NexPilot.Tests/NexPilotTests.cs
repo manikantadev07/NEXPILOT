@@ -1153,4 +1153,22 @@ public class NexPilotTests
         Assert.NotNull(extracted);
         Assert.Equal("Built demo site.", extracted.Summary);
     }
+
+    [Fact]
+    public void CustomApiVaultDefaultsAndPrefixDetectionWork()
+    {
+        var s = new NexPilotSettings();
+        Assert.True(s.AlwaysShowVirtualCursor);
+        Assert.Empty(s.CustomApiKeys);
+
+        var entry = new CustomApiKeyEntry { Id = "abc123def456", ProviderId = "groq", Label = "Work" };
+        Assert.Equal("NexPilot/Vault/abc123def456", entry.CredentialTarget);
+
+        Assert.Equal("nvidia", AiProviderCatalog.DetectProviderIdFromKey("nvapi-test12345678"));
+        Assert.Equal("huggingface", AiProviderCatalog.DetectProviderIdFromKey("hf_test12345678"));
+        Assert.NotNull(AiProviderCatalog.Find("sambanova"));
+        Assert.NotNull(AiProviderCatalog.Find("mistral"));
+        Assert.NotNull(AiProviderCatalog.Find("nvidia"));
+        Assert.NotNull(AiProviderCatalog.Find("huggingface"));
+    }
 }

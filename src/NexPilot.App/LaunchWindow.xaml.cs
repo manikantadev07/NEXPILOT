@@ -24,6 +24,8 @@ public partial class LaunchWindow : Window
     private bool _passwordVisible;
     private bool _onboardingPlaying;
     private bool _onboardingLoaded;
+    private readonly HashSet<string> _revealedVaultIds = new(StringComparer.Ordinal);
+    private Dictionary<string, string>? _previewVaultSecrets;
 
     public event Action? StartRequested;
     public event Action<NexPilotSettings>? SettingsUpdated;
@@ -187,7 +189,21 @@ public partial class LaunchWindow : Window
     public void OpenOnboardingForPreview() => ShowScreen("onboarding");
 
     // Kept for verify-launch-ui screenshot compatibility
-    public void OpenTutorialsForPreview() => ShowScreen("settings");
+    public void OpenTutorialsForPreview()
+    {
+        ShowScreen("settings");
+        _settings.CustomApiKeys =
+        [
+            new CustomApiKeyEntry { Id = "prev1", ProviderId = "groq", Label = "Fast Key 1" },
+            new CustomApiKeyEntry { Id = "prev2", ProviderId = "gemini", Label = "Main Gemini" }
+        ];
+        _previewVaultSecrets = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["prev1"] = "demo-preview-placeholder-0001",
+            ["prev2"] = "demo-preview-placeholder-0002"
+        };
+        RenderVaultKeys();
+    }
 
     private static string? FindOnboardingVideoPath()
     {
@@ -315,6 +331,7 @@ public partial class LaunchWindow : Window
         SetShowOnDesktop.IsChecked = _settings.ShowOnDesktop;
         SetListenOnLaunch.IsChecked = _settings.ListenOnLaunch;
         SetVisualSharing.IsChecked = _settings.VisualSharingEnabled;
+        SetAlwaysShowCursor.IsChecked = _settings.AlwaysShowVirtualCursor;
         SetReducedMotion.IsChecked = _settings.ReducedMotion;
         SetVoiceShortcutBox.Text = _settings.VoiceShortcut;
         SetStopShortcutBox.Text = _settings.StopShortcut;
@@ -340,7 +357,157 @@ public partial class LaunchWindow : Window
             SetMicCombo.SelectedIndex = 0;
 
         QuickProviderCombo.SelectedValue = AiProviderCatalog.GetOrDefault(_settings.ActiveAiProvider).Id;
+        _revealedVaultIds.Clear();
+        RenderVaultKeys();
         InternalSettingsStatus.Text = "";
+    }
+
+    private string? ReadVaultSecret(CustomApiKeyEntry entry)
+    {
+        if (_previewVaultSecrets is not null && _previewVaultSecrets.TryGetValue(entry.Id, out var demo))
+            return demo;
+        return _creds.Read(entry.CredentialTarget);
+    }
+
+    private void RenderVaultKeys()
+    {
+        VaultKeysPanel.Children.Clear();
+        var entries = _settings.CustomApiKeys;
+        VaultCountBadge.Text = entries.Count == 1 ? "1 key" : $"{entries.Count} keys";
+
+        if (entries.Count == 0)
+        {
+            VaultKeysPanel.Children.Add(new TextBlock
+            {
+                Text = "No custom keys added yet — built-in cloud AI is ready.",
+                FontSize = 10.5,
+                Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(100, 116, 139)),
+                Margin = new Thickness(6, 8, 6, 8),
+                TextWrapping = TextWrapping.Wrap
+            });
+            return;
+        }
+
+        foreach (var entry in entries)
+        {
+            var prof = AiProviderCatalog.GetOrDefault(entry.ProviderId);
+            bool revealed = _revealedVaultIds.Contains(entry.Id);
+            var title = string.IsNullOrWhiteSpace(entry.Label)
+                ? prof.DisplayName
+                : $"{prof.DisplayName.Split(' ')[0]} · {entry.Label}";
+            string secretDisplay = "••••••••••••";
+            if (revealed)
+            {
+                var raw = ReadVaultSecret(entry);
+                secretDisplay = string.IsNullOrWhiteSpace(raw) ? "(empty)" : raw;
+            }
+
+            var rowGrid = new Grid();
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var left = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            left.Children.Add(new TextBlock
+            {
+                Text = title,
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(226, 232, 240)),
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+            left.Children.Add(new TextBlock
+            {
+                Text = secretDisplay,
+                FontSize = 10.5,
+                FontFamily = new System.Windows.Media.FontFamily("Consolas"),
+                Foreground = revealed
+                    ? new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(125, 211, 252))
+                    : new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(148, 163, 184)),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Margin = new Thickness(0, 1, 8, 0)
+            });
+            Grid.SetColumn(left, 0);
+            rowGrid.Children.Add(left);
+
+            var entryId = entry.Id;
+            var eyeBtn = new System.Windows.Controls.Button
+            {
+                Content = revealed ? "Hide" : "👁",
+                ToolTip = revealed ? "Hide key" : "View key",
+                MinWidth = 30,
+                Height = 24,
+                Padding = new Thickness(6, 0, 6, 0),
+                Margin = new Thickness(0, 0, 4, 0),
+                Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(22, 34, 53)),
+                Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(125, 211, 252)),
+                BorderBrush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(45, 64, 92)),
+                BorderThickness = new Thickness(1),
+                FontSize = 10.5,
+                Cursor = System.Windows.Input.Cursors.Hand
+            };
+            eyeBtn.Click += (_, _) =>
+            {
+                if (!_revealedVaultIds.Add(entryId))
+                    _revealedVaultIds.Remove(entryId);
+                RenderVaultKeys();
+            };
+            Grid.SetColumn(eyeBtn, 1);
+            rowGrid.Children.Add(eyeBtn);
+
+            var delBtn = new System.Windows.Controls.Button
+            {
+                Content = "🗑",
+                ToolTip = "Delete key",
+                Width = 28,
+                Height = 24,
+                Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(42, 19, 26)),
+                Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(252, 165, 165)),
+                BorderBrush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(127, 29, 29)),
+                BorderThickness = new Thickness(1),
+                FontSize = 10.5,
+                Cursor = System.Windows.Input.Cursors.Hand
+            };
+            delBtn.Click += (_, _) => DeleteVaultKey(entryId);
+            Grid.SetColumn(delBtn, 2);
+            rowGrid.Children.Add(delBtn);
+
+            VaultKeysPanel.Children.Add(new Border
+            {
+                Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(13, 20, 31)),
+                BorderBrush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(36, 50, 70)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(7),
+                Padding = new Thickness(9, 6, 7, 6),
+                Margin = new Thickness(0, 0, 0, 5),
+                Child = rowGrid
+            });
+        }
+    }
+
+    private void DeleteVaultKey(string entryId)
+    {
+        var idx = _settings.CustomApiKeys.FindIndex(k => k.Id == entryId);
+        if (idx < 0) return;
+        var entry = _settings.CustomApiKeys[idx];
+        _settings.CustomApiKeys.RemoveAt(idx);
+        _revealedVaultIds.Remove(entryId);
+        if (_previewVaultSecrets is null)
+        {
+            try { _creds.Delete(entry.CredentialTarget); } catch { }
+            if (!_settings.CustomApiKeys.Any(k => k.ProviderId.Equals(entry.ProviderId, StringComparison.OrdinalIgnoreCase)))
+            {
+                var prof = AiProviderCatalog.Find(entry.ProviderId);
+                if (prof is not null && !string.IsNullOrEmpty(prof.CredentialTarget))
+                {
+                    try { _creds.Delete(prof.CredentialTarget); } catch { }
+                }
+            }
+        }
+        RenderVaultKeys();
+        QuickApiStatus.Text = "Key deleted.";
+        AppLogger.Info("Settings", $"Deleted vault key provider={entry.ProviderId}");
+        SettingsUpdated?.Invoke(_settings);
     }
 
     private void AdvanceAfterSplash()
@@ -567,6 +734,7 @@ public partial class LaunchWindow : Window
             QuickApiStatus.Text = "Please paste your API key first.";
             return;
         }
+        string? customUrl = null;
         if (profile.EditableBaseUrl)
         {
             var baseUrl = QuickBaseUrlBox.Text.Trim();
@@ -575,19 +743,36 @@ public partial class LaunchWindow : Window
                 QuickApiStatus.Text = "Enter a valid https:// Base URL (or http://localhost).";
                 return;
             }
+            customUrl = baseUrl;
             _settings.ProviderBaseUrls[profile.Id] = baseUrl;
         }
 
-        if (!string.IsNullOrWhiteSpace(key) && !string.IsNullOrEmpty(profile.CredentialTarget))
-            _creds.Write(profile.CredentialTarget, key);
+        if (!string.IsNullOrWhiteSpace(key))
+        {
+            var entry = new CustomApiKeyEntry
+            {
+                Id = Guid.NewGuid().ToString("N")[..12],
+                ProviderId = profile.Id,
+                Label = QuickKeyLabelBox.Text.Trim(),
+                BaseUrl = customUrl,
+                Model = profile.DefaultModel,
+                CreatedAtUtc = DateTimeOffset.UtcNow
+            };
+            _creds.Write(entry.CredentialTarget, key);
+            _settings.CustomApiKeys.Add(entry);
+            if (!string.IsNullOrEmpty(profile.CredentialTarget))
+                _creds.Write(profile.CredentialTarget, key);
+        }
 
         _settings.CentralManagedMode = false;
         _settings.ActiveAiProvider = profile.Id;
         _settings.ProviderModels[profile.Id] = profile.DefaultModel;
         if (profile.Id == "gemini") _settings.TextModel = profile.DefaultModel;
         QuickApiKeyBox.Clear();
-        QuickApiStatus.Text = $"Saved! Active: {profile.DisplayName}. Click Test Key to measure speed.";
-        AppLogger.Info("Settings", $"Saved provider={profile.Id} editableUrl={profile.EditableBaseUrl}");
+        QuickKeyLabelBox.Clear();
+        RenderVaultKeys();
+        QuickApiStatus.Text = $"Added to vault! Runs sequentially ({_settings.CustomApiKeys.Count} total).";
+        AppLogger.Info("Settings", $"Added vault key provider={profile.Id} total={_settings.CustomApiKeys.Count}");
         SettingsUpdated?.Invoke(_settings);
     }
 
@@ -668,6 +853,7 @@ public partial class LaunchWindow : Window
         _settings.ShowOnDesktop = SetShowOnDesktop.IsChecked == true;
         _settings.ListenOnLaunch = SetListenOnLaunch.IsChecked == true;
         _settings.VisualSharingEnabled = SetVisualSharing.IsChecked == true;
+        _settings.AlwaysShowVirtualCursor = SetAlwaysShowCursor.IsChecked == true;
         _settings.ReducedMotion = SetReducedMotion.IsChecked == true;
         if (!string.IsNullOrWhiteSpace(SetVoiceShortcutBox.Text))
             _settings.VoiceShortcut = SetVoiceShortcutBox.Text.Trim();

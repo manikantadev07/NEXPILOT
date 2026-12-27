@@ -327,7 +327,7 @@
 
             <!-- ═══ SCREEN 4: UNIFIED INTERNAL SETTINGS (Opens right inside the app via '•••' or Tray!) ═══ -->
             <Grid x:Name="InternalSettingsScreen" Visibility="Collapsed" Background="#E6070A10" Panel.ZIndex="25">
-                <Border Width="760" MaxHeight="536" HorizontalAlignment="Center" VerticalAlignment="Center"
+                <Border Width="820" MaxHeight="548" HorizontalAlignment="Center" VerticalAlignment="Center"
                         CornerRadius="16" Background="#0D141F" BorderBrush="#243246" BorderThickness="1"
                         Padding="26,18">
                     <Grid>
@@ -364,6 +364,7 @@
                                     <CheckBox x:Name="SetShowOnDesktop" Content="Show on desktop" Foreground="#E2E8F0" FontSize="12.5" Margin="0,0,0,6"/>
                                     <CheckBox x:Name="SetListenOnLaunch" Content="Listen on launch" Foreground="#E2E8F0" FontSize="12.5" Margin="0,0,0,6"/>
                                     <CheckBox x:Name="SetVisualSharing" Content="Live Screen Vision (SkyDive)" Foreground="#7DD3FC" FontSize="12.5" Margin="0,0,0,6"/>
+                                    <CheckBox x:Name="SetAlwaysShowCursor" Content="Always show live virtual cursor" Foreground="#7DD3FC" FontSize="12.5" Margin="0,0,0,6"/>
                                     <CheckBox x:Name="SetReducedMotion" Content="Reduce motion" Foreground="#E2E8F0" FontSize="12.5" Margin="0,0,0,8"/>
 
                                     <TextBlock Text="Voice shortcut" FontSize="11" Foreground="#94A3B8" Margin="0,0,0,3"/>
@@ -390,42 +391,72 @@
                                     </StackPanel>
                                 </StackPanel>
 
-                                <!-- Right Column: Custom API Key (Auto Model), Mic & Address Book -->
+                                <!-- Right Column: Multi-Key Custom API Vault (AI Studio Secrets style), Mic & Address Book -->
                                 <StackPanel Grid.Column="2">
-                                    <Grid Margin="0,0,0,5">
-                                        <TextBlock Text="CUSTOM API KEY" FontSize="11" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center"/>
-                                        <Border HorizontalAlignment="Right" CornerRadius="10" Background="#0D281E" BorderBrush="#15803D" BorderThickness="1" Padding="8,2">
-                                            <TextBlock x:Name="QuickDetectBadge" Text="Model: Auto" FontSize="10" Foreground="#4ADE80"/>
-                                        </Border>
+                                    <Grid Margin="0,0,0,4">
+                                        <TextBlock Text="CUSTOM API KEYS (VAULT)" FontSize="11" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center"/>
+                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                            <Border CornerRadius="10" Background="#132238" BorderBrush="#2B4263" BorderThickness="1" Padding="7,2" Margin="0,0,5,0">
+                                                <TextBlock x:Name="VaultCountBadge" Text="0 keys" FontSize="10" Foreground="#7DD3FC"/>
+                                            </Border>
+                                            <Border CornerRadius="10" Background="#0D281E" BorderBrush="#15803D" BorderThickness="1" Padding="8,2">
+                                                <TextBlock x:Name="QuickDetectBadge" Text="Model: Auto" FontSize="10" Foreground="#4ADE80"/>
+                                            </Border>
+                                        </StackPanel>
                                     </Grid>
-                                    <TextBlock Text="Optional — pick provider &amp; paste key. Model auto-selects." FontSize="10.5" Foreground="#8FA1B8" TextWrapping="Wrap" Margin="0,0,0,5"/>
+                                    <TextBlock Text="Add unlimited keys — stored encrypted as dots with View &amp; Delete." FontSize="10.2" Foreground="#8FA1B8" TextWrapping="Wrap" Margin="0,0,0,5"/>
 
-                                    <TextBlock Text="Provider" FontSize="11" Foreground="#94A3B8" Margin="0,0,0,2"/>
-                                    <ComboBox x:Name="QuickProviderCombo" Height="29" Margin="0,0,0,6" SelectionChanged="QuickProviderCombo_SelectionChanged"/>
+                                    <Grid Margin="0,0,0,5">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="1.15*"/>
+                                            <ColumnDefinition Width="8"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock Text="Provider" FontSize="10.5" Foreground="#94A3B8" Margin="0,0,0,2"/>
+                                            <ComboBox x:Name="QuickProviderCombo" Height="28" SelectionChanged="QuickProviderCombo_SelectionChanged"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2">
+                                            <TextBlock Text="Name / Label (optional)" FontSize="10.5" Foreground="#94A3B8" Margin="0,0,0,2"/>
+                                            <TextBox x:Name="QuickKeyLabelBox" Style="{StaticResource DarkInputBox}" Height="28" Padding="8,0" FontSize="11.5" ToolTip="Example: Work Key, Free Backup 2"/>
+                                        </StackPanel>
+                                    </Grid>
 
                                     <StackPanel x:Name="QuickBaseUrlPanel" Visibility="Collapsed" Margin="0,0,0,5">
-                                        <TextBlock Text="Base URL (for Custom / FreeLLM / Ollama)" FontSize="10.5" Foreground="#94A3B8" Margin="0,0,0,2"/>
-                                        <TextBox x:Name="QuickBaseUrlBox" Style="{StaticResource DarkInputBox}" Height="30" Padding="9,0" FontSize="11.5"/>
+                                        <TextBlock Text="Base URL (for Custom / Ollama)" FontSize="10.2" Foreground="#94A3B8" Margin="0,0,0,2"/>
+                                        <TextBox x:Name="QuickBaseUrlBox" Style="{StaticResource DarkInputBox}" Height="28" Padding="8,0" FontSize="11"/>
                                     </StackPanel>
 
-                                    <TextBlock Text="Paste API Key" FontSize="11" Foreground="#94A3B8" Margin="0,0,0,2"/>
-                                    <PasswordBox x:Name="QuickApiKeyBox" Style="{StaticResource DarkPasswordBox}" Height="34" Padding="10,0,34,0" PasswordChanged="QuickApiKeyBox_PasswordChanged" Margin="0,0,0,7"/>
+                                    <Grid Margin="0,0,0,5">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="6"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="5"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <PasswordBox Grid.Column="0" x:Name="QuickApiKeyBox" Style="{StaticResource DarkPasswordBox}" Height="32" Padding="10,0,10,0" PasswordChanged="QuickApiKeyBox_PasswordChanged" ToolTip="Paste API key"/>
+                                        <Button Grid.Column="2" Style="{StaticResource PrimaryBlueBtn}" Content="+ Add Key" Height="32" Padding="11,4" FontSize="11.5" Click="QuickSaveKey_Click"/>
+                                        <Button Grid.Column="4" x:Name="QuickTestKeyBtn" Content="Test" Height="32" Padding="10,4" FontSize="11.5" Background="#162235" Foreground="#7DD3FC" BorderBrush="#2D405C" BorderThickness="1" Cursor="Hand" Click="QuickTestKey_Click"/>
+                                    </Grid>
+                                    <TextBlock x:Name="QuickApiStatus" FontSize="10.2" Foreground="#7DD3FC" TextWrapping="Wrap" Margin="0,0,0,5"/>
 
-                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
-                                        <Button Style="{StaticResource PrimaryBlueBtn}" Content="Save API Key" Height="32" Padding="14,4" FontSize="12" Click="QuickSaveKey_Click" Margin="0,0,8,0"/>
-                                        <Button x:Name="QuickTestKeyBtn" Content="Test Key" Height="32" Padding="12,4" FontSize="12" Background="#162235" Foreground="#7DD3FC" BorderBrush="#2D405C" BorderThickness="1" Cursor="Hand" Click="QuickTestKey_Click"/>
-                                    </StackPanel>
-                                    <TextBlock x:Name="QuickApiStatus" FontSize="10.5" Foreground="#7DD3FC" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                    <!-- Saved Secrets Vault List (dots mask + Eye view/hide + Delete) -->
+                                    <Border Background="#070C14" BorderBrush="#1F2D40" BorderThickness="1" CornerRadius="8" Padding="6" Margin="0,0,0,9">
+                                        <ScrollViewer MaxHeight="116" VerticalScrollBarVisibility="Auto">
+                                            <StackPanel x:Name="VaultKeysPanel"/>
+                                        </ScrollViewer>
+                                    </Border>
 
-                                    <TextBlock Text="MICROPHONE &amp; LANGUAGE" FontSize="11" FontWeight="Bold" Foreground="#38BDF8" Margin="0,0,0,5"/>
-                                    <ComboBox x:Name="SetMicCombo" Height="29" Margin="0,0,0,6"/>
-                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                    <TextBlock Text="MICROPHONE &amp; LANGUAGE" FontSize="10.5" FontWeight="Bold" Foreground="#38BDF8" Margin="0,0,0,4"/>
+                                    <ComboBox x:Name="SetMicCombo" Height="27" Margin="0,0,0,5"/>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,7">
                                         <RadioButton x:Name="SetLangTe" Content="తెలుగు (TE)" GroupName="il" Foreground="#E2E8F0" Margin="0,0,14,0"/>
                                         <RadioButton x:Name="SetLangEn" Content="English (EN)" GroupName="il" Foreground="#E2E8F0"/>
                                     </StackPanel>
 
-                                    <TextBlock Text="ADDRESS BOOK (Name = email@example.com)" FontSize="10.5" FontWeight="Bold" Foreground="#38BDF8" Margin="0,0,0,4"/>
-                                    <TextBox x:Name="SetAddressBookBox" Style="{StaticResource DarkInputBox}" AcceptsReturn="True" Height="56" Padding="8,6" FontFamily="Consolas" FontSize="11" VerticalScrollBarVisibility="Auto"/>
+                                    <TextBlock Text="ADDRESS BOOK (Name = email@example.com)" FontSize="10" FontWeight="Bold" Foreground="#38BDF8" Margin="0,0,0,3"/>
+                                    <TextBox x:Name="SetAddressBookBox" Style="{StaticResource DarkInputBox}" AcceptsReturn="True" Height="44" Padding="8,5" FontFamily="Consolas" FontSize="10.5" VerticalScrollBarVisibility="Auto"/>
                                 </StackPanel>
                             </Grid>
                         </ScrollViewer>

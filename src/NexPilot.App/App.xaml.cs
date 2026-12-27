@@ -100,6 +100,7 @@ public partial class App : System.Windows.Application
         _launchWindow.StartRequested += () =>
         {
             _overlay.Show();
+            _cue.SetPersistentMode(_settings.AlwaysShowVirtualCursor);
             _speech.Speak("Hi, tell me what do you want.");
             if (_settings.ListenOnLaunch)
                 _ = _controller.ToggleVoiceAsync();
@@ -109,6 +110,8 @@ public partial class App : System.Windows.Application
             _settings = updated;
             _settingsStore.Save(_settings);
             _overlay.SetReducedMotion(_settings.ReducedMotion);
+            if (_overlay.IsVisible)
+                _cue.SetPersistentMode(_settings.AlwaysShowVirtualCursor);
             var exe = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "NexPilot.exe");
             var ico = Path.Combine(AppContext.BaseDirectory, "Assets", "nexpilot.ico");
             try { Win32Interop.SetStartWithWindows(_settings.StartWithWindows, exe); } catch { }
@@ -182,6 +185,8 @@ public partial class App : System.Windows.Application
             _settings = updated;
             _settingsStore.Save(_settings);
             _overlay.SetReducedMotion(_settings.ReducedMotion);
+            if (_overlay.IsVisible)
+                _cue.SetPersistentMode(_settings.AlwaysShowVirtualCursor);
             var exe = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "NexPilot.exe");
             var ico = Path.Combine(AppContext.BaseDirectory, "Assets", "nexpilot.ico");
             try { Win32Interop.SetStartWithWindows(_settings.StartWithWindows, exe); } catch { }

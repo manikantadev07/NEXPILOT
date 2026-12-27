@@ -96,6 +96,58 @@ public static class AiProviderCatalog
             SupportsLiveVoice: false
         ),
         new(
+            Id: "sambanova",
+            DisplayName: "SambaNova (Fast Free Tier)",
+            Kind: AiProviderKind.OpenAiCompatible,
+            DefaultBaseUrl: "https://api.sambanova.ai/v1",
+            DefaultModel: "Meta-Llama-3.3-70B-Instruct",
+            CredentialTarget: "NexPilot/SambaNova",
+            EnvVarHint: "SAMBANOVA_API_KEY",
+            GetKeyUrl: "https://cloud.sambanova.ai/apis",
+            RequiresKey: true,
+            SupportsVision: false,
+            SupportsLiveVoice: false
+        ),
+        new(
+            Id: "mistral",
+            DisplayName: "Mistral AI (Free Tier)",
+            Kind: AiProviderKind.OpenAiCompatible,
+            DefaultBaseUrl: "https://api.mistral.ai/v1",
+            DefaultModel: "mistral-small-latest",
+            CredentialTarget: "NexPilot/Mistral",
+            EnvVarHint: "MISTRAL_API_KEY",
+            GetKeyUrl: "https://console.mistral.ai/api-keys",
+            RequiresKey: true,
+            SupportsVision: false,
+            SupportsLiveVoice: false
+        ),
+        new(
+            Id: "nvidia",
+            DisplayName: "NVIDIA NIM (Vision + Free)",
+            Kind: AiProviderKind.OpenAiCompatible,
+            DefaultBaseUrl: "https://integrate.api.nvidia.com/v1",
+            DefaultModel: "meta/llama-3.3-70b-instruct",
+            CredentialTarget: "NexPilot/Nvidia",
+            EnvVarHint: "NVIDIA_API_KEY",
+            GetKeyUrl: "https://build.nvidia.com",
+            RequiresKey: true,
+            SupportsVision: true,
+            SupportsLiveVoice: false
+        ),
+        new(
+            Id: "huggingface",
+            DisplayName: "Hugging Face Router",
+            Kind: AiProviderKind.OpenAiCompatible,
+            DefaultBaseUrl: "https://router.huggingface.co/v1",
+            DefaultModel: "meta-llama/Llama-3.3-70B-Instruct",
+            CredentialTarget: "NexPilot/HuggingFace",
+            EnvVarHint: "HF_API_TOKEN",
+            GetKeyUrl: "https://huggingface.co/settings/tokens",
+            RequiresKey: true,
+            SupportsVision: false,
+            SupportsLiveVoice: false
+        ),
+        new(
             Id: "deepseek",
             DisplayName: "DeepSeek",
             Kind: AiProviderKind.OpenAiCompatible,
@@ -158,6 +210,8 @@ public static class AiProviderCatalog
         if (k.StartsWith("gsk_", StringComparison.Ordinal)) return "groq";
         if (k.StartsWith("sk-or-", StringComparison.Ordinal)) return "openrouter";
         if (k.StartsWith("sk-ant-", StringComparison.Ordinal)) return "anthropic";
+        if (k.StartsWith("nvapi-", StringComparison.Ordinal)) return "nvidia";
+        if (k.StartsWith("hf_", StringComparison.Ordinal)) return "huggingface";
         if (k.StartsWith("sk-", StringComparison.Ordinal)) return "openai";
         return null;
     }

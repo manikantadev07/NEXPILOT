@@ -123,6 +123,19 @@ public sealed record InstalledAppEntry(
     string? AppUserModelId = null
 );
 
+public sealed class CustomApiKeyEntry
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N")[..12];
+    public string ProviderId { get; set; } = "gemini";
+    public string Label { get; set; } = "";
+    public string? BaseUrl { get; set; }
+    public string? Model { get; set; }
+    public DateTimeOffset CreatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
+
+    [JsonIgnore]
+    public string CredentialTarget => $"{WindowsCredentialStore.CustomVaultPrefix}{Id}";
+}
+
 public sealed class NexPilotSettings
 {
     public string AppName { get; set; } = "NexPilot";
@@ -135,6 +148,7 @@ public sealed class NexPilotSettings
     public bool ShowOnDesktop { get; set; } = true;
     public bool ListenOnLaunch { get; set; }
     public bool AlwaysListening { get; set; } = true;
+    public bool AlwaysShowVirtualCursor { get; set; } = true;
     public bool ReducedMotion { get; set; }
     public bool VisualSharingEnabled { get; set; }
     public string GmailMode { get; set; } = "visible"; // "visible" | "api"
@@ -164,6 +178,7 @@ public sealed class NexPilotSettings
     public bool EnableAutonomousGoals { get; set; } = true;
     public int MaxAgentSteps { get; set; } = 12;
     public string ActiveAiProvider { get; set; } = "gemini";
+    public List<CustomApiKeyEntry> CustomApiKeys { get; set; } = new();
     public Dictionary<string, string> ProviderModels { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, string> ProviderBaseUrls { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, string> AddressBook { get; set; } = new(StringComparer.OrdinalIgnoreCase);

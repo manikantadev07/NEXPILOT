@@ -55,6 +55,146 @@ public static class UiAutomationHelper
         }
     }
 
+    /// <summary>
+    /// Locates the real window title-bar caption button (Minimize, Maximize, Restore, Close)
+    /// so the live Aurora Halo cursor can physically glide onto it and click realistically.
+    /// </summary>
+    public static UiControlResult FindWindowCaptionButtonBounds(IntPtr hwnd, string buttonAction)
+    {
+        if (hwnd == IntPtr.Zero)
+            return new UiControlResult(false, "No active window found.");
+        try
+        {
+            var root = AutomationElement.FromHandle(hwnd);
+            if (root is null)
+                return new UiControlResult(false, "Window does not expose UI Automation.");
+            var winRect = root.Current.BoundingRectangle;
+            if (winRect.IsEmpty || double.IsNaN(winRect.X) || winRect.Width < 120)
+                return new UiControlResult(false, "Window bounds unavailable.");
+
+            var action = (buttonAction ?? "").Trim().ToLowerInvariant();
+            string[] candidates = action switch
+            {
+                "minimize" => ["minimize"],
+                "maximize" => ["maximize"],
+                "restore" => ["restore down", "restore", "unmaximize"],
+                "close" => ["close"],
+                _ => [action]
+            };
+
+            var buttons = root.FindAll(TreeScope.Descendants, new AndCondition(
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
+                new PropertyCondition(AutomationElement.IsEnabledProperty, true)));
+
+            Rect? bestBounds = null;
+            string bestName = "";
+            double bestRight = -1;
+
+            foreach (AutomationElement btn in buttons)
+            {
+                try
+                {
+                    if (btn.Current.IsOffscreen) continue;
+                    var r = btn.Current.BoundingRectangle;
+                    if (r.IsEmpty || double.IsNaN(r.X) || r.Width < 12 || r.Height < 12) continue;
+                    // Strictly title-bar top-right region (never click in-page "Close" modals!)
+                    if (r.Top > winRect.Top + 68 || r.Left < winRect.Left + winRect.Width * 0.45) continue;
+                    if (r.Height > 64 || r.Width > 90) continue;
+
+                    var nm = (btn.Current.Name ?? "").Trim().ToLowerInvariant();
+                    var aid = (btn.Current.AutomationId ?? "").Trim().ToLowerInvariant();
+                    bool match = candidates.Any(c =>
+                        nm.Equals(c, StringComparison.Ordinal) ||
+                        aid.Equals(c, StringComparison.Ordinal) ||
+                        nm.StartsWith(c + " ", StringComparison.Ordinal));
+                    if (!match && action == "close" && (nm is "✕" or "×" or "x"))
+                        match = true;
+                    if (!match && action == "minimize" && (nm is "—" or "-" or "–" or "_"))
+                        match = true;
+                    if (!match && action is "maximize" or "restore" && (nm is "□" or "🗖" or "🗗"))
+                        match = true;
+
+                    if (match && r.Right > bestRight)
+                    {
+                        bestRight = r.Right;
+                        bestName = btn.Current.Name?.Trim() ?? action;
+                        bestBounds = new Rect(r.X, r.Y, r.Width, r.Height);
+                    }
+                }
+                catch { }
+            }
+
+            if (bestBounds is not null)
+                return new UiControlResult(true, bestName, bestBounds);
+            return new UiControlResult(false, $"Title-bar '{action}' button not found.");
+        }
+        catch (Exception ex)
+        {
+            return new UiControlResult(false, $"Caption lookup error: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Locates the exact '×' Close button on the currently active Chrome/Edge browser tab.
+    /// </summary>
+    public static UiControlResult FindActiveBrowserTabCloseButtonBounds(IntPtr browserHwnd)
+    {
+        if (browserHwnd == IntPtr.Zero)
+            return new UiControlResult(false, "No browser window found.");
+        try
+        {
+            var root = AutomationElement.FromHandle(browserHwnd);
+            if (root is null)
+                return new UiControlResult(false, "Browser window does not expose UI Automation.");
+            var winRect = root.Current.BoundingRectangle;
+
+            var tabs = root.FindAll(TreeScope.Descendants, new AndCondition(
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.TabItem),
+                new PropertyCondition(AutomationElement.IsEnabledProperty, true)));
+
+            foreach (AutomationElement tab in tabs)
+            {
+                try
+                {
+                    if (tab.Current.IsOffscreen) continue;
+                    var tr = tab.Current.BoundingRectangle;
+                    if (tr.IsEmpty || double.IsNaN(tr.X) || tr.Width < 28 || tr.Height < 12) continue;
+                    if (!winRect.IsEmpty && tr.Top > winRect.Top + 130) continue;
+
+                    bool sel = false;
+                    if (tab.TryGetCurrentPattern(SelectionItemPattern.Pattern, out var spObj) && spObj is SelectionItemPattern sp)
+                        sel = sp.Current.IsSelected;
+                    if (!sel) continue;
+
+                    // Look for Chrome/Edge's real Close button inside the active TabItem
+                    var closeBtn = tab.FindFirst(TreeScope.Descendants, new AndCondition(
+                        new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
+                        new PropertyCondition(AutomationElement.IsEnabledProperty, true)));
+                    if (closeBtn is not null && !closeBtn.Current.IsOffscreen)
+                    {
+                        var cr = closeBtn.Current.BoundingRectangle;
+                        var cName = (closeBtn.Current.Name ?? "").Trim();
+                        if (!cr.IsEmpty && !double.IsNaN(cr.X) && cr.Width >= 8 && cr.Height >= 8 &&
+                            (string.IsNullOrEmpty(cName) || cName.Contains("close", StringComparison.OrdinalIgnoreCase) || cName is "×" or "✕"))
+                        {
+                            return new UiControlResult(true, $"Close tab '{tab.Current.Name}'", new Rect(cr.X, cr.Y, cr.Width, cr.Height));
+                        }
+                    }
+
+                    // Safe geometric fallback inside the right edge of the active tab strip item
+                    var xSpot = new Rect(Math.Max(tr.Left, tr.Right - 24), tr.Top + 6, 18, Math.Max(14, tr.Height - 12));
+                    return new UiControlResult(true, $"Close tab '{tab.Current.Name}'", xSpot);
+                }
+                catch { }
+            }
+            return new UiControlResult(false, "Active browser tab not found.");
+        }
+        catch (Exception ex)
+        {
+            return new UiControlResult(false, $"Tab close lookup error: {ex.Message}");
+        }
+    }
+
     public static UiControlResult FindNamedControlBounds(IntPtr targetWindowHwnd, string controlName)
     {
         if (targetWindowHwnd == IntPtr.Zero)

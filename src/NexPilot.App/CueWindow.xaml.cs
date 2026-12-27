@@ -12,6 +12,7 @@ namespace NexPilot.App;
 public partial class CueWindow : Window
 {
     private readonly DispatcherTimer _hideTimer;
+    private bool _persistentMode;
 
     public CueWindow()
     {
@@ -20,8 +21,56 @@ public partial class CueWindow : Window
         _hideTimer.Tick += (_, _) =>
         {
             _hideTimer.Stop();
-            HideAll();
+            if (_persistentMode)
+                HideActionFeedbackKeepCursor();
+            else
+                HideAll();
         };
+    }
+
+    public void SetPersistentMode(bool enabled, int? parkPhysicalX = null, int? parkPhysicalY = null)
+    {
+        _persistentMode = enabled;
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (!enabled)
+            {
+                HideAll();
+                return;
+            }
+            if (!IsVisible)
+            {
+                int px = parkPhysicalX ?? (int)Math.Max(120, SystemParameters.WorkArea.Right - 140);
+                int py = parkPhysicalY ?? (int)Math.Max(120, SystemParameters.WorkArea.Bottom - 160);
+                Width = 64;
+                Height = 64;
+                Left = Math.Max(0, px - 10);
+                Top = Math.Max(0, py - 10);
+                TargetOutline.Visibility = Visibility.Collapsed;
+                Ripple.Visibility = Visibility.Collapsed;
+                GuideBadge.Visibility = Visibility.Collapsed;
+                PointerCue.Margin = new Thickness(0, 0, 0, 0);
+                PointerCue.Visibility = Visibility.Visible;
+                Show();
+            }
+        });
+    }
+
+    public void HideActionFeedbackKeepCursor()
+    {
+        Dispatcher.Invoke(() =>
+        {
+            if (!_persistentMode)
+            {
+                HideAll();
+                return;
+            }
+            TargetOutline.Visibility = Visibility.Collapsed;
+            Ripple.Visibility = Visibility.Collapsed;
+            GuideBadge.Visibility = Visibility.Collapsed;
+            PointerCue.Visibility = Visibility.Visible;
+            if (!IsVisible) Show();
+        });
     }
 
     private void Window_Loaded(object sender, RoutedEventArgs e)
@@ -237,5 +286,11 @@ public partial class CueWindow : Window
             GuideBadge.Visibility = Visibility.Collapsed;
             Hide();
         });
+    }
+
+    public void HideAndDisablePersistent()
+    {
+        _persistentMode = false;
+        HideAll();
     }
 }
