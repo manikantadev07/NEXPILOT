@@ -131,6 +131,53 @@ public static class Win32Interop
     [DllImport("user32.dll")]
     private static extern bool PostMessageW(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool SystemParametersInfoW(uint uiAction, uint uiParam, string pvParam, uint fWinIni);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
+    private const uint SPI_SETDESKWALLPAPER = 0x0014;
+    private const uint SPIF_UPDATEINIFILE = 0x01;
+    private const uint SPIF_SENDWININICHANGE = 0x02;
+    private const uint SWP_NOZORDER = 0x0004;
+    private const uint SWP_SHOWWINDOW = 0x0040;
+
+    public static bool SetDesktopWallpaper(string imagePath)
+    {
+        if (string.IsNullOrWhiteSpace(imagePath) || !File.Exists(imagePath)) return false;
+        return SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, Path.GetFullPath(imagePath), SPIF_UPDATEINIFILE | SPIF_SENDWININICHANGE);
+    }
+
+    public static bool SnapWindow(IntPtr hWnd, string side)
+    {
+        if (hWnd == IntPtr.Zero) return false;
+        RestoreWindow(hWnd);
+        var wa = System.Windows.Forms.Screen.FromHandle(hWnd).WorkingArea;
+        int halfW = wa.Width / 2;
+        int x = side.Equals("right", StringComparison.OrdinalIgnoreCase) ? wa.Left + halfW : wa.Left;
+        return SetWindowPos(hWnd, IntPtr.Zero, x, wa.Top, halfW, wa.Height, SWP_NOZORDER | SWP_SHOWWINDOW);
+    }
+
+    public static int SplitTopTwoWindows(params string[] excludeTitles)
+    {
+        var targets = new List<IntPtr>(2);
+        EnumWindows((h, _) =>
+        {
+            if (targets.Count >= 2) return false;
+            if (!IsWindowVisible(h) || IsIconic(h)) return true;
+            var t = GetWindowTitle(h);
+            if (string.IsNullOrWhiteSpace(t)) return true;
+            if (excludeTitles.Any(ex => t.Equals(ex, StringComparison.OrdinalIgnoreCase))) return true;
+            targets.Add(h);
+            return true;
+        }, IntPtr.Zero);
+        if (targets.Count == 0) return 0;
+        SnapWindow(targets[0], "left");
+        if (targets.Count >= 2) SnapWindow(targets[1], "right");
+        return targets.Count;
+    }
+
     public static bool MinimizeWindow(IntPtr hWnd) => hWnd != IntPtr.Zero && ShowWindow(hWnd, SW_MINIMIZE);
     public static bool MaximizeWindow(IntPtr hWnd) => hWnd != IntPtr.Zero && ShowWindow(hWnd, SW_MAXIMIZE);
     public static bool RestoreWindow(IntPtr hWnd) => hWnd != IntPtr.Zero && ShowWindow(hWnd, SW_RESTORE);

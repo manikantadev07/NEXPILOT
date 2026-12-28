@@ -861,6 +861,12 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             return new ActionResult(true, AssistantState.Done,
                 wins.Count == 0 ? "No visible windows found." : "Open windows: " + string.Join(", ", wins));
         }
+        if (action == "split_screen")
+        {
+            int arranged = Win32Interop.SplitTopTwoWindows("NexPilot Cue", "NexPilot");
+            return new ActionResult(arranged > 0, arranged > 0 ? AssistantState.Done : AssistantState.Error,
+                arranged >= 2 ? "Split top 2 windows side-by-side." : (arranged == 1 ? "Snapped active window to the left half." : "No visible windows to split."));
+        }
         IntPtr hwnd = string.IsNullOrWhiteSpace(targetWindow)
             ? Win32Interop.GetForegroundWindow()
             : Win32Interop.FindVisibleWindowByTitleOrProcess(CommandParser.NormalizeAppAlias(targetWindow));
@@ -873,6 +879,13 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             title.Equals("NexPilot", StringComparison.OrdinalIgnoreCase))
         {
             return new ActionResult(false, AssistantState.Error, "Cannot minimize or close NexPilot's own overlay; focus another app first.");
+        }
+        if (action is "snap_left" or "snap_right")
+        {
+            var side = action == "snap_left" ? "left" : "right";
+            var snapped = Win32Interop.SnapWindow(hwnd, side);
+            return new ActionResult(snapped, snapped ? AssistantState.Done : AssistantState.Error,
+                snapped ? $"Snapped {title} to the {side} half." : $"Could not snap {title}.");
         }
         var verb = action switch { "minimize" => "Minimized", "maximize" => "Maximized", "restore" => "Restored", "close" => "Closed", _ => action };
 
@@ -1056,7 +1069,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
                 foreach (var cand in byokBlender)
                 {
                     using var aiCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    aiCts.CancelAfter(TimeSpan.FromSeconds(11));
+                    aiCts.CancelAfter(TimeSpan.FromSeconds(5.5));
                     var aiRes = cand.Profile.Kind == AiProviderKind.Gemini
                         ? await _gemini.GenerateTextAsync(cand.ApiKey!, cand.Model,
                             $"Create detailed Blender 3D scene: {prompt}\nSave .blend to: {blendPath}", blenderSysPrompt, aiCts.Token,
@@ -1184,7 +1197,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             foreach (var cand in byokWeb)
             {
                 using var aiCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                aiCts.CancelAfter(TimeSpan.FromSeconds(11));
+                aiCts.CancelAfter(TimeSpan.FromSeconds(5.5));
                 var r = cand.Profile.Kind == AiProviderKind.Gemini
                     ? await _gemini.GenerateTextAsync(cand.ApiKey!, cand.Model,
                         $"Business profile & goal: {profilePrompt}", webSysPrompt, aiCts.Token,
@@ -1206,6 +1219,95 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         site ??= WebsiteBuilderPlanner.BuildModernTemplate(profilePrompt);
         var saved = await WebsiteAutomation.SaveAndOpenAsync(site, ct);
         return new ActionResult(saved.Ok, saved.Ok ? AssistantState.Done : AssistantState.Error, saved.Message, saved.Ok ? null : "web_save_failed");
+    }
+
+    /// <summary>
+    /// Fast <=5s text helper for V18.0: tries active non-cooled-down BYOK key (4.0s cap),
+    /// then falls back immediately to the top-3 hedged Vercel Proxy /api/text endpoint (5.0s cap).
+    /// </summary>
+    private async Task<(bool Ok, string Text, string? Error)> RunFastTextWithAuthAsync(string prompt, string systemPrompt, int maxTokens, CancellationToken ct)
+    {
+        foreach (var cand in GetDirectByokCandidates(needsVision: false))
+        {
+            try
+            {
+                using var fastCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                fastCts.CancelAfter(TimeSpan.FromSeconds(4.0));
+                var r = cand.Profile.Kind == AiProviderKind.Gemini
+                    ? await _gemini.GenerateTextAsync(cand.ApiKey!, cand.Model, prompt, systemPrompt, fastCts.Token, maxOutputTokens: maxTokens)
+                    : await _multiAi.GenerateTextAsync(cand.Profile, cand.ApiKey, cand.BaseUrl, cand.Model, prompt, systemPrompt, fastCts.Token, maxTokens: maxTokens);
+                if (r.Ok && !string.IsNullOrWhiteSpace(r.Text))
+                    return (true, r.Text.Trim(), null);
+                MarkDirectCooldown(cand.Profile.Id, cand.ApiKey, r.Error);
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Warn("FastText", $"BYOK skip ({cand.Label}): {ex.Message}");
+            }
+        }
+
+        var auth = GetGeminiAuth();
+        if (!string.IsNullOrWhiteSpace(auth.ProxyUrl) && !string.IsNullOrWhiteSpace(auth.ProxyToken))
+        {
+            using var pxCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            pxCts.CancelAfter(TimeSpan.FromSeconds(5.0));
+            var pr = await _gemini.GenerateTextViaProxyAsync(auth.ProxyUrl!, auth.ProxyToken!, $"{systemPrompt}\n\n{prompt}", pxCts.Token);
+            if (pr.Ok && !string.IsNullOrWhiteSpace(pr.Text))
+                return (true, pr.Text.Trim(), null);
+            return (false, "", pr.Error ?? "Proxy unavailable.");
+        }
+        return (false, "", "No AI key or Cloud Proxy configured.");
+    }
+
+    public Task<ActionResult> ExecuteChangeWallpaperAsync(string? themeOrPath, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var res = SkydiveSuite.ChangeWallpaper(themeOrPath);
+        return Task.FromResult(new ActionResult(res.Ok, res.Ok ? AssistantState.Done : AssistantState.Error, res.Message, res.Ok ? null : "wallpaper_failed"));
+    }
+
+    public async Task<ActionResult> ExecuteEditPhotoAsync(string mode, string instruction, string? nameHint, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var res = await SkydiveSuite.EditPhotoAsync(mode, instruction, nameHint, ct);
+        return new ActionResult(res.Ok, res.Ok ? AssistantState.Done : AssistantState.Error, res.Message, res.Ok ? null : "photo_edit_failed");
+    }
+
+    public async Task<ActionResult> ExecuteResearchNotesAsync(string topic, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        const string sys =
+            "Create a concise, accurate Markdown comparison table with clear columns (Feature, Option A, Option B, Notes) and a 2-bullet verdict. Return ONLY clean Markdown.";
+        var ai = await RunFastTextWithAuthAsync($"Research and build a comparison table for: {topic}", sys, 900, ct);
+        var table = ai.Ok
+            ? ai.Text
+            : $"| Aspect | Details |\n| :--- | :--- |\n| Topic | {topic} |\n| Note | Live Cloud AI was temporarily busy; open browser search to verify current specs/prices. |";
+        var saved = await SkydiveSuite.SaveAndOpenResearchNotesAsync(topic, table, ct);
+        return new ActionResult(saved.Ok, saved.Ok ? AssistantState.Done : AssistantState.Error, saved.Message, saved.Ok ? null : "notes_failed");
+    }
+
+    public async Task<ActionResult> ExecuteTranslateTextAsync(string text, string targetLanguage, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        bool hasTelugu = text.Any(c => c is >= '\u0C00' and <= '\u0C7F');
+        string target = targetLanguage.Equals("auto", StringComparison.OrdinalIgnoreCase)
+            ? (hasTelugu ? "English" : "Telugu")
+            : (targetLanguage.Equals("telugu", StringComparison.OrdinalIgnoreCase) ? "Telugu" : "English");
+
+        var sys = $"Translate the user text accurately and naturally into {target}. Return ONLY the translated text.";
+        var res = await RunFastTextWithAuthAsync(text, sys, 400, ct);
+        if (!res.Ok)
+            return new ActionResult(false, AssistantState.Error, $"Translation unavailable: {res.Error}", "translate_failed");
+
+        SkydiveSuite.TrySetClipboard(res.Text);
+        return new ActionResult(true, AssistantState.Done, $"{target}: {res.Text}");
+    }
+
+    public Task<ActionResult> ExecuteJobAssistAsync(string query, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var res = SkydiveSuite.PrepareJobApply(query);
+        return Task.FromResult(new ActionResult(res.Ok, res.Ok ? AssistantState.Done : AssistantState.Error, res.Message, res.Ok ? null : "job_assist_failed"));
     }
 
     public Task<ActionResult> ExecuteCreateUnityProjectAsync(string prompt, CancellationToken ct)

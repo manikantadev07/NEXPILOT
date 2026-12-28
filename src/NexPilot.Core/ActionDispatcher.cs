@@ -25,6 +25,11 @@ public interface IActionExecutor
     Task<ActionResult> ExecuteLinuxLessonAsync(string input, CancellationToken ct);
     Task<ActionResult> ExecuteEditVideoAsync(string instruction, string? fileHint, CancellationToken ct);
     Task<ActionResult> ExecuteGenerateWebsiteAsync(string profilePrompt, CancellationToken ct);
+    Task<ActionResult> ExecuteChangeWallpaperAsync(string? themeOrPath, CancellationToken ct);
+    Task<ActionResult> ExecuteEditPhotoAsync(string mode, string instruction, string? nameHint, CancellationToken ct);
+    Task<ActionResult> ExecuteResearchNotesAsync(string topic, CancellationToken ct);
+    Task<ActionResult> ExecuteTranslateTextAsync(string text, string targetLanguage, CancellationToken ct);
+    Task<ActionResult> ExecuteJobAssistAsync(string query, CancellationToken ct);
     Task<ActionResult> ExecuteTypeTextAsync(string text, ExecutionContextSnapshot ctx, CancellationToken ct, bool clearExisting = false, bool pressEnter = false);
     Task<ActionResult> ExecutePressKeyAsync(string keyName, ExecutionContextSnapshot ctx, CancellationToken ct);
     Task<ActionResult> ExecuteSearchYouTubeAsync(string query, ExecutionContextSnapshot ctx, CancellationToken ct);
@@ -103,6 +108,11 @@ public sealed class ActionDispatcher
         ActionType.LinuxLesson => "linux_lesson",
         ActionType.EditVideo => "edit_video",
         ActionType.GenerateWebsite => "generate_website",
+        ActionType.ChangeWallpaper => "change_wallpaper",
+        ActionType.EditPhoto => "edit_photo",
+        ActionType.ResearchNotes => "research_notes",
+        ActionType.TranslateText => "translate_text",
+        ActionType.JobAssist => "job_assist",
         ActionType.TypeText => "type_text",
         ActionType.PressKey => "press_key",
         ActionType.SearchYouTube => "search_youtube",
@@ -210,8 +220,8 @@ public sealed class ActionDispatcher
                 return null;
 
             case ActionType.WindowAction:
-                if (p.Direction is not ("minimize" or "maximize" or "restore" or "close" or "list"))
-                    return "Window action must be minimize, maximize, restore, close, or list.";
+                if (p.Direction is not ("minimize" or "maximize" or "restore" or "close" or "list" or "snap_left" or "snap_right" or "split_screen"))
+                    return "Window action must be minimize, maximize, restore, close, list, snap_left, snap_right, or split_screen.";
                 if (p.Target is { Length: > 120 })
                     return "Invalid window target.";
                 return null;
@@ -321,6 +331,33 @@ public sealed class ActionDispatcher
             case ActionType.GenerateWebsite:
                 if (string.IsNullOrWhiteSpace(p.Text) || p.Text.Length > 1000)
                     return "Business profile description must be between 1 and 1000 characters.";
+                return null;
+
+            case ActionType.ChangeWallpaper:
+                if (p.Text is { Length: > 260 })
+                    return "Wallpaper path or theme is too long.";
+                return null;
+
+            case ActionType.EditPhoto:
+                if (p.Direction is not ("enhance" or "remove_bg" or "thumbnail"))
+                    return "Photo edit mode must be enhance, remove_bg, or thumbnail.";
+                if (p.Text is { Length: > 260 })
+                    return "Photo instruction is too long.";
+                return null;
+
+            case ActionType.ResearchNotes:
+                if (string.IsNullOrWhiteSpace(p.Text) || p.Text.Length > 300)
+                    return "Research topic must be between 1 and 300 characters.";
+                return null;
+
+            case ActionType.TranslateText:
+                if (string.IsNullOrWhiteSpace(p.Text) || p.Text.Length > 1500)
+                    return "Translation text must be between 1 and 1500 characters.";
+                return null;
+
+            case ActionType.JobAssist:
+                if (string.IsNullOrWhiteSpace(p.Text) || p.Text.Length > 200)
+                    return "Job search query must be between 1 and 200 characters.";
                 return null;
 
             case ActionType.TypeText:
@@ -566,6 +603,36 @@ public sealed class ActionDispatcher
                     var webRes = await _executor.ExecuteGenerateWebsiteAsync(proposal.Text!, ct);
                     StateChanged?.Invoke(webRes.State, webRes.Message);
                     return webRes;
+
+                case ActionType.ChangeWallpaper:
+                    StateChanged?.Invoke(AssistantState.Opening, "Updating desktop wallpaper");
+                    var wpRes = await _executor.ExecuteChangeWallpaperAsync(proposal.Text, ct);
+                    StateChanged?.Invoke(wpRes.State, wpRes.Message);
+                    return wpRes;
+
+                case ActionType.EditPhoto:
+                    StateChanged?.Invoke(AssistantState.Opening, $"Editing photo ({proposal.Direction})");
+                    var phRes = await _executor.ExecuteEditPhotoAsync(proposal.Direction!, proposal.Text ?? "", proposal.Target, ct);
+                    StateChanged?.Invoke(phRes.State, phRes.Message);
+                    return phRes;
+
+                case ActionType.ResearchNotes:
+                    StateChanged?.Invoke(AssistantState.Opening, "Researching comparison table");
+                    var rnRes = await _executor.ExecuteResearchNotesAsync(proposal.Text!, ct);
+                    StateChanged?.Invoke(rnRes.State, rnRes.Message);
+                    return rnRes;
+
+                case ActionType.TranslateText:
+                    StateChanged?.Invoke(AssistantState.Opening, "Translating");
+                    var trRes = await _executor.ExecuteTranslateTextAsync(proposal.Text!, proposal.Direction ?? "auto", ct);
+                    StateChanged?.Invoke(trRes.State, trRes.Message);
+                    return trRes;
+
+                case ActionType.JobAssist:
+                    StateChanged?.Invoke(AssistantState.Opening, "Preparing job search & draft");
+                    var jbRes = await _executor.ExecuteJobAssistAsync(proposal.Text!, ct);
+                    StateChanged?.Invoke(jbRes.State, jbRes.Message);
+                    return jbRes;
 
                 case ActionType.TypeText:
                     StateChanged?.Invoke(AssistantState.Typing, "Typing");

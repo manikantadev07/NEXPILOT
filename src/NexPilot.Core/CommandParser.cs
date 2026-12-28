@@ -500,11 +500,83 @@ public static partial class CommandParser
                 return new ActionProposal(id, ActionType.SearchInstallApp, generation, Target: target);
         }
 
-        // Creative shortcuts: YouTube thumbnail maker & free sound effects (SFX) search
+        // Creative shortcuts: YouTube thumbnail maker (quoted title or "generate"/"local" builds crisp 1280x720 PNG locally; bare phrase opens Canva)
+        bool hasQuotedThumbTitle = Regex.IsMatch(raw, "[\"“”'][^\"“”']{2,48}[\"“”']");
+        if (!lower.Contains("video") && !lower.Contains("వీడియో") &&
+            (hasQuotedThumbTitle || lower.Contains("generate thumbnail") || lower.Contains("local thumbnail")) &&
+            (Regex.IsMatch(lower, @"\b(?:create|make|build|generate|design)\s+(?:a\s+|an\s+)?(?:youtube\s+|local\s+)?thumbnail\b", RegexOptions.IgnoreCase) ||
+             lower.Contains("థంబ్‌నెయిల్ తయారు") || lower.Contains("థంబ్నెయిల్ తయారు")))
+            return new ActionProposal(id, ActionType.EditPhoto, generation, Direction: "thumbnail", Text: raw);
+
         if (Regex.IsMatch(lower, @"\b(?:create|make|design|open)\s+(?:a\s+|youtube\s+)?thumbnail\b", RegexOptions.IgnoreCase) ||
             lower.Contains("థంబ్ నెయిల్", StringComparison.OrdinalIgnoreCase) ||
             lower.Contains("థంబ్‌నెయిల్", StringComparison.OrdinalIgnoreCase))
             return new ActionProposal(id, ActionType.OpenSite, generation, Target: "Canva Thumbnails", Url: "https://www.canva.com/create/youtube-thumbnails/");
+
+        // V18.0 Skydive-parity local & fast productivity commands (English + Telugu)
+        if (Regex.IsMatch(lower, @"^(?:split\s+screen|tile\s+windows|side\s+by\s+side)$", RegexOptions.IgnoreCase) ||
+            lower.Contains("స్క్రీన్ స్ప్లిట్") || lower.Contains("స్ప్లిట్ స్క్రీన్"))
+            return new ActionProposal(id, ActionType.WindowAction, generation, Direction: "split_screen");
+
+        if (Regex.IsMatch(lower, @"^(?:snap(?:\s+window)?\s+(?:to\s+)?left|move\s+window\s+left|window\s+left)$", RegexOptions.IgnoreCase) ||
+            lower.Contains("ఎడమవైపు స్నాప్") || lower.Contains("లెఫ్ట్ స్నాప్"))
+            return new ActionProposal(id, ActionType.WindowAction, generation, Direction: "snap_left");
+
+        if (Regex.IsMatch(lower, @"^(?:snap(?:\s+window)?\s+(?:to\s+)?right|move\s+window\s+right|window\s+right)$", RegexOptions.IgnoreCase) ||
+            lower.Contains("కుడివైపు స్నాప్") || lower.Contains("రైట్ స్నాప్"))
+            return new ActionProposal(id, ActionType.WindowAction, generation, Direction: "snap_right");
+
+        var wpMatch = Regex.Match(raw, @"^(?:change|set|update)\s+(?:desktop\s+)?wallpaper(?:\s+(?:to|with))?\s*(.*)$", RegexOptions.IgnoreCase);
+        if (wpMatch.Success)
+            return new ActionProposal(id, ActionType.ChangeWallpaper, generation, Text: wpMatch.Groups[1].Value.Trim());
+        if (lower.Contains("వాల్‌పేపర్ మార్చు") || lower.Contains("వాల్ పేపర్ మార్చు") || lower.Contains("వాల్‌పేపర్ సెట్") || lower.Contains("వాల్ పేపర్ సెట్"))
+            return new ActionProposal(id, ActionType.ChangeWallpaper, generation, Text: raw);
+
+        // IRCTC train search shortcut (stops safely before login / CAPTCHA / UPI payment!)
+        if (Regex.IsMatch(lower, @"\b(?:irctc|book\s+(?:a\s+)?train|train\s+tickets?|train\s+search|check\s+trains?)\b", RegexOptions.IgnoreCase) ||
+            lower.Contains("రైలు టికెట్") || lower.Contains("ట్రైన్ టికెట్") || lower.Contains("ఐఆర్‌సిటిసి") || lower.Contains("ట్రైన్ బుక్"))
+            return new ActionProposal(id, ActionType.OpenSite, generation, Target: "IRCTC", Url: "https://www.irctc.co.in/nget/train-search");
+
+        // Job apply / search assistant (opens LinkedIn/Naukri/Indeed + clipboard summary; pauses before Submit)
+        var jobMatch = Regex.Match(raw, @"^(?:auto\s+)?(?:apply|find|search)\s+(?:for\s+)?jobs?(?:\s+(?:for|as|in|on)\s+(.+))?$", RegexOptions.IgnoreCase);
+        if (jobMatch.Success)
+            return new ActionProposal(id, ActionType.JobAssist, generation, Text: string.IsNullOrWhiteSpace(jobMatch.Groups[1].Value) ? "software developer" : jobMatch.Groups[1].Value.Trim());
+        if (lower.Contains("జాబ్ అప్లై") || lower.Contains("ఉద్యోగాలు వెతుకు") || lower.Contains("జాబ్స్ వెతుకు"))
+            return new ActionProposal(id, ActionType.JobAssist, generation, Text: raw);
+
+        // Research + comparison table in Notepad & styled HTML
+        var resMatch = Regex.Match(raw, @"^(?:research|compare)\s+(.+?)(?:\s+(?:comparison\s+table|table|in\s+notepad|in\s+notes))?$", RegexOptions.IgnoreCase);
+        if (resMatch.Success && (lower.Contains("table") || lower.Contains("notepad") || lower.Contains("notes") || lower.Contains(" vs ") || lower.Contains("compare")))
+            return new ActionProposal(id, ActionType.ResearchNotes, generation, Text: resMatch.Groups[1].Value.Trim());
+        if (lower.Contains("కంపారిజన్ టేబుల్") || (lower.Contains("రీసెర్చ్") && lower.Contains("నోట్")))
+            return new ActionProposal(id, ActionType.ResearchNotes, generation, Text: raw);
+
+        // Real-time Telugu <-> English translator
+        var trEn = Regex.Match(raw, @"^translate\s+(?:to|into)\s+(telugu|english)\s*:?\s*(.+)$", RegexOptions.IgnoreCase);
+        if (trEn.Success)
+            return new ActionProposal(id, ActionType.TranslateText, generation, Direction: trEn.Groups[1].Value.ToLowerInvariant(), Text: trEn.Groups[2].Value.Trim());
+        var trAuto = Regex.Match(raw, @"^translate\s*:?\s+(.+)$", RegexOptions.IgnoreCase);
+        if (trAuto.Success && trAuto.Groups[1].Value.Trim().Length > 1)
+            return new ActionProposal(id, ActionType.TranslateText, generation, Direction: "auto", Text: trAuto.Groups[1].Value.Trim());
+        var trTe = Regex.Match(raw, @"^(.+?)\s*(?:తెలుగులోకి|ఇంగ్లీష్‌లోకి|ఇంగ్లీషులోకి)\s*(?:అనువదించు|ట్రాన్స్‌లేట్\s*చెయ్|ట్రాన్స్లేట్\s*చెయ్)$", RegexOptions.IgnoreCase);
+        if (trTe.Success)
+            return new ActionProposal(id, ActionType.TranslateText, generation, Direction: lower.Contains("తెలుగులోకి") ? "telugu" : "english", Text: trTe.Groups[1].Value.Trim());
+
+        // Local Photo Enhance / Background Removal / YouTube Thumbnail Maker (keeps video ops in EditVideo!)
+        if (!lower.Contains("video") && !lower.Contains("వీడియో"))
+        {
+            if (Regex.IsMatch(lower, @"\b(?:remove|erase|delete)\s+(?:the\s+)?(?:photo|image|picture)?\s*background\b|\bno\s+background\b", RegexOptions.IgnoreCase) ||
+                lower.Contains("ఫోటో బ్యాక్‌గ్రౌండ్") || lower.Contains("బ్యాక్‌గ్రౌండ్ రిమూవ్") || lower.Contains("బ్యాక్గ్రౌండ్ రిమూవ్"))
+                return new ActionProposal(id, ActionType.EditPhoto, generation, Direction: "remove_bg", Text: raw);
+
+            if (Regex.IsMatch(lower, @"\b(?:enhance|upscale|sharpen|improve|fix|brighten)\s+(?:the\s+|my\s+|latest\s+)?(?:photo|image|picture|pic)\b", RegexOptions.IgnoreCase) ||
+                lower.Contains("ఫోటో ఎన్‌హాన్స్") || lower.Contains("ఫోటో క్వాలిటీ పెంచు"))
+                return new ActionProposal(id, ActionType.EditPhoto, generation, Direction: "enhance", Text: raw);
+
+            if (Regex.IsMatch(lower, @"\b(?:create|make|build|generate|design)\s+(?:a\s+|an\s+)?(?:youtube\s+)?thumbnail\b", RegexOptions.IgnoreCase) ||
+                lower.Contains("థంబ్‌నెయిల్ తయారు") || lower.Contains("థంబ్నెయిల్ తయారు"))
+                return new ActionProposal(id, ActionType.EditPhoto, generation, Direction: "thumbnail", Text: raw);
+        }
 
         // Local FFmpeg Video Editing Pipeline (V17.4 — trim, 9:16 short, mute, mp3, thumbnail, speed, compress, add audio/voiceover, transition, logo overlay, green-screen bg, text caption)
         if (IsVideoEditCommand(lower))
@@ -599,14 +671,15 @@ public static partial class CommandParser
             lower.Contains("reel", StringComparison.OrdinalIgnoreCase) || lower.Contains("రీల్", StringComparison.OrdinalIgnoreCase) ||
             lower.Contains("షార్ట్", StringComparison.OrdinalIgnoreCase))
         {
-            if (Regex.IsMatch(lower, @"\b(trim|cut|mute|remove\s+audio|strip\s+audio|extract\s+audio|to\s+mp3|compress|reduce\s+size|speed\s*up|slow\s*mo|slow\s+motion|vertical|9:16|add\s+(?:music|audio|bgm|sfx|sound|voiceover|logo|watermark|text|caption|transition|fade)|replace\s+background|remove\s+background|green\s+screen|save\s+thumbnail|extract\s+thumbnail|edit\s+video|fade\s+in|fade\s+out|transition)\b", RegexOptions.IgnoreCase))
+            if (Regex.IsMatch(lower, @"\b(trim|cut|mute|remove\s+audio|strip\s+audio|extract\s+audio|to\s+mp3|compress|reduce\s+size|speed\s*up|slow\s*mo|slow\s+motion|vertical|9:16|add\s+(?:music|audio|bgm|sfx|sound|voiceover|logo|watermark|text|caption|transition|fade)|replace\s+background|remove\s+background|green\s+screen|save\s+thumbnail|extract\s+thumbnail|edit\s+video|fade\s+in|fade\s+out|transition|rough\s*cut|remove\s+silence|cut\s+silence|remove\s+pauses?|sync\s+audio|audio\s+sync|normalize\s+audio|loudness)\b", RegexOptions.IgnoreCase))
                 return true;
             if (lower.Contains("కట్") || lower.Contains("ట్రిమ్") || lower.Contains("మ్యూట్") ||
                 lower.Contains("ఆడియో తీసే") || lower.Contains("ఆడియో ఎక్స్") || lower.Contains("కంప్రెస్") ||
                 lower.Contains("స్పీడ్") || lower.Contains("స్లో మోషన్") || lower.Contains("ట్రాన్సిషన్") ||
                 lower.Contains("లోగో") || lower.Contains("వాయిస్ ఓవర్") || lower.Contains("బ్యాక్‌గ్రౌండ్") ||
                 lower.Contains("బ్యాక్గ్రౌండ్") || lower.Contains("ఎడిట్") || lower.Contains("మ్యూజిక్ యాడ్") ||
-                lower.Contains("సౌండ్ ఎఫెక్ట్ యాడ్") || lower.Contains("షార్ట్ గా మార్చు") || lower.Contains("రీల్ గా మార్చు"))
+                lower.Contains("సౌండ్ ఎఫెక్ట్ యాడ్") || lower.Contains("షార్ట్ గా మార్చు") || lower.Contains("రీల్ గా మార్చు") ||
+                lower.Contains("రఫ్ కట్") || lower.Contains("సైలెన్స్") || lower.Contains("ఆడియో సింక్"))
                 return true;
         }
         return false;

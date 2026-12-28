@@ -212,9 +212,11 @@ public static class VideoAutomation
         string? audioPath = op == VideoEditOp.AddAudio ? FindLatestLocalAudio(null) : null;
         string? imagePath = op is VideoEditOp.LogoOverlay or VideoEditOp.ChromaKeyBg ? FindLatestLocalImage(op == VideoEditOp.LogoOverlay ? "logo" : null) : null;
         bool hasAudio = await HasAudioStreamAsync(inputPath, ct);
-        double? durationSec = op == VideoEditOp.FadeTransition ? await ProbeDurationSecondsAsync(inputPath, ct) : null;
+        double? durationSec = op is VideoEditOp.FadeTransition or VideoEditOp.AutoRoughCut ? await ProbeDurationSecondsAsync(inputPath, ct) : null;
 
         Directory.CreateDirectory(OutputRoot);
+        if (op == VideoEditOp.AutoRoughCut)
+            return await ExecuteAutoRoughCutAsync(ffmpeg, inputPath, hasAudio, durationSec, ct);
         string? tempCaptionFile = null;
         if (op == VideoEditOp.TextOverlay)
         {
@@ -282,5 +284,109 @@ public static class VideoAutomation
                 try { File.Delete(tempCaptionFile); } catch { }
             }
         }
+    }
+
+    /// <summary>
+    /// Frame-accurate A/V jump-cut rough cut using ffmpeg silencedetect -> trim/atrim/concat filtergraph.
+    /// Keeps audio and video 100% locked in sync; falls back to loudnorm voice polish if no pauses are found.
+    /// </summary>
+    private static async Task<VideoRunResult> ExecuteAutoRoughCutAsync(
+        string ffmpeg, string inputPath, bool hasAudio, double? durationSec, CancellationToken ct)
+    {
+        if (!hasAudio)
+            return new VideoRunResult(false, "Auto rough-cut needs an audio track to detect pauses.", inputPath);
+
+        var totalDur = durationSec ?? await ProbeDurationSecondsAsync(inputPath, ct) ?? 0;
+        var outPath = VideoEditPlanner.BuildSafeOutputPath(inputPath, OutputRoot, "roughcut", ".mp4");
+
+        // 1. Detect dead pauses (-35dB, >= 0.65s)
+        var detectPsi = new ProcessStartInfo(ffmpeg)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+        foreach (var a in new[] { "-hide_banner", "-i", inputPath, "-af", "silencedetect=noise=-35dB:d=0.65", "-f", "null", "-" })
+            detectPsi.ArgumentList.Add(a);
+
+        var silences = new List<(double Start, double End)>();
+        using (var dp = Process.Start(detectPsi))
+        {
+            if (dp is not null)
+            {
+                var stderr = await dp.StandardError.ReadToEndAsync(ct);
+                _ = await dp.StandardOutput.ReadToEndAsync(ct);
+                await dp.WaitForExitAsync(ct);
+                double? openStart = null;
+                foreach (var line in stderr.Split('\n'))
+                {
+                    var sm = System.Text.RegularExpressions.Regex.Match(line, @"silence_start:\s*([0-9.]+)");
+                    if (sm.Success && double.TryParse(sm.Groups[1].Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var st))
+                        openStart = st;
+                    var em = System.Text.RegularExpressions.Regex.Match(line, @"silence_end:\s*([0-9.]+)");
+                    if (em.Success && openStart.HasValue && double.TryParse(em.Groups[1].Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var en))
+                    {
+                        silences.Add((openStart.Value, en));
+                        openStart = null;
+                    }
+                }
+                if (openStart.HasValue && totalDur > openStart.Value)
+                    silences.Add((openStart.Value, totalDur));
+            }
+        }
+
+        // 2. Invert silence intervals into speech keep-segments (padding 0.08s, max 24 spans for fast graph)
+        var keeps = new List<(double S, double E)>();
+        double cursor = 0.0;
+        const double pad = 0.08;
+        foreach (var (s, e) in silences)
+        {
+            var segEnd = Math.Min(totalDur > 0 ? totalDur : e, s + pad);
+            if (segEnd - cursor >= 0.25)
+                keeps.Add((cursor, segEnd));
+            cursor = Math.Max(cursor, e - pad);
+        }
+        if (totalDur > 0 && totalDur - cursor >= 0.25)
+            keeps.Add((cursor, totalDur));
+        if (keeps.Count > 24)
+            keeps = keeps.Take(24).ToList();
+
+        List<string> args;
+        string msg;
+        if (silences.Count == 0 || keeps.Count == 0)
+        {
+            args = ["-y", "-i", inputPath, "-c:v", "copy", "-af", "loudnorm=I=-16:TP=-1.5:LRA=11", "-c:a", "aac", "-movflags", "+faststart", outPath];
+            msg = $"No long pauses detected; polished & normalized audio at {Path.GetFileName(outPath)}.";
+        }
+        else
+        {
+            var fc = new StringBuilder();
+            var concatInputs = new StringBuilder();
+            for (int i = 0; i < keeps.Count; i++)
+            {
+                var (s, e) = keeps[i];
+                var sStr = s.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+                var eStr = e.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+                fc.Append($"[0:v]trim=start={sStr}:end={eStr},setpts=PTS-STARTPTS[v{i}];");
+                fc.Append($"[0:a]atrim=start={sStr}:end={eStr},asetpts=PTS-STARTPTS[a{i}];");
+                concatInputs.Append($"[v{i}][a{i}]");
+            }
+            fc.Append($"{concatInputs}concat=n={keeps.Count}:v=1:a=1[outv][outa]");
+            args =
+            [
+                "-y", "-i", inputPath, "-filter_complex", fc.ToString(),
+                "-map", "[outv]", "-map", "[outa]",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
+                "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", outPath
+            ];
+            msg = $"Auto rough-cut removed {silences.Count} silent pause(s) with locked A/V sync ({keeps.Count} speech clips): {Path.GetFileName(outPath)}.";
+        }
+
+        var (ok, err) = await SkydiveSuite.RunFfmpegArgsAsync(ffmpeg, args, ct);
+        if (!ok || !File.Exists(outPath) || new FileInfo(outPath).Length == 0)
+            return new VideoRunResult(false, $"Auto rough-cut failed: {err}", inputPath);
+        try { Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{outPath}\"") { UseShellExecute = true }); } catch { }
+        return new VideoRunResult(true, msg, inputPath, outPath);
     }
 }

@@ -66,6 +66,21 @@ public sealed class FakeExecutor : IActionExecutor
     public Task<ActionResult> ExecuteGenerateWebsiteAsync(string profilePrompt, CancellationToken ct) =>
         Task.FromResult(new ActionResult(true, AssistantState.Done, $"Generated website: {profilePrompt}"));
 
+    public Task<ActionResult> ExecuteChangeWallpaperAsync(string? themeOrPath, CancellationToken ct) =>
+        Task.FromResult(new ActionResult(true, AssistantState.Done, $"Changed wallpaper: {themeOrPath}"));
+
+    public Task<ActionResult> ExecuteEditPhotoAsync(string mode, string instruction, string? nameHint, CancellationToken ct) =>
+        Task.FromResult(new ActionResult(true, AssistantState.Done, $"Edited photo ({mode}): {instruction}"));
+
+    public Task<ActionResult> ExecuteResearchNotesAsync(string topic, CancellationToken ct) =>
+        Task.FromResult(new ActionResult(true, AssistantState.Done, $"Research notes: {topic}"));
+
+    public Task<ActionResult> ExecuteTranslateTextAsync(string text, string targetLanguage, CancellationToken ct) =>
+        Task.FromResult(new ActionResult(true, AssistantState.Done, $"Translated to {targetLanguage}: {text}"));
+
+    public Task<ActionResult> ExecuteJobAssistAsync(string query, CancellationToken ct) =>
+        Task.FromResult(new ActionResult(true, AssistantState.Done, $"Job assist: {query}"));
+
     public Task<ActionResult> ExecuteOpenSiteAsync(string url, CancellationToken ct) =>
         Task.FromResult(new ActionResult(true, AssistantState.Done, $"Opened {url}"));
 
@@ -1025,6 +1040,51 @@ public class NexPilotTests
         Assert.NotNull(p);
         Assert.Equal(ActionType.CreateBlenderScene, p.Type);
         Assert.Contains(expectedContains, p.Text ?? "", StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData("split screen", ActionType.WindowAction, "split_screen")]
+    [InlineData("snap window left", ActionType.WindowAction, "snap_left")]
+    [InlineData("snap window right", ActionType.WindowAction, "snap_right")]
+    [InlineData("స్క్రీన్ స్ప్లిట్ చెయ్", ActionType.WindowAction, "split_screen")]
+    [InlineData("change wallpaper to emerald", ActionType.ChangeWallpaper, "emerald")]
+    [InlineData("వాల్‌పేపర్ మార్చు", ActionType.ChangeWallpaper, "వాల్")]
+    [InlineData("enhance my photo", ActionType.EditPhoto, "enhance")]
+    [InlineData("remove background from photo", ActionType.EditPhoto, "remove_bg")]
+    [InlineData("create youtube thumbnail \"AI STUDIO\"", ActionType.EditPhoto, "thumbnail")]
+    [InlineData("ఫోటో ఎన్‌హాన్స్ చెయ్", ActionType.EditPhoto, "enhance")]
+    [InlineData("compare iPhone 16 vs S25 in notepad", ActionType.ResearchNotes, "iPhone 16")]
+    [InlineData("translate to telugu: good morning", ActionType.TranslateText, "telugu")]
+    [InlineData("translate to english: నమస్కారం", ActionType.TranslateText, "english")]
+    [InlineData("apply jobs for flutter developer", ActionType.JobAssist, "flutter developer")]
+    [InlineData("book train ticket", ActionType.OpenSite, "irctc.co.in")]
+    [InlineData("రైలు టికెట్ బుక్ చెయ్", ActionType.OpenSite, "irctc.co.in")]
+    [InlineData("remove silence from video", ActionType.EditVideo, "remove silence")]
+    [InlineData("sync audio on video", ActionType.EditVideo, "sync audio")]
+    public void ParsesV18SkydiveParityCommands(string input, ActionType expectedType, string expectedContains)
+    {
+        var p = CommandParser.TryParseLocal(input, 1);
+        Assert.NotNull(p);
+        Assert.Equal(expectedType, p.Type);
+        Assert.Null(ActionDispatcher.ValidateProposal(p));
+        var actual = expectedType switch
+        {
+            ActionType.WindowAction or ActionType.EditPhoto or ActionType.TranslateText => p.Direction ?? "",
+            ActionType.OpenSite => p.Url ?? "",
+            _ => p.Text ?? ""
+        };
+        Assert.Contains(expectedContains, actual, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void PlansVideoAudioSyncAndAutoRoughCutSafely()
+    {
+        Assert.Equal(VideoEditOp.AudioSync, VideoEditPlanner.DetectOperation("sync audio on video"));
+        Assert.Equal(VideoEditOp.AutoRoughCut, VideoEditPlanner.DetectOperation("auto rough cut remove silence"));
+        var syncPlan = VideoEditPlanner.BuildPlan("sync audio offset 150ms", @"C:\Videos\clip.mp4", @"C:\Videos\out", inputHasAudio: true);
+        Assert.True(syncPlan.Ok);
+        Assert.Contains("-itsoffset", syncPlan.FfmpegArgs);
+        Assert.Contains("loudnorm=I=-16:TP=-1.5:LRA=11", string.Join(" ", syncPlan.FfmpegArgs));
     }
 
     [Theory]

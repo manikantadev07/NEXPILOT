@@ -17,7 +17,9 @@ public enum VideoEditOp
     TextOverlay,
     FadeTransition,
     LogoOverlay,
-    ChromaKeyBg
+    ChromaKeyBg,
+    AudioSync,
+    AutoRoughCut
 }
 
 public sealed record VideoEditPlan(
@@ -153,6 +155,14 @@ public static class VideoEditPlanner
         if (Regex.IsMatch(p, @"\b(add\s+(?:text|caption|title|watermark)|overlay\s+text|caption)\b") ||
             p.Contains("టెక్స్ట్ యాడ్") || p.Contains("క్యాప్షన్"))
             return VideoEditOp.TextOverlay;
+
+        if (Regex.IsMatch(p, @"\b(remove\s+silence|cut\s+silence|jump\s*cut|rough\s*cut|auto\s+cut|trim\s+pauses?|remove\s+pauses?)\b") ||
+            p.Contains("సైలెన్స్ తీసే") || p.Contains("రఫ్ కట్") || p.Contains("పాజ్‌లు తీసే"))
+            return VideoEditOp.AutoRoughCut;
+
+        if (Regex.IsMatch(p, @"\b(sync\s+audio|audio\s+sync|normalize\s+audio|fix\s+audio|level\s+audio|loudness|boost\s+voice)\b") ||
+            p.Contains("ఆడియో సింక్") || p.Contains("వాయిస్ నార్మలైజ్"))
+            return VideoEditOp.AudioSync;
 
         if (Regex.IsMatch(p, @"\b(trim|cut|clip|split|crop\s+time)\b") ||
             p.Contains("కట్") || p.Contains("ట్రిమ్") || p.Contains("క్లిప్"))
@@ -404,6 +414,40 @@ public static class VideoEditPlanner
                     return new VideoEditPlan(true, op, inputPath, outPath, args,
                         $"Applied green-screen chroma key onto studio backdrop (#0F172A): {Path.GetFileName(outPath)}.");
                 }
+            }
+
+            case VideoEditOp.AudioSync:
+            {
+                if (!inputHasAudio)
+                    return new VideoEditPlan(false, op, inputPath, "", [], "", "This video has no audio track to sync or normalize.");
+                var outPath = BuildSafeOutputPath(inputPath, outputDir, "audiosync", ".mp4");
+                var args = new List<string> { "-y" };
+                var offMatch = Regex.Match(lower, @"(-?\d+(?:\.\d+)?)\s*(ms|s|sec)?\s*(?:offset|delay|shift)?");
+                if (lower.Contains("offset") || lower.Contains("delay") || lower.Contains("shift"))
+                {
+                    if (offMatch.Success && double.TryParse(offMatch.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var num))
+                    {
+                        var sec = offMatch.Groups[2].Value == "ms" ? num / 1000.0 : num;
+                        if (Math.Abs(sec) > 0.001 && Math.Abs(sec) <= 30.0)
+                        {
+                            args.Add("-itsoffset");
+                            args.Add(string.Create(CultureInfo.InvariantCulture, $"{sec:0.###}"));
+                        }
+                    }
+                }
+                args.AddRange(["-i", inputPath, "-c:v", "copy", "-af", "loudnorm=I=-16:TP=-1.5:LRA=11", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", outPath]);
+                return new VideoEditPlan(true, op, inputPath, outPath, args,
+                    $"Synced and broadcast-normalized audio (-16 LUFS) to {Path.GetFileName(outPath)}.");
+            }
+
+            case VideoEditOp.AutoRoughCut:
+            {
+                if (!inputHasAudio)
+                    return new VideoEditPlan(false, op, inputPath, "", [], "", "Auto rough-cut needs an audio track to detect pauses.");
+                var outPath = BuildSafeOutputPath(inputPath, outputDir, "roughcut", ".mp4");
+                return new VideoEditPlan(true, op, inputPath, outPath,
+                    ["-y", "-i", inputPath, "-af", "silenceremove=start_periods=1:start_silence=0.35:start_threshold=-38dB:stop_periods=-1:stop_duration=0.65:stop_threshold=-38dB", "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-c:a", "aac", "-movflags", "+faststart", outPath],
+                    $"Created auto rough-cut (dead pauses removed) at {Path.GetFileName(outPath)}.");
             }
 
             case VideoEditOp.TextOverlay:
