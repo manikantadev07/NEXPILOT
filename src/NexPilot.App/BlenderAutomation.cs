@@ -132,29 +132,25 @@ public static class BlenderAutomation
         var blendPath = Path.Combine(projectDir, $"{slug}.blend");
         var glbPath = Path.Combine(projectDir, $"{slug}.glb");
 
-        string kind =
-            p.Contains("ramayan") || p.Contains("రామాయణ") || p.Contains("title") || p.Contains("టైటిల్") || p.Contains("logo") || p.Contains("లోగో") || p.Contains("arrow") || p.Contains("బాణం") || p.Contains("bow") || p.Contains("ధనుస్") ? "cinematic_title" :
-            p.Contains("car") || p.Contains("vehicle") || p.Contains("కారు") || p.Contains("కార్") ? "car" :
-            p.Contains("house") || p.Contains("home") || p.Contains("villa") || p.Contains("ఇల్లు") ? "house" :
-            p.Contains("city") || p.Contains("building") || p.Contains("tower") || p.Contains("నగరం") ? "city" :
-            p.Contains("tree") || p.Contains("forest") || p.Contains("nature") || p.Contains("చెట్టు") ? "tree" :
-            p.Contains("robot") || p.Contains("human") || p.Contains("character") || p.Contains("person") || p.Contains("హ్యూమన్") || p.Contains("రోబో") ? "humanoid" :
-            p.Contains("rocket") || p.Contains("spaceship") || p.Contains("రాకెట్") ? "rocket" :
-            p.Contains("game") || p.Contains("level") || p.Contains("platform") || p.Contains("island") || p.Contains("గేమ్") ? "game_level" :
-            p.Contains("room") || p.Contains("table") || p.Contains("chair") || p.Contains("furniture") ? "room" :
-            "showcase";
+        var kind = DetectTemplateKind(prompt);
 
         var sb = new StringBuilder();
         sb.AppendLine("import bpy");
+        sb.AppendLine("import bmesh");
         sb.AppendLine("import math");
+        sb.AppendLine("import mathutils");
         sb.AppendLine();
-        sb.AppendLine("# NexPilot V14 Safe Procedural Scene Builder");
+        sb.AppendLine("# NexPilot Blender Studio Safe Procedural Scene Builder");
         sb.AppendLine("bpy.ops.wm.read_factory_settings(use_empty=True)");
         sb.AppendLine();
         sb.AppendLine("""
+            def enable_nodes(datablock):
+                if bpy.app.version < (5, 0, 0) and hasattr(datablock, "use_nodes") and not datablock.use_nodes:
+                    datablock.use_nodes = True
+
             def make_mat(name, rgba, metallic=0.0, roughness=0.45, emission=None):
                 mat = bpy.data.materials.new(name=name)
-                mat.use_nodes = True
+                enable_nodes(mat)
                 bsdf = mat.node_tree.nodes.get("Principled BSDF")
                 if bsdf:
                     bsdf.inputs["Base Color"].default_value = rgba
@@ -166,36 +162,107 @@ public static class BlenderAutomation
                             bsdf.inputs["Emission Strength"].default_value = 3.0
                 return mat
 
+            def make_pbr_mat(name, rgba, metallic=0.0, roughness=0.4, emission=None, emission_strength=2.6, coat_weight=0.0, noise_scale=0.0, noise_strength=0.14, scale_voronoi=0.0, voronoi_strength=0.28, color_variation=None):
+                mat = bpy.data.materials.new(name=name)
+                enable_nodes(mat)
+                nt = mat.node_tree
+                bsdf = nt.nodes.get("Principled BSDF")
+                if bsdf is None:
+                    return mat
+                bsdf.inputs["Base Color"].default_value = rgba
+                bsdf.inputs["Metallic"].default_value = metallic
+                bsdf.inputs["Roughness"].default_value = roughness
+                if coat_weight > 0.0 and "Coat Weight" in bsdf.inputs:
+                    bsdf.inputs["Coat Weight"].default_value = coat_weight
+                    if "Coat Roughness" in bsdf.inputs:
+                        bsdf.inputs["Coat Roughness"].default_value = 0.18
+                if emission is not None and "Emission Color" in bsdf.inputs:
+                    bsdf.inputs["Emission Color"].default_value = emission
+                    if "Emission Strength" in bsdf.inputs:
+                        bsdf.inputs["Emission Strength"].default_value = emission_strength
+                tex_coord = None
+                last_normal = None
+                if scale_voronoi > 0.0 or noise_scale > 0.0:
+                    tex_coord = nt.nodes.new("ShaderNodeTexCoord")
+                if scale_voronoi > 0.0 and "Normal" in bsdf.inputs:
+                    mapping = nt.nodes.new("ShaderNodeMapping")
+                    mapping.inputs["Scale"].default_value = (1.0, 1.35, 1.0)
+                    nt.links.new(tex_coord.outputs["Object"], mapping.inputs["Vector"])
+                    vor = nt.nodes.new("ShaderNodeTexVoronoi")
+                    vor.feature = "DISTANCE_TO_EDGE"
+                    vor.inputs["Scale"].default_value = scale_voronoi
+                    vor.inputs["Randomness"].default_value = 0.72
+                    nt.links.new(mapping.outputs["Vector"], vor.inputs["Vector"])
+                    ramp = nt.nodes.new("ShaderNodeValToRGB")
+                    ramp.color_ramp.elements[0].position = 0.02
+                    ramp.color_ramp.elements[0].color = (0.0, 0.0, 0.0, 1.0)
+                    ramp.color_ramp.elements[1].position = 0.28
+                    ramp.color_ramp.elements[1].color = (1.0, 1.0, 1.0, 1.0)
+                    nt.links.new(vor.outputs["Distance"], ramp.inputs["Fac"])
+                    if color_variation is not None:
+                        mix = nt.nodes.new("ShaderNodeMix")
+                        mix.data_type = "RGBA"
+                        mix.inputs["A"].default_value = color_variation
+                        mix.inputs["B"].default_value = rgba
+                        nt.links.new(ramp.outputs["Color"], mix.inputs["Factor"])
+                        nt.links.new(mix.outputs["Result"], bsdf.inputs["Base Color"])
+                    vbump = nt.nodes.new("ShaderNodeBump")
+                    vbump.inputs["Strength"].default_value = voronoi_strength
+                    vbump.inputs["Distance"].default_value = 0.035
+                    nt.links.new(ramp.outputs["Color"], vbump.inputs["Height"])
+                    last_normal = vbump.outputs["Normal"]
+                    nt.links.new(last_normal, bsdf.inputs["Normal"])
+                if noise_scale > 0.0 and "Normal" in bsdf.inputs:
+                    noise = nt.nodes.new("ShaderNodeTexNoise")
+                    noise.inputs["Scale"].default_value = noise_scale
+                    noise.inputs["Detail"].default_value = 7.0
+                    noise.inputs["Roughness"].default_value = 0.62
+                    nt.links.new(tex_coord.outputs["Object"], noise.inputs["Vector"])
+                    nbump = nt.nodes.new("ShaderNodeBump")
+                    nbump.inputs["Strength"].default_value = noise_strength
+                    nbump.inputs["Distance"].default_value = 0.02
+                    nt.links.new(noise.outputs["Fac"], nbump.inputs["Height"])
+                    if last_normal is not None:
+                        nt.links.new(last_normal, nbump.inputs["Normal"])
+                    nt.links.new(nbump.outputs["Normal"], bsdf.inputs["Normal"])
+                return mat
+
             def assign(obj, mat):
                 if obj.data.materials:
                     obj.data.materials[0] = mat
                 else:
                     obj.data.materials.append(mat)
 
-            def add_box(name, loc, scale, mat, bevel=0.0):
+            def smooth_obj(obj, subsurf=0):
+                try:
+                    bpy.ops.object.select_all(action='DESELECT')
+                    obj.select_set(True)
+                    bpy.context.view_layer.objects.active = obj
+                    bpy.ops.object.shade_smooth()
+                    if subsurf > 0:
+                        mod = obj.modifiers.new(name="Subsurf", type='SUBSURF')
+                        mod.levels = subsurf
+                        mod.render_levels = subsurf
+                except Exception:
+                    pass
+
+            def add_box(name, loc, scale, mat, bevel=0.0, rot=(0.0, 0.0, 0.0)):
                 bpy.ops.mesh.primitive_cube_add(location=(0.0, 0.0, 0.0))
                 obj = bpy.context.active_object
                 obj.name = name
                 obj.scale = scale
                 bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
                 obj.location = loc
+                obj.rotation_euler = rot
                 if bevel > 0.0:
                     mod = obj.modifiers.new(name="Bevel", type='BEVEL')
                     mod.width = bevel
-                    mod.segments = 2
+                    mod.segments = 3
+                smooth_obj(obj)
                 assign(obj, mat)
                 return obj
 
-            def smooth_obj(obj):
-                try:
-                    bpy.ops.object.select_all(action='DESELECT')
-                    obj.select_set(True)
-                    bpy.context.view_layer.objects.active = obj
-                    bpy.ops.object.shade_smooth()
-                except Exception:
-                    pass
-
-            def add_cyl(name, loc, radius, depth, mat, rot=(0.0, 0.0, 0.0), verts=24):
+            def add_cyl(name, loc, radius, depth, mat, rot=(0.0, 0.0, 0.0), verts=28):
                 bpy.ops.mesh.primitive_cylinder_add(vertices=verts, radius=radius, depth=depth, location=loc, rotation=rot)
                 obj = bpy.context.active_object
                 obj.name = name
@@ -203,42 +270,158 @@ public static class BlenderAutomation
                 assign(obj, mat)
                 return obj
 
-            def add_sphere(name, loc, radius, mat, segs=24):
-                bpy.ops.mesh.primitive_uv_sphere_add(segments=segs, ring_count=16, radius=radius, location=loc)
+            def add_sphere(name, loc, radius, mat, segs=24, scale=None, subsurf=0, rot=(0.0, 0.0, 0.0)):
+                bpy.ops.mesh.primitive_uv_sphere_add(segments=segs, ring_count=18, radius=radius, location=(0.0, 0.0, 0.0))
+                obj = bpy.context.active_object
+                obj.name = name
+                if scale is not None:
+                    obj.scale = scale
+                    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+                obj.location = loc
+                obj.rotation_euler = rot
+                smooth_obj(obj, subsurf=subsurf)
+                assign(obj, mat)
+                return obj
+
+            def add_torus(name, loc, major_r, minor_r, mat, rot=(0.0, 0.0, 0.0), maj_seg=48, min_seg=18):
+                bpy.ops.mesh.primitive_torus_add(location=loc, rotation=rot, major_segments=maj_seg, minor_segments=min_seg, major_radius=major_r, minor_radius=minor_r)
                 obj = bpy.context.active_object
                 obj.name = name
                 smooth_obj(obj)
                 assign(obj, mat)
                 return obj
 
-            def add_cone(name, loc, r1, r2, depth, mat, verts=24):
-                bpy.ops.mesh.primitive_cone_add(vertices=verts, radius1=r1, radius2=r2, depth=depth, location=loc)
+            def add_cone(name, loc, r1, r2, depth, mat, rot=(0.0, 0.0, 0.0), verts=24):
+                bpy.ops.mesh.primitive_cone_add(vertices=verts, radius1=r1, radius2=r2, depth=depth, location=loc, rotation=rot)
                 obj = bpy.context.active_object
                 obj.name = name
                 smooth_obj(obj)
                 assign(obj, mat)
                 return obj
 
-            def setup_studio(cam_loc=(8.0, -9.0, 6.0), target=(0.0, 0.0, 1.0)):
+            def add_loft(name, rings, mat, cap_ends=True, subsurf=1):
+                mesh = bpy.data.meshes.new(name)
+                bm = bmesh.new()
+                loops = [[bm.verts.new(p) for p in rp] for rp in rings]
+                n = len(loops[0])
+                for i in range(len(loops) - 1):
+                    a, b = loops[i], loops[i + 1]
+                    for j in range(n):
+                        j2 = (j + 1) % n
+                        bm.faces.new((a[j], a[j2], b[j2], b[j]))
+                if cap_ends:
+                    bm.faces.new(list(reversed(loops[0])))
+                    bm.faces.new(loops[-1])
+                bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+                bm.to_mesh(mesh)
+                bm.free()
+                obj = bpy.data.objects.new(name, mesh)
+                bpy.context.scene.collection.objects.link(obj)
+                smooth_obj(obj, subsurf=subsurf)
+                assign(obj, mat)
+                return obj
+
+            def ellipse_ring(center, rx, rz, segs=24, pitch=0.0, top_pinch=0.0, bottom_flat=0.0):
+                cx, cy, cz = center
+                cp, sp = math.cos(pitch), math.sin(pitch)
+                pts = []
+                for i in range(segs):
+                    a = (2.0 * math.pi * i) / segs
+                    ca, sa = math.cos(a), math.sin(a)
+                    x = rx * ca
+                    z = rz * sa
+                    if sa > 0.0 and top_pinch > 0.0:
+                        x *= (1.0 - top_pinch * sa)
+                    if sa < 0.0 and bottom_flat > 0.0:
+                        z *= (1.0 - bottom_flat * (-sa))
+                    pts.append((cx + x, cy - z * sp, cz + z * cp))
+                return pts
+
+            def horiz_ring(center, rx, ry, segs=24, front_pinch=0.0):
+                cx, cy, cz = center
+                pts = []
+                for i in range(segs):
+                    a = (2.0 * math.pi * i) / segs
+                    ca, sa = math.cos(a), math.sin(a)
+                    x = rx * ca
+                    y = ry * sa
+                    if sa < 0.0 and front_pinch > 0.0:
+                        y *= (1.0 + front_pinch * (-sa))
+                        x *= (1.0 - front_pinch * 0.35 * (-sa))
+                    pts.append((cx + x, cy + y, cz))
+                return pts
+
+            def add_curved_horn(name, ctrl_pts, radii, mat, segs=18, ridge_amp=0.09, ridge_freq=2.4):
+                samples = []
+                steps_per_seg = 6
+                total = (len(ctrl_pts) - 1) * steps_per_seg
+                pts_v = [mathutils.Vector(p) for p in ctrl_pts]
+                for s in range(total + 1):
+                    t = s / total
+                    pos_f = t * (len(pts_v) - 1)
+                    idx = min(int(pos_f), len(pts_v) - 2)
+                    u = pos_f - idx
+                    p0, p1 = pts_v[max(0, idx - 1)], pts_v[idx]
+                    p2, p3 = pts_v[idx + 1], pts_v[min(len(pts_v) - 1, idx + 2)]
+                    u2, u3 = u * u, u * u * u
+                    pos = 0.5 * ((2.0 * p1) + (-p0 + p2) * u + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * u2 + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * u3)
+                    r = (radii[idx] * (1.0 - u) + radii[idx + 1] * u) * (1.0 + ridge_amp * math.sin(s * ridge_freq) * (1.0 - t * 0.7))
+                    samples.append((pos, max(0.008, r)))
+                rings = []
+                for i, (pos, r) in enumerate(samples):
+                    tangent = (samples[1][0] - pos).normalized() if i == 0 else ((pos - samples[-2][0]).normalized() if i == len(samples) - 1 else (samples[i + 1][0] - samples[i - 1][0]).normalized())
+                    up = mathutils.Vector((0.0, 0.0, 1.0))
+                    if abs(tangent.dot(up)) > 0.92:
+                        up = mathutils.Vector((1.0, 0.0, 0.0))
+                    side = tangent.cross(up).normalized()
+                    norm = side.cross(tangent).normalized()
+                    rings.append([tuple(pos + (side * math.cos(2.0 * math.pi * j / segs) + norm * math.sin(2.0 * math.pi * j / segs)) * r) for j in range(segs)])
+                return add_loft(name, rings, mat, cap_ends=True, subsurf=1)
+
+            def setup_studio(cam_loc=(8.0, -9.0, 6.0), target=(0.0, 0.0, 1.0), world_rgba=(0.012, 0.016, 0.030, 1.0), key_energy=760.0, rim_color=(0.45, 0.72, 1.0), lens=48.0):
                 scene = bpy.context.scene
+                for eng in ('BLENDER_EEVEE', 'BLENDER_EEVEE_NEXT'):
+                    try:
+                        scene.render.engine = eng
+                        break
+                    except Exception:
+                        pass
+                try:
+                    scene.view_settings.view_transform = "AgX"
+                except Exception:
+                    pass
                 if scene.world is None:
                     scene.world = bpy.data.worlds.new("StudioWorld")
-                scene.world.use_nodes = True
+                enable_nodes(scene.world)
                 bg = scene.world.node_tree.nodes.get("Background")
                 if bg:
-                    bg.inputs[0].default_value = (0.04, 0.055, 0.09, 1.0)
-                    bg.inputs[1].default_value = 0.85
-                bpy.ops.object.light_add(type='SUN', location=(6.0, -6.0, 12.0), rotation=(0.7, 0.2, 0.5))
-                sun = bpy.context.active_object
-                sun.data.energy = 3.6
-                bpy.ops.object.light_add(type='AREA', location=(-6.0, -4.0, 6.0), rotation=(1.0, 0.0, -0.8))
+                    bg.inputs[0].default_value = world_rgba
+                    bg.inputs[1].default_value = 0.78
+                def aim(obj, tgt):
+                    d = mathutils.Vector((tgt[0] - obj.location.x, tgt[1] - obj.location.y, tgt[2] - obj.location.z))
+                    obj.rotation_euler = d.to_track_quat('-Z', 'Y').to_euler()
+                bpy.ops.object.light_add(type='AREA', location=(-4.6, -6.2, 4.8))
+                key = bpy.context.active_object
+                key.data.energy = key_energy
+                key.data.color = (1.0, 0.90, 0.76)
+                key.data.size = 4.6
+                aim(key, target)
+                bpy.ops.object.light_add(type='AREA', location=(5.2, -4.4, 2.8))
                 fill = bpy.context.active_object
-                fill.data.energy = 180.0
+                fill.data.energy = key_energy * 0.42
+                fill.data.color = (0.72, 0.85, 1.0)
+                fill.data.size = 4.2
+                aim(fill, target)
+                bpy.ops.object.light_add(type='AREA', location=(0.8, 5.2, 4.6))
+                rim = bpy.context.active_object
+                rim.data.energy = key_energy * 0.82
+                rim.data.color = rim_color
+                rim.data.size = 5.5
+                aim(rim, target)
                 bpy.ops.object.camera_add(location=cam_loc)
                 cam = bpy.context.active_object
-                direction = (target[0] - cam_loc[0], target[1] - cam_loc[1], target[2] - cam_loc[2])
-                import mathutils
-                cam.rotation_euler = mathutils.Vector(direction).to_track_quat('-Z', 'Y').to_euler()
+                cam.data.lens = lens
+                aim(cam, target)
                 scene.camera = cam
             """);
         sb.AppendLine();
@@ -376,6 +559,66 @@ public static class BlenderAutomation
                     """);
                 break;
 
+            case "dragon":
+                sb.AppendLine("""
+                    scales = make_pbr_mat("DragonScales", (0.42, 0.055, 0.045, 1.0), color_variation=(0.14, 0.02, 0.02, 1.0), metallic=0.38, roughness=0.32, coat_weight=0.35, scale_voronoi=15.0, voronoi_strength=0.45, noise_scale=38.0, noise_strength=0.14)
+                    armor_gold = make_pbr_mat("DragonGoldPlates", (0.82, 0.58, 0.22, 1.0), color_variation=(0.45, 0.28, 0.09, 1.0), metallic=0.90, roughness=0.26, coat_weight=0.25, scale_voronoi=10.0, voronoi_strength=0.20, noise_scale=28.0, noise_strength=0.10)
+                    horn_mat = make_pbr_mat("ObsidianHorn", (0.13, 0.11, 0.10, 1.0), metallic=0.42, roughness=0.30, coat_weight=0.4, noise_scale=26.0, noise_strength=0.20)
+                    eye_iris = make_pbr_mat("DragonEyeIris", (1.0, 0.52, 0.04, 1.0), metallic=0.1, roughness=0.06, emission=(1.0, 0.42, 0.03, 1.0), emission_strength=6.0)
+                    eye_pupil = make_pbr_mat("DragonPupil", (0.01, 0.01, 0.01, 1.0), metallic=0.2, roughness=0.05, coat_weight=0.8)
+                    mouth_dark = make_pbr_mat("MouthInterior", (0.16, 0.03, 0.03, 1.0), roughness=0.48, coat_weight=0.3)
+                    fang_mat = make_pbr_mat("IvoryFang", (0.95, 0.91, 0.80, 1.0), roughness=0.18, coat_weight=0.45)
+                    stone_mat = make_pbr_mat("StonePlinth", (0.07, 0.08, 0.11, 1.0), metallic=0.18, roughness=0.52, noise_scale=12.0, noise_strength=0.16)
+                    ring_glow = make_pbr_mat("PlinthGlowRing", (1.0, 0.55, 0.12, 1.0), emission=(1.0, 0.46, 0.08, 1.0), emission_strength=3.2)
+                    add_cyl("PedestalBase", (0.0, 0.55, -1.78), 2.35, 0.24, stone_mat, verts=64)
+                    add_cyl("PedestalTop", (0.0, 0.55, -1.60), 1.98, 0.12, stone_mat, verts=64)
+                    add_torus("PedestalRing", (0.0, 0.55, -1.56), 1.99, 0.025, ring_glow)
+                    neck_skull_rings = [
+                        ellipse_ring((0.0, 1.48, -1.48), 0.78, 0.72, segs=28, pitch=-0.22, bottom_flat=0.15),
+                        ellipse_ring((0.0, 1.24, -0.82), 0.66, 0.64, segs=28, pitch=-0.16, bottom_flat=0.12),
+                        ellipse_ring((0.0, 0.88, -0.10), 0.62, 0.58, segs=28, pitch=-0.08),
+                        ellipse_ring((0.0, 0.48, 0.48), 0.74, 0.66, segs=28, pitch=0.12, top_pinch=0.18),
+                        ellipse_ring((0.0, 0.05, 0.66), 0.82, 0.68, segs=28, pitch=0.16, top_pinch=0.22, bottom_flat=0.24),
+                        ellipse_ring((0.0, -0.52, 0.58), 0.66, 0.50, segs=28, pitch=0.10, top_pinch=0.26, bottom_flat=0.35),
+                        ellipse_ring((0.0, -1.16, 0.50), 0.52, 0.36, segs=28, pitch=0.04, top_pinch=0.28, bottom_flat=0.40),
+                        ellipse_ring((0.0, -1.72, 0.48), 0.40, 0.28, segs=28, pitch=0.00, top_pinch=0.22, bottom_flat=0.42),
+                        ellipse_ring((0.0, -2.02, 0.52), 0.26, 0.18, segs=28, pitch=-0.05, bottom_flat=0.35),
+                    ]
+                    add_loft("DragonHeadNeck", neck_skull_rings, scales, cap_ends=True, subsurf=1)
+                    jaw_rings = [
+                        ellipse_ring((0.0, 0.18, 0.05), 0.52, 0.28, segs=24, pitch=0.26, top_pinch=0.30),
+                        ellipse_ring((0.0, -0.46, 0.02), 0.46, 0.22, segs=24, pitch=0.22),
+                        ellipse_ring((0.0, -1.12, -0.02), 0.36, 0.18, segs=24, pitch=0.18),
+                        ellipse_ring((0.0, -1.66, 0.00), 0.25, 0.13, segs=24, pitch=0.10),
+                        ellipse_ring((0.0, -1.90, 0.04), 0.13, 0.08, segs=24, pitch=0.00),
+                    ]
+                    add_loft("DragonLowerJaw", jaw_rings, scales, cap_ends=True, subsurf=1)
+                    add_sphere("InnerMouth", (0.0, -0.82, 0.22), 1.0, mouth_dark, segs=20, scale=(0.34, 0.62, 0.16), subsurf=1)
+                    for i in range(6):
+                        t = i / 5.0
+                        add_sphere(f"BellyPlate_{i}", (0.0, (1.24 - t * 1.48) - 0.48, -1.24 + t * 1.22), 1.0, armor_gold, segs=20, scale=(0.64 - 0.18 * t, 0.24, 0.13), subsurf=1, rot=(0.48 - t * 0.22, 0.0, 0.0))
+                    for i, (y, z, h, w) in enumerate([(-0.48, 0.94, 0.12, 0.14), (-1.05, 0.78, 0.10, 0.11), (-1.52, 0.68, 0.09, 0.09)]):
+                        add_sphere(f"SnoutRidge_{i}", (0.0, y, z), 1.0, armor_gold, segs=18, scale=(w, 0.28, h), subsurf=1, rot=(-0.18, 0.0, 0.0))
+                    for s in (-1, 1):
+                        add_curved_horn(f"BrowCrest_{s}", [(s * 0.26, -0.92, 0.74), (s * 0.56, -0.46, 0.98), (s * 0.74, 0.06, 1.06), (s * 0.76, 0.44, 0.96)], [0.09, 0.15, 0.16, 0.09], scales, segs=16, ridge_amp=0.05, ridge_freq=2.0)
+                        add_sphere(f"EyeIris_{s}", (s * 0.58, -0.44, 0.72), 1.0, eye_iris, segs=20, scale=(0.14, 0.14, 0.13))
+                        add_sphere(f"EyePupil_{s}", (s * 0.635, -0.545, 0.72), 1.0, eye_pupil, segs=14, scale=(0.025, 0.05, 0.105), rot=(0.0, 0.0, s * -0.52))
+                        add_sphere(f"NostrilFlare_{s}", (s * 0.24, -1.78, 0.60), 1.0, scales, segs=16, scale=(0.12, 0.17, 0.08), subsurf=1, rot=(0.15, s * 0.22, s * -0.22))
+                        add_sphere(f"NostrilHole_{s}", (s * 0.23, -1.91, 0.58), 1.0, eye_pupil, segs=12, scale=(0.06, 0.06, 0.04))
+                        add_curved_horn(f"MainHorn_{s}", [(s * 0.44, 0.26, 1.12), (s * 0.68, 0.74, 1.56), (s * 0.88, 1.38, 1.76), (s * 0.96, 1.98, 2.08)], [0.19, 0.14, 0.085, 0.016], horn_mat, segs=20, ridge_amp=0.10, ridge_freq=2.4)
+                        add_curved_horn(f"TempleHorn_{s}", [(s * 0.66, 0.28, 0.52), (s * 0.96, 0.68, 0.62), (s * 1.14, 1.12, 0.80)], [0.13, 0.075, 0.014], armor_gold, segs=16, ridge_amp=0.07, ridge_freq=2.5)
+                        add_curved_horn(f"JawSpike_{s}", [(s * 0.50, 0.12, 0.14), (s * 0.78, 0.48, 0.06), (s * 0.96, 0.86, 0.12)], [0.10, 0.055, 0.012], horn_mat, segs=14, ridge_amp=0.06, ridge_freq=2.2)
+                        add_cone(f"UpperFangMain_{s}", (s * 0.30, -1.58, 0.20), 0.068, 0.008, 0.36, fang_mat, rot=(math.pi + 0.14, 0.0, 0.0), verts=16)
+                        add_cone(f"UpperFangMid_{s}", (s * 0.41, -1.16, 0.24), 0.048, 0.008, 0.24, fang_mat, rot=(math.pi + 0.10, 0.0, 0.0), verts=14)
+                        add_cone(f"UpperFangRear_{s}", (s * 0.46, -0.82, 0.26), 0.038, 0.008, 0.18, fang_mat, rot=(math.pi + 0.08, 0.0, 0.0), verts=12)
+                        add_cone(f"LowerFangMain_{s}", (s * 0.23, -1.50, 0.14), 0.052, 0.008, 0.26, fang_mat, rot=(-0.18, 0.0, 0.0), verts=14)
+                        add_cone(f"LowerFangMid_{s}", (s * 0.34, -1.04, 0.12), 0.040, 0.008, 0.19, fang_mat, rot=(-0.14, 0.0, 0.0), verts=12)
+                    for i, (_, y, z, h) in enumerate([(0.0, 0.12, 1.38, 0.52), (0.0, 0.52, 1.24, 0.62), (0.0, 0.90, 0.88, 0.60), (0.0, 1.28, 0.32, 0.56), (0.0, 1.62, -0.30, 0.50), (0.0, 1.88, -0.92, 0.46)]):
+                        add_curved_horn(f"Crest_{i}", [(0.0, y - 0.14, z - 0.18), (0.0, y + 0.04, z + h * 0.45), (0.0, y + 0.36, z + h * 0.82)], [0.10, 0.055, 0.012], armor_gold, segs=12, ridge_amp=0.03, ridge_freq=1.8)
+                    setup_studio((5.6, -7.8, 2.35), (0.0, 0.08, 0.32), world_rgba=(0.012, 0.009, 0.018, 1.0), key_energy=940.0, rim_color=(1.0, 0.52, 0.18), lens=42.0)
+                    """);
+                break;
+
             case "car":
                 sb.AppendLine("""
                     road = add_box("Road", (0, 0, -0.05), (14, 5, 0.05), make_mat("RoadMat", (0.12, 0.13, 0.15, 1), roughness=0.85))
@@ -421,24 +664,95 @@ public static class BlenderAutomation
 
             case "humanoid":
                 sb.AppendLine("""
-                    add_box("Pedestal", (0, 0, 0.1), (2.2, 2.2, 0.1), make_mat("PedestalMat", (0.2, 0.22, 0.26, 1), roughness=0.5))
-                    armor = make_mat("Armor", (0.14, 0.56, 0.96, 1), metallic=0.5, roughness=0.28)
-                    joint = make_mat("Joint", (0.16, 0.18, 0.22, 1), metallic=0.7, roughness=0.35)
-                    eye = make_mat("Eyes", (0.2, 0.95, 1.0, 1), emission=(0.2, 0.95, 1.0, 1))
-                    add_box("Torso", (0, 0, 1.55), (0.48, 0.28, 0.55), armor)
-                    add_box("Waist", (0, 0, 0.98), (0.34, 0.22, 0.12), joint)
-                    add_cyl("Neck", (0, 0, 2.18), 0.12, 0.2, joint)
-                    add_sphere("Head", (0, 0, 2.52), 0.32, armor)
-                    for ex in (-0.11, 0.11):
-                        add_sphere(f"Eye_{ex}", (ex, -0.27, 2.56), 0.06, eye, segs=14)
-                    for side in (-1, 1):
-                        add_cyl(f"UpperArm_{side}", (side * 0.68, 0, 1.72), 0.11, 0.55, armor)
-                        add_sphere(f"Shoulder_{side}", (side * 0.62, 0, 1.98), 0.15, joint)
-                        add_cyl(f"Forearm_{side}", (side * 0.68, 0, 1.15), 0.095, 0.52, joint)
-                        add_cyl(f"Thigh_{side}", (side * 0.24, 0, 0.66), 0.14, 0.55, armor)
-                        add_cyl(f"Shin_{side}", (side * 0.24, 0, 0.25), 0.115, 0.42, joint)
-                        add_box(f"Foot_{side}", (side * 0.24, -0.09, 0.08), (0.13, 0.24, 0.08), armor)
-                    setup_studio((4.8, -5.8, 2.8), (0.0, 0.0, 1.45))
+                    steel = make_pbr_mat("KnightSteel", (0.28, 0.35, 0.46, 1.0), color_variation=(0.14, 0.18, 0.25, 1.0), metallic=0.92, roughness=0.25, coat_weight=0.22, noise_scale=28.0, noise_strength=0.10)
+                    gold = make_pbr_mat("ArmorTrim", (0.90, 0.71, 0.32, 1.0), metallic=0.95, roughness=0.20, coat_weight=0.30, noise_scale=32.0, noise_strength=0.06)
+                    under = make_pbr_mat("UnderSuit", (0.09, 0.10, 0.13, 1.0), metallic=0.28, roughness=0.58, noise_scale=42.0, noise_strength=0.16)
+                    cape_mat = make_pbr_mat("RoyalCape", (0.48, 0.05, 0.07, 1.0), metallic=0.08, roughness=0.68, noise_scale=22.0, noise_strength=0.12)
+                    visor = make_pbr_mat("VisorGlow", (0.18, 0.86, 1.0, 1.0), emission=(0.14, 0.78, 1.0, 1.0), emission_strength=4.5)
+                    blade_mat = make_pbr_mat("SwordBlade", (0.86, 0.90, 0.96, 1.0), metallic=0.98, roughness=0.12, coat_weight=0.3)
+                    stone_mat = make_pbr_mat("StonePlinth", (0.08, 0.10, 0.14, 1.0), metallic=0.18, roughness=0.52, noise_scale=12.0, noise_strength=0.14)
+                    ring_glow = make_pbr_mat("PlinthGlowRing", (0.20, 0.78, 1.0, 1.0), emission=(0.14, 0.70, 1.0, 1.0), emission_strength=2.8)
+                    add_cyl("StageBase", (0.0, 0.0, -0.14), 2.25, 0.22, stone_mat, verts=64)
+                    add_cyl("StageTop", (0.0, 0.0, -0.02), 1.92, 0.06, stone_mat, verts=64)
+                    add_torus("StageRing", (0.0, 0.0, 0.01), 1.93, 0.022, ring_glow)
+                    bpy.ops.object.armature_add(location=(0.0, 0.0, 0.0))
+                    rig = bpy.context.active_object
+                    rig.name = "KnightRig"
+                    bpy.ops.object.mode_set(mode="EDIT")
+                    eb = rig.data.edit_bones
+                    eb.remove(eb[0])
+                    def add_bone(nm, hd, tl, par=None):
+                        b = eb.new(nm)
+                        b.head = hd
+                        b.tail = tl
+                        if par is not None:
+                            b.parent = par
+                        return b
+                    root_b = add_bone("Root", (0, 0, 0.96), (0, 0, 1.22))
+                    spine_b = add_bone("Spine", (0, 0, 1.22), (0, 0, 2.04), root_b)
+                    add_bone("Head", (0, 0, 2.06), (0, 0, 2.66), spine_b)
+                    for side, s in (("L", 1.0), ("R", -1.0)):
+                        ua = add_bone(f"UpperArm.{side}", (s * 0.56, 0, 1.92), (s * 0.64, 0, 1.44), spine_b)
+                        add_bone(f"Forearm.{side}", (s * 0.64, 0, 1.44), (s * 0.68, 0, 0.96), ua)
+                        th = add_bone(f"Thigh.{side}", (s * 0.22, 0, 0.96), (s * 0.23, 0, 0.52), root_b)
+                        add_bone(f"Shin.{side}", (s * 0.23, 0, 0.52), (s * 0.23, 0, 0.06), th)
+                    bpy.ops.object.mode_set(mode="OBJECT")
+                    cuirass = add_loft("ChestCuirass", [horiz_ring((0, 0, 1.16), 0.30, 0.21, segs=24, front_pinch=0.08), horiz_ring((0, 0, 1.44), 0.38, 0.26, segs=24, front_pinch=0.14), horiz_ring((0, 0, 1.72), 0.45, 0.30, segs=24, front_pinch=0.18), horiz_ring((0, 0, 1.94), 0.42, 0.26, segs=24, front_pinch=0.10), horiz_ring((0, 0, 2.04), 0.22, 0.17, segs=24)], steel, cap_ends=True, subsurf=1)
+                    chest_trim = add_box("ChestCrest", (0, -0.32, 1.68), (0.14, 0.045, 0.22), gold, bevel=0.02)
+                    chest_core = add_sphere("ChestCore", (0, -0.365, 1.70), 1.0, visor, segs=16, scale=(0.065, 0.028, 0.065))
+                    belt = add_box("Belt", (0, 0, 1.12), (0.34, 0.24, 0.065), gold, bevel=0.02)
+                    pelvis = add_box("Pelvis", (0, 0, 0.98), (0.31, 0.21, 0.12), under, bevel=0.03)
+                    fauld = add_loft("WaistTassets", [horiz_ring((0, 0, 1.12), 0.34, 0.24, segs=24, front_pinch=0.08), horiz_ring((0, 0, 0.86), 0.41, 0.28, segs=24, front_pinch=0.10)], steel, cap_ends=False, subsurf=1)
+                    neck = add_cyl("Neck", (0, 0, 2.07), 0.135, 0.18, under)
+                    cape = add_loft("KnightCape", [[(-0.40, 0.26, 1.94), (-0.18, 0.29, 1.96), (0.18, 0.29, 1.96), (0.40, 0.26, 1.94)], [(-0.48, 0.39, 1.42), (-0.18, 0.43, 1.42), (0.18, 0.43, 1.42), (0.48, 0.39, 1.42)], [(-0.56, 0.52, 0.86), (-0.20, 0.56, 0.84), (0.20, 0.56, 0.84), (0.56, 0.52, 0.86)], [(-0.66, 0.66, 0.32), (-0.22, 0.70, 0.28), (0.22, 0.70, 0.28), (0.66, 0.66, 0.32)]], cape_mat, cap_ends=False, subsurf=1)
+                    helmet = add_loft("Helmet", [horiz_ring((0, -0.01, 2.10), 0.19, 0.21, segs=24, front_pinch=0.14), horiz_ring((0, -0.01, 2.34), 0.23, 0.25, segs=24, front_pinch=0.18), horiz_ring((0, 0.00, 2.54), 0.21, 0.23, segs=24, front_pinch=0.14), horiz_ring((0, 0.01, 2.66), 0.12, 0.14, segs=24)], steel, cap_ends=True, subsurf=1)
+                    visor_h = add_box("VisorH", (0, -0.27, 2.38), (0.145, 0.04, 0.025), visor, bevel=0.006)
+                    visor_v = add_box("VisorV", (0, -0.28, 2.28), (0.024, 0.035, 0.105), visor, bevel=0.006)
+                    helm_trim = add_box("HelmTrim", (0, -0.25, 2.425), (0.175, 0.045, 0.022), gold, bevel=0.006)
+                    plume = add_curved_horn("HelmetPlume", [(0.0, -0.08, 2.62), (0.0, 0.08, 2.86), (0.0, 0.34, 2.80), (0.0, 0.45, 2.50)], [0.042, 0.072, 0.056, 0.020], gold, segs=12, ridge_amp=0.02, ridge_freq=1.5)
+                    parts = [(cuirass, "Spine"), (chest_trim, "Spine"), (chest_core, "Spine"), (cape, "Spine"), (neck, "Spine"), (belt, "Root"), (pelvis, "Root"), (fauld, "Root"), (helmet, "Head"), (visor_h, "Head"), (visor_v, "Head"), (helm_trim, "Head"), (plume, "Head")]
+                    for side, s in (("L", 1.0), ("R", -1.0)):
+                        parts.extend([
+                            (add_sphere(f"PauldronTop_{side}", (s * 0.56, 0, 1.94), 1.0, steel, segs=20, scale=(0.23, 0.24, 0.16), subsurf=1, rot=(0, s * 0.28, 0)), f"UpperArm.{side}"),
+                            (add_sphere(f"PauldronGold_{side}", (s * 0.62, 0, 1.84), 1.0, gold, segs=20, scale=(0.21, 0.22, 0.08), subsurf=1, rot=(0, s * 0.38, 0)), f"UpperArm.{side}"),
+                            (add_cyl(f"UpperArm_{side}", (s * 0.60, 0, 1.66), 0.115, 0.44, under), f"UpperArm.{side}"),
+                            (add_sphere(f"Elbow_{side}", (s * 0.64, 0, 1.44), 1.0, gold, segs=14, scale=(0.105, 0.11, 0.09)), f"Forearm.{side}"),
+                            (add_cyl(f"Forearm_{side}", (s * 0.66, 0, 1.20), 0.105, 0.44, steel), f"Forearm.{side}"),
+                            (add_sphere(f"Gauntlet_{side}", (s * 0.68, -0.02, 0.96), 1.0, gold, segs=14, scale=(0.09, 0.10, 0.10)), f"Forearm.{side}"),
+                            (add_cyl(f"Thigh_{side}", (s * 0.22, 0, 0.74), 0.14, 0.46, steel), f"Thigh.{side}"),
+                            (add_sphere(f"KneePad_{side}", (s * 0.23, -0.14, 0.52), 1.0, gold, segs=14, scale=(0.105, 0.075, 0.11)), f"Shin.{side}"),
+                            (add_cyl(f"Shin_{side}", (s * 0.23, 0, 0.29), 0.12, 0.46, steel), f"Shin.{side}"),
+                            (add_box(f"Boot_{side}", (s * 0.23, -0.09, 0.075), (0.125, 0.22, 0.075), gold, bevel=0.025), f"Shin.{side}"),
+                        ])
+                    sw_anchor = mathutils.Vector((-0.68, -0.02, 0.96))
+                    sw_dir = mathutils.Vector((0.0, -0.96, 0.28)).normalized()
+                    sw_rot = sw_dir.to_track_quat("-Y", "Z").to_euler()
+                    sw_cyl_rot = sw_dir.to_track_quat("Z", "Y").to_euler()
+                    for sw in (add_sphere("SwordPommel", tuple(sw_anchor - sw_dir * 0.17), 0.048, gold, segs=14), add_cyl("SwordHilt", tuple(sw_anchor), 0.026, 0.30, under, rot=sw_cyl_rot), add_box("SwordGuard", tuple(sw_anchor + sw_dir * 0.16), (0.19, 0.030, 0.032), gold, bevel=0.010, rot=sw_rot), add_box("SwordBlade", tuple(sw_anchor + sw_dir * 0.72), (0.052, 0.56, 0.015), blade_mat, bevel=0.008, rot=sw_rot), add_cone("SwordTip", tuple(sw_anchor + sw_dir * 1.40), 0.052, 0.005, 0.28, blade_mat, rot=sw_cyl_rot, verts=4)):
+                        parts.append((sw, "Forearm.R"))
+                    for obj, bn in parts:
+                        wm = obj.matrix_world.copy()
+                        obj.parent = rig
+                        obj.parent_type = "BONE"
+                        obj.parent_bone = bn
+                        bpy.context.view_layer.update()
+                        obj.matrix_world = wm
+                    sc = bpy.context.scene
+                    sc.frame_start = 1
+                    sc.frame_end = 32
+                    sc.render.fps = 24
+                    bpy.context.view_layer.objects.active = rig
+                    bpy.ops.object.mode_set(mode="POSE")
+                    for frame, tl, tr, al, ar, kl, kr in [(1, 0.36, -0.36, -0.30, 0.24, 0.10, 0.24), (9, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0), (17, -0.36, 0.36, 0.30, -0.24, 0.24, 0.10), (25, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0), (32, 0.36, -0.36, -0.30, 0.24, 0.10, 0.24)]:
+                        sc.frame_set(frame)
+                        for bnm, ang in [("Thigh.L", tl), ("Thigh.R", tr), ("UpperArm.L", al), ("UpperArm.R", ar), ("Shin.L", kl), ("Shin.R", kr)]:
+                            pb = rig.pose.bones[bnm]
+                            pb.rotation_mode = "XYZ"
+                            pb.rotation_euler = (ang, 0.0, 0.0)
+                            pb.keyframe_insert(data_path="rotation_euler", frame=frame)
+                    bpy.ops.object.mode_set(mode="OBJECT")
+                    sc.frame_set(1)
+                    setup_studio((4.8, -7.8, 2.30), (0.0, -0.10, 1.38), world_rgba=(0.010, 0.015, 0.028, 1.0), key_energy=880.0, rim_color=(0.35, 0.78, 1.0), lens=40.0)
                     """);
                 break;
 
@@ -546,13 +860,179 @@ public static class BlenderAutomation
         }
         if (!string.IsNullOrWhiteSpace(renderPreviewPath))
         {
-            sb.AppendLine("bpy.context.scene.render.resolution_x = 960");
-            sb.AppendLine("bpy.context.scene.render.resolution_y = 540");
+            sb.AppendLine("bpy.context.scene.render.resolution_x = 1280");
+            sb.AppendLine("bpy.context.scene.render.resolution_y = 720");
             sb.AppendLine($"bpy.context.scene.render.filepath = r\"{EscapePythonRaw(renderPreviewPath)}\"");
             sb.AppendLine("bpy.ops.render.render(write_still=True)");
+            var reportPath = Path.Combine(projectDir, "quality_report.json");
+            sb.AppendLine(BuildQualityReportSnippet(reportPath));
         }
 
         return (sb.ToString(), kind, blendPath, glbPath);
+    }
+
+    public static string DetectTemplateKind(string? prompt)
+    {
+        var p = (prompt ?? "").ToLowerInvariant();
+        if (p.Contains("ramayan") || p.Contains("రామాయణ") || p.Contains("title") || p.Contains("టైటిల్") || p.Contains("logo") || p.Contains("లోగో") || p.Contains("arrow") || p.Contains("బాణం") || p.Contains("bow") || p.Contains("ధనుస్"))
+            return "cinematic_title";
+        if (p.Contains("dragon") || p.Contains("డ్రాగన్"))
+            return "dragon";
+        if (p.Contains("car") || p.Contains("vehicle") || p.Contains("కారు") || p.Contains("కార్"))
+            return "car";
+        if (p.Contains("house") || p.Contains("home") || p.Contains("villa") || p.Contains("ఇల్లు"))
+            return "house";
+        if (p.Contains("city") || p.Contains("building") || p.Contains("tower") || p.Contains("నగరం"))
+            return "city";
+        if (p.Contains("tree") || p.Contains("forest") || p.Contains("nature") || p.Contains("చెట్టు"))
+            return "tree";
+        if (p.Contains("knight") || p.Contains("armature") || p.Contains("walk cycle") || p.Contains("rigged") || p.Contains("నైట్") || Regex.IsMatch(p, @"\brig\b") || p.Contains("robot") || p.Contains("human") || p.Contains("character") || p.Contains("person") || p.Contains("హ్యూమన్") || p.Contains("రోబో"))
+            return "humanoid";
+        if (p.Contains("rocket") || p.Contains("spaceship") || p.Contains("రాకెట్"))
+            return "rocket";
+        if (p.Contains("game") || p.Contains("level") || p.Contains("platform") || p.Contains("island") || p.Contains("గేమ్"))
+            return "game_level";
+        if (p.Contains("room") || p.Contains("table") || p.Contains("chair") || p.Contains("furniture"))
+            return "room";
+        return "showcase";
+    }
+
+    public static string? TryExtractEditInstruction(string? prompt)
+    {
+        if (string.IsNullOrWhiteSpace(prompt)) return null;
+        var raw = prompt.Trim();
+        if (raw.StartsWith("__edit__:", StringComparison.OrdinalIgnoreCase))
+            return raw["__edit__:".Length..].Trim();
+        var m = Regex.Match(raw, @"^(?:edit|modify|recolor|relight|tweak|change)\s+(?:the\s+|my\s+|last\s+|latest\s+)?(?:blender\s+)?(?:model|scene|object|dragon|knight)?\s*(?:to|with|and)?\s*(.+)$", RegexOptions.IgnoreCase);
+        if (m.Success && raw.Contains("blender", StringComparison.OrdinalIgnoreCase))
+            return m.Groups[1].Value.Trim();
+        return null;
+    }
+
+    public static string? FindLatestBlendFile()
+    {
+        if (!Directory.Exists(ProjectsRoot)) return null;
+        try
+        {
+            return Directory.EnumerateFiles(ProjectsRoot, "*.blend", SearchOption.AllDirectories)
+                .Select(p => new FileInfo(p))
+                .OrderByDescending(f => f.LastWriteTimeUtc)
+                .FirstOrDefault()?.FullName;
+        }
+        catch { return null; }
+    }
+
+    public static string BuildEditSceneScript(
+        string sourceBlendPath,
+        string editPrompt,
+        string outputBlendPath,
+        string? outputGlbPath = null,
+        string? renderPreviewPath = null,
+        string? reportPath = null)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("import bpy");
+        sb.AppendLine("import mathutils");
+        sb.AppendLine($"bpy.ops.wm.open_mainfile(filepath=r\"{EscapePythonRaw(sourceBlendPath)}\")");
+        sb.AppendLine($"PROMPT = \"{EscapePythonRaw((editPrompt ?? "").ToLowerInvariant())}\"");
+        sb.AppendLine("""
+            p = PROMPT
+            tint = None
+            color_var = None
+            if "emerald" in p or "green" in p or "పచ్చ" in p:
+                tint = (0.05, 0.50, 0.26, 1.0)
+                color_var = (0.015, 0.16, 0.09, 1.0)
+            elif "gold" in p or "golden" in p or "బంగారు" in p:
+                tint = (0.94, 0.74, 0.30, 1.0)
+                color_var = (0.48, 0.32, 0.10, 1.0)
+            elif "blue" in p or "sapphire" in p or "నీలం" in p:
+                tint = (0.06, 0.34, 0.88, 1.0)
+                color_var = (0.02, 0.10, 0.35, 1.0)
+            elif "crimson" in p or "red" in p or "ఎరుపు" in p:
+                tint = (0.62, 0.06, 0.08, 1.0)
+                color_var = (0.20, 0.015, 0.02, 1.0)
+            elif "silver" in p or "chrome" in p:
+                tint = (0.82, 0.85, 0.90, 1.0)
+                color_var = (0.42, 0.46, 0.52, 1.0)
+            if tint is not None:
+                skip_tokens = ("eye", "iris", "pupil", "mouth", "visor", "glow", "ring", "pedestal", "floor", "stage", "plinth", "fang", "ivory", "stone", "base", "horn", "blade")
+                for mat in bpy.data.materials:
+                    nl = mat.name.lower()
+                    if any(k in nl for k in skip_tokens) or ("gold" in nl and "emerald" in p):
+                        continue
+                    nt = mat.node_tree
+                    if nt is None:
+                        continue
+                    bsdf = nt.nodes.get("Principled BSDF")
+                    if bsdf:
+                        bsdf.inputs["Base Color"].default_value = tint
+                        for node in nt.nodes:
+                            if node.type == "MIX" and getattr(node, "data_type", "") == "RGBA":
+                                node.inputs["A"].default_value = color_var
+                                node.inputs["B"].default_value = tint
+                        if "metallic" in p or "shiny" in p or "chrome" in p:
+                            bsdf.inputs["Metallic"].default_value = 0.90
+                            bsdf.inputs["Roughness"].default_value = 0.22
+            if "scale up" in p or "bigger" in p or "larger" in p:
+                for obj in bpy.context.scene.objects:
+                    if obj.type in ("MESH", "ARMATURE") and obj.parent is None and not any(k in obj.name.lower() for k in ("pedestal", "floor", "stage", "plinth")):
+                        obj.scale = tuple(c * 1.25 for c in obj.scale)
+            if "rim" in p or "glow" in p or "cinematic" in p:
+                bpy.ops.object.light_add(type="AREA", location=(0.0, 5.2, 4.4))
+                rim = bpy.context.active_object
+                rim.name = "AddedRimLight"
+                rim.data.energy = 680.0
+                rim.data.color = (0.35, 0.92, 0.72) if "emerald" in p else ((0.35, 0.78, 1.0) if "blue" in p else (1.0, 0.78, 0.35))
+                rim.data.size = 6.0
+                d = mathutils.Vector((0.0 - rim.location.x, 0.0 - rim.location.y, 0.5 - rim.location.z))
+                rim.rotation_euler = d.to_track_quat("-Z", "Y").to_euler()
+            for eng in ("BLENDER_EEVEE", "BLENDER_EEVEE_NEXT"):
+                try:
+                    bpy.context.scene.render.engine = eng
+                    break
+                except Exception:
+                    pass
+            """);
+        sb.AppendLine($"bpy.ops.wm.save_as_mainfile(filepath=r\"{EscapePythonRaw(outputBlendPath)}\")");
+        if (!string.IsNullOrWhiteSpace(outputGlbPath))
+            sb.AppendLine($"bpy.ops.export_scene.gltf(filepath=r\"{EscapePythonRaw(outputGlbPath)}\", export_format='GLB')");
+        if (!string.IsNullOrWhiteSpace(renderPreviewPath))
+        {
+            sb.AppendLine("bpy.context.scene.render.resolution_x = 1280");
+            sb.AppendLine("bpy.context.scene.render.resolution_y = 720");
+            sb.AppendLine("bpy.context.scene.render.image_settings.file_format = 'PNG'");
+            sb.AppendLine($"bpy.context.scene.render.filepath = r\"{EscapePythonRaw(renderPreviewPath)}\"");
+            sb.AppendLine("bpy.ops.render.render(write_still=True)");
+        }
+        if (!string.IsNullOrWhiteSpace(reportPath))
+            sb.AppendLine(BuildQualityReportSnippet(reportPath));
+        return sb.ToString();
+    }
+
+    public static string BuildQualityReportSnippet(string reportPath)
+    {
+        var escaped = EscapePythonRaw(reportPath);
+        return $$"""
+            import json
+            _meshes = [o for o in bpy.context.scene.objects if o.type == 'MESH']
+            _arms = [o for o in bpy.context.scene.objects if o.type == 'ARMATURE']
+            _no_mat = [o.name for o in _meshes if not o.data.materials]
+            _report = {
+                "ok": len(_meshes) > 0 and len(_no_mat) == 0 and bpy.context.scene.camera is not None,
+                "blenderVersion": bpy.app.version_string,
+                "meshCount": len(_meshes),
+                "totalVertices": sum(len(o.data.vertices) for o in _meshes),
+                "totalPolygons": sum(len(o.data.polygons) for o in _meshes),
+                "materialCount": len(bpy.data.materials),
+                "meshesWithoutMaterial": _no_mat,
+                "armatureCount": len(_arms),
+                "boneCount": sum(len(a.data.bones) for a in _arms),
+                "frameRange": [bpy.context.scene.frame_start, bpy.context.scene.frame_end],
+            }
+            with open(r"{{escaped}}", "w", encoding="utf-8") as _rf:
+                json.dump(_report, _rf, indent=2)
+            print("NEXPILOT_QUALITY_REPORT", json.dumps(_report))
+            """;
     }
 
     public static string? FindLatestDownloaded3DAsset(string? query = null)

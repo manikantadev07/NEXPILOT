@@ -986,20 +986,43 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         System.IO.Directory.CreateDirectory(projectDir);
         var previewPath = backgroundRender ? System.IO.Path.Combine(projectDir, "preview.png") : null;
 
-        // 0. Instant Hollywood-grade 3D Cinematic Title + Sacred Golden Arrow preset (<1s, zero API wait!)
+        // 0a. Non-destructive edit of the latest .blend file (recolor, metallic, scale up, rim light)
         var safePrompt = prompt;
-        var pLow = safePrompt.ToLowerInvariant();
-        if (pLow.Contains("ramayan") || safePrompt.Contains("రామాయణ") || pLow.Contains("title") || safePrompt.Contains("టైటిల్") || pLow.Contains("arrow") || safePrompt.Contains("బాణం"))
+        var editInstr = BlenderAutomation.TryExtractEditInstruction(safePrompt);
+        if (!string.IsNullOrWhiteSpace(editInstr))
         {
-            var titleBuilt = BlenderAutomation.BuildProceduralSceneScript(safePrompt, projectDir, exportGlb: true, renderPreviewPath: previewPath);
-            var titleRun = await BlenderAutomation.ExecuteScriptAsync(titleBuilt.Script, backgroundRender ? previewPath : titleBuilt.BlendPath, backgroundRender, ct, projectDir, titleBuilt.GlbPath);
-            if (titleRun.Ok && !backgroundRender)
+            var latestBlend = BlenderAutomation.FindLatestBlendFile();
+            if (latestBlend is null)
+                return new ActionResult(false, AssistantState.Error, "No previous Blender .blend file was found to edit. Create a model in Blender first.", "blender_no_source");
+
+            var editBlend = System.IO.Path.Combine(projectDir, $"{slug}_edited.blend");
+            var editGlb = System.IO.Path.Combine(projectDir, $"{slug}_edited.glb");
+            var reportPath = backgroundRender ? System.IO.Path.Combine(projectDir, "quality_report.json") : null;
+            var editScript = BlenderAutomation.BuildEditSceneScript(latestBlend, editInstr, editBlend, editGlb, previewPath, reportPath);
+            var editRun = await BlenderAutomation.ExecuteScriptAsync(editScript, backgroundRender ? previewPath : editBlend, backgroundRender, ct, projectDir, editGlb);
+            if (editRun.Ok && !backgroundRender)
             {
                 await Task.Delay(150, ct);
                 _apps.TryFocusExistingWindow("Blender");
-                return new ActionResult(true, AssistantState.Done, "Opened Blender and built your 3D cinematic gold title with animated sacred arrow (.blend and .glb saved).");
+                return new ActionResult(true, AssistantState.Done, $"Edited {System.IO.Path.GetFileName(latestBlend)} non-destructively in Blender (.blend and .glb saved).");
             }
-            return new ActionResult(titleRun.Ok, titleRun.Ok ? AssistantState.Done : AssistantState.Error, titleRun.Message, titleRun.Ok ? null : "blender_failed");
+            return new ActionResult(editRun.Ok, editRun.Ok ? AssistantState.Done : AssistantState.Error, editRun.Message, editRun.Ok ? null : "blender_edit_failed");
+        }
+
+        // 0b. Instant Studio presets: RAMAYANA 3D Title + Arrow, Sculpted Dragon Head, Rigged Armored Knight + Walk Cycle (<1s, zero API wait!)
+        var detectedKind = BlenderAutomation.DetectTemplateKind(safePrompt);
+        if (detectedKind is "cinematic_title" or "dragon" or "humanoid" &&
+            (detectedKind != "humanoid" || safePrompt.Contains("knight", StringComparison.OrdinalIgnoreCase) || safePrompt.Contains("rig", StringComparison.OrdinalIgnoreCase) || safePrompt.Contains("walk cycle", StringComparison.OrdinalIgnoreCase) || safePrompt.Contains("armature", StringComparison.OrdinalIgnoreCase) || safePrompt.Contains("నైట్", StringComparison.Ordinal)))
+        {
+            var presetBuilt = BlenderAutomation.BuildProceduralSceneScript(safePrompt, projectDir, exportGlb: true, renderPreviewPath: previewPath);
+            var presetRun = await BlenderAutomation.ExecuteScriptAsync(presetBuilt.Script, backgroundRender ? previewPath : presetBuilt.BlendPath, backgroundRender, ct, projectDir, presetBuilt.GlbPath);
+            if (presetRun.Ok && !backgroundRender)
+            {
+                await Task.Delay(150, ct);
+                _apps.TryFocusExistingWindow("Blender");
+                return new ActionResult(true, AssistantState.Done, $"Opened Blender and built your high-precision {presetBuilt.TemplateKind} studio scene (.blend and .glb saved).");
+            }
+            return new ActionResult(presetRun.Ok, presetRun.Ok ? AssistantState.Done : AssistantState.Error, presetRun.Message, presetRun.Ok ? null : "blender_failed");
         }
 
         // 1. Try cloud AI custom script (Direct BYOK Groq/Gemini FIRST for speed, then Central/Proxy; fast fallback to procedural template!)
@@ -1077,6 +1100,59 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         }
 
         var run = await BlenderAutomation.ExecuteScriptAsync(scriptToRun, backgroundRender ? previewPath : blendPath, backgroundRender, ct, projectDir, glbPath);
+
+        // 3. One-shot AI traceback self-repair loop when a custom AI bpy script fails inside Blender!
+        if (!run.Ok && kindLabel == "custom" && !string.IsNullOrWhiteSpace(run.ErrorLog))
+        {
+            var errTail = run.ErrorLog.Length > 1200 ? run.ErrorLog[^1200..] : run.ErrorLog;
+            var repairPrompt =
+                $"Fix this Blender Python script error and return ONLY corrected JSON {{\"script\":\"...\"}}.\n" +
+                $"Error:\n{errTail}\n\nOriginal script:\n{(scriptToRun.Length > 6000 ? scriptToRun[..6000] : scriptToRun)}";
+            string? repaired = null;
+            try
+            {
+                foreach (var cand in byokBlender)
+                {
+                    using var repCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    repCts.CancelAfter(TimeSpan.FromSeconds(10));
+                    var repRes = cand.Profile.Kind == AiProviderKind.Gemini
+                        ? await _gemini.GenerateTextAsync(cand.ApiKey!, cand.Model, repairPrompt, blenderSysPrompt, repCts.Token, responseMimeType: "application/json", maxOutputTokens: 1600)
+                        : await _multiAi.GenerateTextAsync(cand.Profile, cand.ApiKey, cand.BaseUrl, cand.Model, repairPrompt, blenderSysPrompt, repCts.Token, maxTokens: 1600);
+                    if (repRes.Ok)
+                    {
+                        repaired = BlenderAutomation.ExtractAndFinalizeBlenderScript(repRes.Text, blendPath!, glbPath!, previewPath);
+                        if (repaired is not null) break;
+                    }
+                }
+                if (repaired is null && !string.IsNullOrWhiteSpace(gemAuth.ProxyUrl) && !string.IsNullOrWhiteSpace(gemAuth.ProxyToken))
+                {
+                    using var repCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    repCts.CancelAfter(TimeSpan.FromSeconds(10));
+                    var pxRep = await _gemini.GenerateBlenderScriptViaProxyAsync(gemAuth.ProxyUrl!, gemAuth.ProxyToken!, repairPrompt, blendPath!, repCts.Token);
+                    if (pxRep.Ok)
+                        repaired = BlenderAutomation.ExtractAndFinalizeBlenderScript(pxRep.Script, blendPath!, glbPath!, previewPath);
+                }
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Warn("Blender", $"Self-repair attempt skipped: {ex.Message}");
+            }
+
+            if (repaired is not null)
+            {
+                AppLogger.Info("Blender", "Retrying Blender with self-repaired AI bpy script.");
+                run = await BlenderAutomation.ExecuteScriptAsync(repaired, backgroundRender ? previewPath : blendPath, backgroundRender, ct, projectDir, glbPath);
+            }
+
+            if (!run.Ok)
+            {
+                AppLogger.Warn("Blender", "Falling back to guaranteed safe procedural template after AI script error.");
+                var built = BlenderAutomation.BuildProceduralSceneScript(safePrompt, projectDir, exportGlb: true, renderPreviewPath: previewPath);
+                kindLabel = built.TemplateKind;
+                run = await BlenderAutomation.ExecuteScriptAsync(built.Script, backgroundRender ? previewPath : built.BlendPath, backgroundRender, ct, projectDir, built.GlbPath);
+            }
+        }
+
         if (run.Ok && !backgroundRender)
         {
             await Task.Delay(150, ct);

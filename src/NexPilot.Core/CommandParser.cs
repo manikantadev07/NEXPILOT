@@ -368,7 +368,15 @@ public static partial class CommandParser
         if (impMatch.Success)
             return new ActionProposal(id, ActionType.Import3DAsset, generation, Target: impMatch.Groups[2].Value.ToLowerInvariant(), Text: impMatch.Groups[1].Value.Trim());
 
-        // Blender scene/model creation (English + Telugu + chained "open blender and create ...")
+        // Non-destructive edit of latest Blender scene/model (English + Telugu)
+        var bEditEn = Regex.Match(raw, @"^(?:edit|modify|recolor|relight|tweak|change)\s+(?:the\s+|my\s+|last\s+|latest\s+)?blender\s+(?:model|scene|object)\s*(?:to|with|into)?\s*(.+)$", RegexOptions.IgnoreCase);
+        if (bEditEn.Success)
+            return new ActionProposal(id, ActionType.CreateBlenderScene, generation, Text: "__edit__:" + bEditEn.Groups[1].Value.Trim(), ClearExisting: lower.Contains("render only") || lower.Contains("background"));
+
+        var bEditTe = Regex.Match(raw, @"బ్లెండర్[\u200c\u200d]?(?:లో|లొ)?\s*(?:చివరి\s*)?మోడల్[\u200c\u200d]?(?:ను|ని)?\s+(.+?)\s*(?:మార్చు|ఎడిట్\s*చేయి|ఎడిట్\s*చెయ్)", RegexOptions.IgnoreCase);
+        if (bEditTe.Success)
+            return new ActionProposal(id, ActionType.CreateBlenderScene, generation, Text: "__edit__:" + bEditTe.Groups[1].Value.Trim(), ClearExisting: lower.Contains("రెండర్"));
+
         // Blender scene/model creation & background rendering (English + Telugu)
         var bRender = Regex.Match(raw, @"^(?:render\s+(.+?)\s+(?:in|with|using)\s+blender|blender\s+render\s+(.+))$", RegexOptions.IgnoreCase);
         if (bRender.Success)

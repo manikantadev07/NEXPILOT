@@ -1015,6 +1015,19 @@ public class NexPilotTests
     }
 
     [Theory]
+    [InlineData("edit blender model to emerald metallic", "__edit__:emerald metallic")]
+    [InlineData("modify last blender scene with rim light", "__edit__:rim light")]
+    [InlineData("recolor my blender object to gold", "__edit__:gold")]
+    [InlineData("బ్లెండర్ మోడల్‌ను ఎమరాల్డ్ కలర్‌లోకి మార్చు", "__edit__:ఎమరాల్డ్")]
+    public void ParsesBlenderNonDestructiveEditCommands(string input, string expectedContains)
+    {
+        var p = CommandParser.TryParseLocal(input, 1);
+        Assert.NotNull(p);
+        Assert.Equal(ActionType.CreateBlenderScene, p.Type);
+        Assert.Contains(expectedContains, p.Text ?? "", StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
     [InlineData("{\"delta\":\"Hello \"}", "Hello ")]
     [InlineData("{\"choices\":[{\"delta\":{\"content\":\"Groq fast!\"}}]}", "Groq fast!")]
     [InlineData("{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"నమస్కారం!\"}]}}]}", "నమస్కారం!")]
