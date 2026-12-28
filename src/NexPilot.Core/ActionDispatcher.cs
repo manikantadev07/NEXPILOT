@@ -296,6 +296,12 @@ public sealed class ActionDispatcher
                 return null;
 
             case ActionType.CreateBlenderScene:
+                if (string.IsNullOrWhiteSpace(p.Text) && string.IsNullOrWhiteSpace(p.Reason))
+                    return "Blender request requires a brief or saved briefId.";
+                if (p.Text is { Length: > 16000 })
+                    return "Blender brief exceeds maximum inline size; pass a saved briefId.";
+                return null;
+
             case ActionType.CreateUnityProject:
                 if (string.IsNullOrWhiteSpace(p.Text) || p.Text.Length > 500)
                     return "Scene or project description must be between 1 and 500 characters.";

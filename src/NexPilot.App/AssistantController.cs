@@ -999,6 +999,46 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         System.IO.Directory.CreateDirectory(projectDir);
         var previewPath = backgroundRender ? System.IO.Path.Combine(projectDir, "preview.png") : null;
 
+        // 00. Trusted local Blender Studio executor (open-ended modeling, exact Telugu/Hindi DirectWrite titles,
+        //     multi-object riverbank counts, targeted edits with undo checkpoints, bow & arrow with no letters,
+        //     explicit Car.glb import/export with no substitution, multi-shot films, Blender 5.x VSE edits).
+        //     Never runs arbitrary LLM Python or hijacks "arrow"/"title" into a forced golden RAMAYANA preset!
+        var latestProjDir = BlenderSceneRegistry.FindLatestProjectDir(BlenderAutomation.ProjectsRoot);
+        var activeState = latestProjDir is not null ? BlenderSceneRegistry.LoadState(latestProjDir) : null;
+        var studioPlan = BlenderIntentParser.ParseToPlan(prompt, activeState);
+        bool useTrustedExecutor =
+            studioPlan.Operation is BlenderOperation.CreateTitle or BlenderOperation.CreateFilm or BlenderOperation.EditVse or BlenderOperation.Undo or BlenderOperation.CancelJob or BlenderOperation.ResumeJob ||
+            (studioPlan.Operation == BlenderOperation.ImportAsset && studioPlan.Asset?.NoSubstitute == true) ||
+            (studioPlan.Operation == BlenderOperation.EditPart && activeState is not null) ||
+            studioPlan.Objects.Any(o => o.Kind is "veena" or "flying_library" or "river_terrain" or "boat" or "bridge" or "bow_and_arrow" or "arrow");
+
+        if (useTrustedExecutor)
+        {
+            if (studioPlan.Operation == BlenderOperation.EditPart && activeState is not null)
+            {
+                var res = BlenderSceneRegistry.ResolveReference(activeState, studioPlan.Edit?.ObjectRef ?? prompt);
+                if (!res.Found)
+                    return new ActionResult(false, AssistantState.Error, res.Question ?? "Could not resolve target object.", "blender_target_missing");
+                if (res.Ambiguous)
+                    return new ActionResult(false, AssistantState.WaitingConfirmation, res.Question ?? "Multiple objects match. Which one should I edit?", "blender_ambiguous");
+                studioPlan = studioPlan with
+                {
+                    Edit = studioPlan.Edit! with { ResolvedObjectIds = [res.Matches[0].ObjectId] }
+                };
+            }
+
+            var jobRes = await BlenderStudioEngine.RunPlanAsync(studioPlan, ev =>
+            {
+                AppLogger.Info("BlenderJob", $"job={ev.JobId} state={ev.State} step={ev.Step} frame={ev.Frame}/{ev.TotalFrames} ({ev.Percent:0.#}%)");
+            }, ct);
+            if (jobRes.Ok && !backgroundRender && !string.IsNullOrWhiteSpace(jobRes.BlendPath) && studioPlan.Operation is BlenderOperation.BuildModel or BlenderOperation.EditPart)
+            {
+                _apps.TryFocusExistingWindow("Blender");
+            }
+            return new ActionResult(jobRes.Ok, jobRes.Ok ? AssistantState.Done : (jobRes.State == BlenderJobState.AwaitingInput ? AssistantState.WaitingConfirmation : AssistantState.Error),
+                jobRes.Message, jobRes.Ok ? null : "blender_studio_failed");
+        }
+
         // 0a. Non-destructive edit of the latest .blend file (recolor, metallic, scale up, rim light)
         var safePrompt = prompt;
         var editInstr = BlenderAutomation.TryExtractEditInstruction(safePrompt);
@@ -1022,10 +1062,11 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             return new ActionResult(editRun.Ok, editRun.Ok ? AssistantState.Done : AssistantState.Error, editRun.Message, editRun.Ok ? null : "blender_edit_failed");
         }
 
-        // 0b. Instant Studio presets: RAMAYANA 3D Title + Arrow, Sculpted Dragon Head, Rigged Armored Knight + Walk Cycle (<1s, zero API wait!)
+        // 0b. Explicit legacy studio presets ONLY when explicitly named (never hijack "arrow" or "title" broadly!)
         var detectedKind = BlenderAutomation.DetectTemplateKind(safePrompt);
-        if (detectedKind is "cinematic_title" or "dragon" or "humanoid" &&
-            (detectedKind != "humanoid" || safePrompt.Contains("knight", StringComparison.OrdinalIgnoreCase) || safePrompt.Contains("rig", StringComparison.OrdinalIgnoreCase) || safePrompt.Contains("walk cycle", StringComparison.OrdinalIgnoreCase) || safePrompt.Contains("armature", StringComparison.OrdinalIgnoreCase) || safePrompt.Contains("నైట్", StringComparison.Ordinal)))
+        if ((detectedKind == "cinematic_title" && (safePrompt.Contains("ramayan", StringComparison.OrdinalIgnoreCase) || safePrompt.Contains("రామాయణ", StringComparison.Ordinal))) ||
+            detectedKind == "dragon" ||
+            (detectedKind == "humanoid" && (safePrompt.Contains("knight", StringComparison.OrdinalIgnoreCase) || safePrompt.Contains("rig", StringComparison.OrdinalIgnoreCase) || safePrompt.Contains("walk cycle", StringComparison.OrdinalIgnoreCase) || safePrompt.Contains("armature", StringComparison.OrdinalIgnoreCase) || safePrompt.Contains("నైట్", StringComparison.Ordinal))))
         {
             var presetBuilt = BlenderAutomation.BuildProceduralSceneScript(safePrompt, projectDir, exportGlb: true, renderPreviewPath: previewPath);
             var presetRun = await BlenderAutomation.ExecuteScriptAsync(presetBuilt.Script, backgroundRender ? previewPath : presetBuilt.BlendPath, backgroundRender, ct, projectDir, presetBuilt.GlbPath);
