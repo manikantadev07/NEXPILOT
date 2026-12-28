@@ -1310,7 +1310,31 @@ public sealed class AssistantController : IActionExecutor, IDisposable
     public async Task<ActionResult> ExecuteEditPhotoAsync(string mode, string instruction, string? nameHint, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        var res = await SkydiveSuite.EditPhotoAsync(mode, instruction, nameHint, ct);
+        var normMode = (mode ?? "studio").Trim().ToLowerInvariant();
+        if (normMode == "studio" || PhotoIntentParser.IsRichPhotoEditCommand(instruction))
+        {
+            var latestDir = PhotoProjectRegistry.FindLatestProjectDir();
+            var activeState = latestDir is not null ? PhotoProjectRegistry.LoadState(latestDir) : null;
+            var plan = PhotoIntentParser.ParseToPlan(instruction ?? "", activeState);
+            if (!string.IsNullOrWhiteSpace(nameHint) && plan.Inputs.All(i => i.Role != PhotoRole.Subject))
+                plan.Inputs.Insert(0, new PhotoInputSpec("src_01", nameHint!, PhotoRole.Subject, ExplicitlyNamed: true));
+
+            if ((instruction?.Length ?? 0) > 400)
+                PhotoProjectRegistry.SaveLongBrief(plan.JobId, instruction!);
+
+            var job = await PhotoStudioEngine.RunPlanAsync(plan, existingProjectDir: plan.UseActiveProject ? latestDir : null, ct: ct);
+            var st = job.State switch
+            {
+                PhotoJobState.AwaitingInput => AssistantState.WaitingConfirmation,
+                PhotoJobState.Cancelled => AssistantState.Interrupted,
+                PhotoJobState.PreviewReady or PhotoJobState.Verified or PhotoJobState.Exported or PhotoJobState.Partial => AssistantState.Done,
+                _ => AssistantState.Error
+            };
+            var warnNote = job.Warnings is { Count: > 0 } ? $" | Notes: {string.Join("; ", job.Warnings)}" : "";
+            return new ActionResult(job.Ok, st, job.Message + warnNote, job.Ok ? null : $"photo_{job.State.ToString().ToLowerInvariant()}");
+        }
+
+        var res = await SkydiveSuite.EditPhotoAsync(mode ?? "enhance", instruction ?? "", nameHint, ct);
         return new ActionResult(res.Ok, res.Ok ? AssistantState.Done : AssistantState.Error, res.Message, res.Ok ? null : "photo_edit_failed");
     }
 

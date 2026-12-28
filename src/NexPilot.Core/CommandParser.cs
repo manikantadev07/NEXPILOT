@@ -312,6 +312,15 @@ public static partial class CommandParser
             return new ActionProposal(id, ActionType.ClickNamedControl, generation, Target: target);
         }
 
+        // Rich multilingual photo-editing studio requests (before bare OpenApp so "ఫొటోను Photoshop లో ఓపెన్ చెయ్యి..." routes to PhotoStudio!)
+        // Narrow simple shortcuts ("enhance my photo", "remove background from photo", "create youtube thumbnail") keep their legacy mode labels.
+        bool isSimpleLegacyPhotoShortcut =
+            Regex.IsMatch(lower, @"^(?:enhance|upscale|sharpen|improve|fix|brighten)\s+(?:the\s+|my\s+|latest\s+)?(?:photo|image|picture|pic)$", RegexOptions.IgnoreCase) ||
+            Regex.IsMatch(lower, @"^(?:remove|erase|delete)\s+(?:the\s+)?(?:photo|image|picture)?\s*background(?:\s+from\s+(?:the\s+|my\s+)?(?:photo|image|picture))?$", RegexOptions.IgnoreCase) ||
+            lower is "ఫోటో ఎన్‌హాన్స్ చెయ్" or "ఫోటో ఎన్‌హాన్స్ చేయి" or "ఫోటో క్వాలిటీ పెంచు";
+        if (!isSimpleLegacyPhotoShortcut && PhotoIntentParser.IsRichPhotoEditCommand(raw))
+            return new ActionProposal(id, ActionType.EditPhoto, generation, Direction: "studio", Text: raw);
+
         // Telugu "<app> ఓపెన్ చేయి/చెయ్" / "<app> తెరువు" / "<app> స్టార్ట్ చేయి" / "<app> లాంచ్ చేయి"
         var teOpen = Regex.Match(lower, @"^(.+?)\s+(?:యాప్\s*)?(?:ఓపెన్\s*చేయి|ఓపెన్\s*చెయ్|ఓపెన్\s*చేయండి|ఓపెన్|తెరువు|తెరవండి|స్టార్ట్\s*చేయి|స్టార్ట్\s*చెయ్|లాంచ్\s*చేయి|లాంచ్\s*చెయ్)$", RegexOptions.IgnoreCase);
         if (teOpen.Success)

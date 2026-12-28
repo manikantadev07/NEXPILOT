@@ -345,10 +345,12 @@ public sealed class ActionDispatcher
                 return null;
 
             case ActionType.EditPhoto:
-                if (p.Direction is not ("enhance" or "remove_bg" or "thumbnail"))
-                    return "Photo edit mode must be enhance, remove_bg, or thumbnail.";
-                if (p.Text is { Length: > 260 })
-                    return "Photo instruction is too long.";
+                if (p.Direction is not ("enhance" or "remove_bg" or "thumbnail" or "studio"))
+                    return "Photo edit mode must be enhance, remove_bg, thumbnail, or studio.";
+                if (p.Text is { Length: > PhotoPlanValidator.MaxBriefChars })
+                    return $"Photo instruction exceeds {PhotoPlanValidator.MaxBriefChars} characters; store long briefs under a jobId first.";
+                if (PhotoPlanValidator.LooksLikeArbitraryScript(p.Text))
+                    return "Refused: arbitrary executable script content is not allowed in a photo edit request.";
                 return null;
 
             case ActionType.ResearchNotes:
