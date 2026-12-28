@@ -11,76 +11,121 @@
         IsHitTestVisible="False"
         Loaded="Window_Loaded">
     <Grid x:Name="CueGrid" Background="Transparent">
-        <!-- Target outline highlight -->
+        <!-- Kept collapsed on clicks so no rectangle box ever replaces our arrow cursor -->
         <Border x:Name="TargetOutline" CornerRadius="6" BorderBrush="#AA0A66FF" BorderThickness="2"
                 Background="#1A38BDF8" Visibility="Collapsed"/>
-        <!-- Click ripple centered around cursor tip hotspot -->
-        <Ellipse x:Name="Ripple" Width="38" Height="38" Stroke="#DD67E8F9" StrokeThickness="2.2"
-                 Fill="#2638BDF8" Visibility="Collapsed" RenderTransformOrigin="0.5,0.5"
+
+        <!-- Outer & inner concentric emerald-cyan click ripples centered strictly on the cursor tip hotspot -->
+        <Ellipse x:Name="RippleOuter" Width="46" Height="46" Stroke="#8867E8F9" StrokeThickness="1.4"
+                 Fill="Transparent" Visibility="Collapsed" RenderTransformOrigin="0.5,0.5"
+                 HorizontalAlignment="Left" VerticalAlignment="Top">
+            <Ellipse.RenderTransform><ScaleTransform x:Name="RippleOuterScale" ScaleX="0.2" ScaleY="0.2"/></Ellipse.RenderTransform>
+        </Ellipse>
+        <Ellipse x:Name="Ripple" Width="34" Height="34" Stroke="#EE34D399" StrokeThickness="2.2"
+                 Fill="#2422D3EE" Visibility="Collapsed" RenderTransformOrigin="0.5,0.5"
                  HorizontalAlignment="Left" VerticalAlignment="Top">
             <Ellipse.RenderTransform><ScaleTransform x:Name="RippleScale" ScaleX="0.25" ScaleY="0.25"/></Ellipse.RenderTransform>
         </Ellipse>
-        <!-- Original NexPilot "Design A — Aurora Halo" Virtual AI Cursor (always stays visible while clicking — zero ugly box!) -->
-        <Canvas x:Name="PointerCue" Width="56" Height="56" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Top">
+
+        <!-- #18 Neural Feather Cursor (faceted crystal click tip + notched bioluminescent glass feather wings + sparks) -->
+        <Canvas x:Name="PointerCue" Width="60" Height="60" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Top">
             <Canvas.RenderTransform>
                 <ScaleTransform x:Name="PointerScale" CenterX="10" CenterY="10" ScaleX="1" ScaleY="1"/>
             </Canvas.RenderTransform>
-            <!-- Soft trailing arc swoosh behind the arrow -->
-            <Path Data="M26,28 C33,36 39,45 43,53 L29,48 C27,41 24,35 20,30 Z" Opacity="0.45">
-                <Path.Fill>
-                    <LinearGradientBrush StartPoint="0,0" EndPoint="0.8,1">
-                        <GradientStop Color="#9938BDF8" Offset="0.0"/>
-                        <GradientStop Color="#330EA5E9" Offset="0.55"/>
+
+            <!-- Soft fast radial bioluminescent ambient glow (zero heavy BlurEffect stall) -->
+            <Ellipse Width="46" Height="46" Canvas.Left="-4" Canvas.Top="-4" Opacity="0.65">
+                <Ellipse.Fill>
+                    <RadialGradientBrush>
+                        <GradientStop Color="#4434D399" Offset="0.0"/>
+                        <GradientStop Color="#2238BDF8" Offset="0.55"/>
                         <GradientStop Color="#000284C7" Offset="1.0"/>
+                    </RadialGradientBrush>
+                </Ellipse.Fill>
+            </Ellipse>
+
+            <!-- Floating emerald & cyan micro-spark motes trailing the feather wings -->
+            <Ellipse Width="3.0" Height="3.0" Canvas.Left="41" Canvas.Top="14" Fill="#BB67E8F9"/>
+            <Ellipse Width="2.4" Height="2.4" Canvas.Left="47" Canvas.Top="24" Fill="#AA34D399"/>
+            <Ellipse Width="2.0" Height="2.0" Canvas.Left="37" Canvas.Top="43" Fill="#CC34D399"/>
+            <Ellipse Width="2.8" Height="2.8" Canvas.Left="24" Canvas.Top="47" Fill="#9967E8F9"/>
+            <Ellipse Width="1.8" Height="1.8" Canvas.Left="15" Canvas.Top="36" Fill="#AA34D399"/>
+            <Ellipse Width="2.0" Height="2.0" Canvas.Left="33" Canvas.Top="12" Fill="#99A5F3FC"/>
+
+            <!-- Dark sapphire outer feather silhouette for crystal-clear visibility on BOTH dark & white UI -->
+            <Path Data="M19,17 L30.5,20.5 L29.2,23.2 L38.5,26 L42.5,28.8 L34.2,32.5 L44.2,43.2 L40.5,46.8 L30.0,36.2 L25.6,44.0 L22.5,39.8 L22.0,31.2 L19.2,32.2 L17.0,21.0 Z"
+                  Stroke="#1E3A8A" StrokeThickness="2.1" StrokeLineJoin="Round" Fill="#CC1E293B"/>
+
+            <!-- Bioluminescent translucent sapphire -> aqua-cyan -> emerald glass feather-vane body -->
+            <Path Data="M19,17 L30.5,20.5 L29.2,23.2 L38.5,26 L42.5,28.8 L34.2,32.5 L44.2,43.2 L40.5,46.8 L30.0,36.2 L25.6,44.0 L22.5,39.8 L22.0,31.2 L19.2,32.2 L17.0,21.0 Z"
+                  Stroke="#CCF0F9FF" StrokeThickness="1.05" StrokeLineJoin="Round">
+                <Path.Fill>
+                    <LinearGradientBrush StartPoint="0.0,0.0" EndPoint="1.0,1.0">
+                        <GradientStop Color="#EE6366F1" Offset="0.0"/>
+                        <GradientStop Color="#E60EA5E9" Offset="0.38"/>
+                        <GradientStop Color="#E634D399" Offset="0.72"/>
+                        <GradientStop Color="#E61D4ED8" Offset="1.0"/>
                     </LinearGradientBrush>
                 </Path.Fill>
-                <Path.Effect><BlurEffect Radius="4"/></Path.Effect>
             </Path>
-            <!-- Ambient cyan aurora glow around tip hotspot -->
-            <Ellipse Width="28" Height="28" Canvas.Left="-4" Canvas.Top="-4" Fill="#4422D3EE">
-                <Ellipse.Effect><BlurEffect Radius="10"/></Ellipse.Effect>
-            </Ellipse>
-            <!-- Thin concentric cyan halo ring centered on hotspot (10,10) -->
-            <Ellipse Width="16" Height="16" Canvas.Left="2" Canvas.Top="2"
-                     Stroke="#D967E8F9" StrokeThickness="1.3" Fill="#1A38BDF8">
-                <Ellipse.Effect>
-                    <DropShadowEffect Color="#22D3EE" BlurRadius="6" ShadowDepth="0" Opacity="0.85"/>
-                </Ellipse.Effect>
-            </Ellipse>
-            <!-- Slim asymmetric cyber-blue arrow body -->
-            <Path Data="M10,10 L38,22.5 L24.5,26.2 L19.8,39.5 Z" Stroke="#E0F2FE" StrokeThickness="1.2" StrokeLineJoin="Round">
+
+            <!-- Inner translucent wing facet shimmer (upper emerald-cyan glass highlight) -->
+            <Path Data="M19.8,19.4 L30.2,21.4 L28.2,23.8 L39.8,28.2 L32.2,31.6 L21.0,20.8 Z" Opacity="0.52">
+                <Path.Fill>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,0.8">
+                        <GradientStop Color="#E0F2FE" Offset="0.0"/>
+                        <GradientStop Color="#8867E8F9" Offset="0.55"/>
+                        <GradientStop Color="#3334D399" Offset="1.0"/>
+                    </LinearGradientBrush>
+                </Path.Fill>
+            </Path>
+
+            <!-- Lower emerald wing inner facet -->
+            <Path Data="M21.0,22.2 L29.2,33.0 L25.4,41.6 L22.8,37.8 L22.6,30.2 L20.0,30.8 Z" Opacity="0.46">
+                <Path.Fill>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="0.6,1">
+                        <GradientStop Color="#6EE7B7" Offset="0.0"/>
+                        <GradientStop Color="#38BDF8" Offset="0.65"/>
+                        <GradientStop Color="#6366F1" Offset="1.0"/>
+                    </LinearGradientBrush>
+                </Path.Fill>
+            </Path>
+
+            <!-- Glowing central feather midrib spine -->
+            <Path Data="M19.5,19.2 L41.8,44.4" Stroke="#E6E0F2FE" StrokeThickness="1.35" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Opacity="0.92"/>
+            <Path Data="M24.2,25.0 L32.6,27.0 M26.5,27.8 L24.6,35.6 M28.8,30.2 L36.6,30.4" Stroke="#99E0F2FE" StrokeThickness="0.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+
+            <!-- Detached faceted crystal nib / arrowhead click-tip anchored strictly at (10,10) -->
+            <Path Data="M10,10 L21.2,13.6 L18.2,16.8 L14.2,19.8 Z" Stroke="#1E3A8A" StrokeThickness="1.8" StrokeLineJoin="Round" Fill="#1E3A8A"/>
+            <!-- Upper icy-white crystal facet -->
+            <Path Data="M10,10 L21.2,13.6 L17.4,16.4 Z" Stroke="#FFFFFF" StrokeThickness="0.65" StrokeLineJoin="Round">
                 <Path.Fill>
                     <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                        <GradientStop Color="#38BDF8" Offset="0.0"/>
-                        <GradientStop Color="#0EA5E9" Offset="0.45"/>
-                        <GradientStop Color="#1D4ED8" Offset="1.0"/>
-                    </LinearGradientBrush>
-                </Path.Fill>
-                <Path.Effect>
-                    <DropShadowEffect Color="#0EA5E9" BlurRadius="10" ShadowDepth="1" Opacity="0.72"/>
-                </Path.Effect>
-            </Path>
-            <!-- Upper luminous crystal bevel highlight -->
-            <Path Data="M10,10 L38,22.5 L24.5,26.2 Z">
-                <Path.Fill>
-                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,0.7">
                         <GradientStop Color="#FFFFFF" Offset="0.0"/>
-                        <GradientStop Color="#BAE6FD" Offset="0.48"/>
-                        <GradientStop Color="#38BDF8" Offset="1.0"/>
+                        <GradientStop Color="#E0F2FE" Offset="0.55"/>
+                        <GradientStop Color="#67E8F9" Offset="1.0"/>
                     </LinearGradientBrush>
                 </Path.Fill>
             </Path>
-            <!-- Crisp white tip hotspot dot centered on (10,10) -->
-            <Ellipse Width="5.6" Height="5.6" Canvas.Left="7.2" Canvas.Top="7.2" Fill="#FFFFFF">
-                <Ellipse.Effect>
-                    <DropShadowEffect Color="#FFFFFF" BlurRadius="5" ShadowDepth="0" Opacity="0.95"/>
-                </Ellipse.Effect>
-            </Ellipse>
+            <!-- Lower sapphire-cyan crystal facet -->
+            <Path Data="M10,10 L17.4,16.4 L14.2,19.8 Z" Stroke="#BAE6FD" StrokeThickness="0.65" StrokeLineJoin="Round">
+                <Path.Fill>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                        <GradientStop Color="#BAE6FD" Offset="0.0"/>
+                        <GradientStop Color="#38BDF8" Offset="0.55"/>
+                        <GradientStop Color="#2563EB" Offset="1.0"/>
+                    </LinearGradientBrush>
+                </Path.Fill>
+            </Path>
+
+            <!-- Razor-crisp bright tip pinpoint dot centered strictly on hotspot (10,10) -->
+            <Ellipse Width="2.2" Height="2.2" Canvas.Left="8.9" Canvas.Top="8.9" Fill="#FFFFFF"/>
         </Canvas>
-        <!-- SkyDive-style floating guide callout badge next to target highlight -->
+
+        <!-- Minimal optional floating action pill (hidden when no label supplied) -->
         <Border x:Name="GuideBadge" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Bottom"
                 Margin="0,0,0,2" Padding="10,4" CornerRadius="10"
-                Background="#E60D141F" BorderBrush="#38BDF8" BorderThickness="1">
+                Background="#E60B1120" BorderBrush="#34D399" BorderThickness="1">
             <TextBlock x:Name="GuideText" FontSize="11.5" FontWeight="SemiBold" Foreground="#F8FAFC" TextTrimming="CharacterEllipsis" MaxWidth="220"/>
         </Border>
     </Grid>

@@ -1444,17 +1444,17 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             _directCooldownUntil[key] = DateTimeOffset.UtcNow.AddMinutes(15);
     }
 
-    private async Task<bool> MoveHoverAndClickAsync(int px, int py, Rect highlightRect, string button, CancellationToken ct, int steps = 6, string? label = null)
+    private async Task<bool> MoveHoverAndClickAsync(int px, int py, Rect highlightRect, string button, CancellationToken ct, int steps = 8, string? label = null)
     {
-        bool showVirtual = _settings.AlwaysShowVirtualCursor;
-        Action<int, int>? onStep = showVirtual ? (cx, cy) => _cue.FollowCursorAt(cx, cy) : null;
-        await Win32Interop.MoveMouseSmoothAsync(px, py, ct, steps: steps, stepDelayMs: 4, onStep: onStep);
+        // Always glide the #18 Neural Feather Cursor visibly onto the target & pop concentric tip ripples (ZERO rectangle box!);
+        // when AlwaysShowVirtualCursor is false, it hides automatically 850ms after clicking so idle screen stays single-cursor.
+        Action<int, int> onStep = (cx, cy) => _cue.FollowCursorAt(cx, cy);
+        await Win32Interop.MoveMouseSmoothAsync(px, py, ct, steps: steps, stepDelayMs: 6, onStep: onStep);
         var verb = button switch { "double" => "Double-clicking", "right" => "Right-clicking", _ => "Clicking" };
         var shortLabel = string.IsNullOrWhiteSpace(label) ? $"{verb}..." : $"{verb} {(label.Length > 30 ? label[..30] + "..." : label)}";
-        if (showVirtual)
-            _cue.ShowCursorClickAt(px, py, shortLabel, button);
+        _cue.ShowCursorClickAt(px, py, shortLabel, button);
         _overlay.ShowTransientNote(shortLabel, 450);
-        await Task.Delay(showVirtual ? 120 : 60, ct);
+        await Task.Delay(110, ct);
         if (Win32Interop.GetCursorPos(out var actual) && SafetyGuard.DidUserMoveMouseManually(px, py, actual.X, actual.Y, tolerancePx: 45))
         {
             _overlay.ShowTransientNote("Click cancelled — you moved the mouse.", 1400);

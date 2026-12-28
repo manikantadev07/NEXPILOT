@@ -48,6 +48,7 @@ public partial class CueWindow : Window
                 Top = Math.Max(0, py - 10);
                 TargetOutline.Visibility = Visibility.Collapsed;
                 Ripple.Visibility = Visibility.Collapsed;
+                RippleOuter.Visibility = Visibility.Collapsed;
                 GuideBadge.Visibility = Visibility.Collapsed;
                 PointerCue.Margin = new Thickness(0, 0, 0, 0);
                 PointerCue.Visibility = Visibility.Visible;
@@ -67,6 +68,7 @@ public partial class CueWindow : Window
             }
             TargetOutline.Visibility = Visibility.Collapsed;
             Ripple.Visibility = Visibility.Collapsed;
+            RippleOuter.Visibility = Visibility.Collapsed;
             GuideBadge.Visibility = Visibility.Collapsed;
             PointerCue.Visibility = Visibility.Visible;
             if (!IsVisible) Show();
@@ -113,6 +115,7 @@ public partial class CueWindow : Window
             Top = Math.Max(0, r.Top - 10);
             TargetOutline.Visibility = Visibility.Collapsed;
             Ripple.Visibility = Visibility.Collapsed;
+            RippleOuter.Visibility = Visibility.Collapsed;
             GuideBadge.Visibility = Visibility.Collapsed;
             PointerCue.Margin = new Thickness(0, 0, 0, 0);
             PointerCue.Visibility = Visibility.Visible;
@@ -142,10 +145,13 @@ public partial class CueWindow : Window
             PointerCue.Margin = new Thickness(tipOffsetX - 10, tipOffsetY - 10, 0, 0);
             PointerCue.Visibility = Visibility.Visible;
 
-            // Ripple expands outward directly from the exact cursor tip hotspot
-            Ripple.Margin = new Thickness(tipOffsetX - 19, tipOffsetY - 19, 0, 0);
+            // Concentric emerald-cyan dual ripples expand outward directly from the exact cursor tip hotspot (10,10)
+            Ripple.Margin = new Thickness(tipOffsetX - 17, tipOffsetY - 17, 0, 0);
             Ripple.Visibility = Visibility.Visible;
-            Ripple.Opacity = 0.92;
+            Ripple.Opacity = 0.95;
+            RippleOuter.Margin = new Thickness(tipOffsetX - 23, tipOffsetY - 23, 0, 0);
+            RippleOuter.Visibility = Visibility.Visible;
+            RippleOuter.Opacity = 0.75;
 
             if (hasLabel)
             {
@@ -161,8 +167,8 @@ public partial class CueWindow : Window
 
             if (!IsVisible) Show();
 
-            // Subtle tactile press animation on the cursor arrow itself
-            double pressedScale = button == "double" ? 0.78 : 0.84;
+            // Subtle tactile press animation on the Neural Feather Cursor itself
+            double pressedScale = button == "double" ? 0.80 : 0.86;
             var pressAnim = new DoubleAnimationUsingKeyFrames { Duration = TimeSpan.FromMilliseconds(220) };
             pressAnim.KeyFrames.Add(new LinearDoubleKeyFrame(1.0, KeyTime.FromPercent(0)));
             pressAnim.KeyFrames.Add(new LinearDoubleKeyFrame(pressedScale, KeyTime.FromPercent(0.45)));
@@ -170,10 +176,13 @@ public partial class CueWindow : Window
             PointerScale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleXProperty, pressAnim);
             PointerScale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleYProperty, pressAnim);
 
-            var ripDur = TimeSpan.FromMilliseconds(520);
-            RippleScale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleXProperty, new DoubleAnimation(0.25, 1.55, ripDur));
-            RippleScale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleYProperty, new DoubleAnimation(0.25, 1.55, ripDur));
-            Ripple.BeginAnimation(OpacityProperty, new DoubleAnimation(0.92, 0, ripDur));
+            var ripDur = TimeSpan.FromMilliseconds(540);
+            RippleScale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleXProperty, new DoubleAnimation(0.25, 1.50, ripDur));
+            RippleScale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleYProperty, new DoubleAnimation(0.25, 1.50, ripDur));
+            Ripple.BeginAnimation(OpacityProperty, new DoubleAnimation(0.95, 0, ripDur));
+            RippleOuterScale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleXProperty, new DoubleAnimation(0.22, 1.65, TimeSpan.FromMilliseconds(660)));
+            RippleOuterScale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleYProperty, new DoubleAnimation(0.22, 1.65, TimeSpan.FromMilliseconds(660)));
+            RippleOuter.BeginAnimation(OpacityProperty, new DoubleAnimation(0.75, 0, TimeSpan.FromMilliseconds(660)));
 
             _hideTimer.Interval = TimeSpan.FromMilliseconds(850);
             _hideTimer.Stop();
@@ -190,12 +199,17 @@ public partial class CueWindow : Window
             TargetOutline.Visibility = Visibility.Collapsed;
             PointerCue.Margin = new Thickness(56, 16, 0, 0);
             PointerCue.Visibility = Visibility.Visible;
-            Ripple.Margin = new Thickness(47, 7, 0, 0);
-            Ripple.Opacity = 0.75;
+            Ripple.Margin = new Thickness(49, 9, 0, 0);
+            Ripple.Opacity = 0.85;
             RippleScale.ScaleX = 1.05;
             RippleScale.ScaleY = 1.05;
             Ripple.Visibility = Visibility.Visible;
-            GuideText.Text = "Aurora Halo Click";
+            RippleOuter.Margin = new Thickness(43, 3, 0, 0);
+            RippleOuter.Opacity = 0.65;
+            RippleOuterScale.ScaleX = 1.15;
+            RippleOuterScale.ScaleY = 1.15;
+            RippleOuter.Visibility = Visibility.Visible;
+            GuideText.Text = "Neural Feather Click";
             GuideBadge.HorizontalAlignment = System.Windows.HorizontalAlignment.Center;
             GuideBadge.Margin = new Thickness(0, 0, 0, 4);
             GuideBadge.Visibility = Visibility.Visible;
@@ -230,50 +244,10 @@ public partial class CueWindow : Window
 
     public void ShowHighlightAndRipple(Rect targetBounds, string? calloutLabel = null, bool showBox = false)
     {
-        if (!showBox)
-        {
-            // Default: keep the Aurora Halo virtual cursor visible with circular tip ripple (no box!)
-            int cx = (int)Math.Round(targetBounds.Left + targetBounds.Width / 2.0);
-            int cy = (int)Math.Round(targetBounds.Top + targetBounds.Height / 2.0);
-            ShowCursorClickAt(cx, cy, calloutLabel);
-            return;
-        }
-        Dispatcher.Invoke(() =>
-        {
-            var r = ToDips(targetBounds);
-            double pad = 8;
-            bool hasLabel = !string.IsNullOrWhiteSpace(calloutLabel);
-            double extraBottom = hasLabel ? 30 : 0;
-            Width = Math.Max(hasLabel ? 150 : 48, r.Width + pad * 2);
-            Height = Math.Max(48, r.Height + pad * 2) + extraBottom;
-            Left = Math.Max(0, r.Left - pad);
-            Top = Math.Max(0, r.Top - pad);
-            PointerCue.Visibility = Visibility.Collapsed;
-            TargetOutline.Margin = new Thickness(pad - 2, pad - 2, pad - 2, pad - 2 + extraBottom);
-            TargetOutline.Visibility = Visibility.Visible;
-            Ripple.Margin = new Thickness(Width / 2 - 18, (Height - extraBottom) / 2 - 18, 0, 0);
-            Ripple.Visibility = Visibility.Visible;
-            Ripple.Opacity = 0.85;
-            if (hasLabel)
-            {
-                GuideText.Text = calloutLabel!.Trim();
-                GuideBadge.Visibility = Visibility.Visible;
-            }
-            else
-            {
-                GuideBadge.Visibility = Visibility.Collapsed;
-            }
-            Show();
-
-            var dur = TimeSpan.FromMilliseconds(520);
-            RippleScale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleXProperty, new DoubleAnimation(0.4, 1.8, dur));
-            RippleScale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleYProperty, new DoubleAnimation(0.4, 1.8, dur));
-            Ripple.BeginAnimation(OpacityProperty, new DoubleAnimation(0.85, 0, dur));
-
-            _hideTimer.Interval = TimeSpan.FromMilliseconds(950);
-            _hideTimer.Stop();
-            _hideTimer.Start();
-        });
+        // Always glide and click with our #18 Neural Feather Cursor directly at the target center (NEVER draw a rectangle box!)
+        int cx = (int)Math.Round(targetBounds.Left + targetBounds.Width / 2.0);
+        int cy = (int)Math.Round(targetBounds.Top + targetBounds.Height / 2.0);
+        ShowCursorClickAt(cx, cy, calloutLabel);
     }
 
     public void HideAll()
@@ -282,6 +256,7 @@ public partial class CueWindow : Window
         {
             TargetOutline.Visibility = Visibility.Collapsed;
             Ripple.Visibility = Visibility.Collapsed;
+            RippleOuter.Visibility = Visibility.Collapsed;
             PointerCue.Visibility = Visibility.Collapsed;
             GuideBadge.Visibility = Visibility.Collapsed;
             Hide();
