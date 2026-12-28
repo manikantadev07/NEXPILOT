@@ -338,9 +338,11 @@ public sealed class AssistantController : IActionExecutor, IDisposable
 
         foreach (var cand in GetDirectByokCandidates(needsVision: true))
         {
+            using var vCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            vCts.CancelAfter(TimeSpan.FromSeconds(6.5));
             var vRes = cand.Profile.Kind == AiProviderKind.Gemini
-                ? await _gemini.FindScreenTargetAsync(cand.ApiKey!, cand.Model, jpegBytes, description, ct)
-                : await _multiAi.FindScreenTargetAsync(cand.Profile, cand.ApiKey, cand.BaseUrl, cand.Model, jpegBytes, description, ct);
+                ? await _gemini.FindScreenTargetAsync(cand.ApiKey!, cand.Model, jpegBytes, description, vCts.Token)
+                : await _multiAi.FindScreenTargetAsync(cand.Profile, cand.ApiKey, cand.BaseUrl, cand.Model, jpegBytes, description, vCts.Token);
             if (vRes.Ok) return vRes;
             MarkDirectCooldown(cand.Profile.Id, cand.ApiKey, vRes.Error);
             AppLogger.Warn("Vision", $"Vault failover from {cand.Label}: {vRes.Error}");
@@ -1501,6 +1503,8 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             _directCooldownUntil[key] = DateTimeOffset.UtcNow.AddMinutes(10);
         else if (e.Contains("429") || e.Contains("rate limit") || e.Contains("resource_exhausted"))
             _directCooldownUntil[key] = DateTimeOffset.UtcNow.AddMinutes(2);
+        else if (e.Contains("timed out") || e.Contains("timeout") || e.Contains("high demand") || e.Contains("503") || e.Contains("temporarily unavailable"))
+            _directCooldownUntil[key] = DateTimeOffset.UtcNow.AddMinutes(2);
         else if (e.Contains("401") || e.Contains("403") || e.Contains("invalid api key"))
             _directCooldownUntil[key] = DateTimeOffset.UtcNow.AddMinutes(15);
     }
@@ -1652,7 +1656,24 @@ public sealed class AssistantController : IActionExecutor, IDisposable
 
             var vision = await FindTargetWithAuthAsync(shot.JpegBytes, enriched, ct);
             if (!vision.Ok)
-                return new ActionResult(false, AssistantState.Error, vision.Error ?? "Screen vision lookup failed.");
+            {
+                // Offline zero-quota rescue: match visible text bounds locally via built-in Windows.Media.Ocr!
+                var capRect = new Rect(shot.ScreenBounds.Left, shot.ScreenBounds.Top, shot.ScreenBounds.Width, shot.ScreenBounds.Height);
+                var ocrHit = await ScreenHelper.FindTextBoundsWithWindowsOcrAsync(shot.JpegBytes, targetDescription, capRect, ct);
+                if (ocrHit.Found && ocrHit.ScreenRect is not null)
+                {
+                    var or = ocrHit.ScreenRect.Value;
+                    int ox = (int)Math.Round(or.Left + or.Width / 2.0);
+                    int oy = (int)Math.Round(or.Top + or.Height / 2.0);
+                    if (!await MoveHoverAndClickAsync(ox, oy, or, button, ct, label: ocrHit.MatchedText))
+                        return new ActionResult(false, AssistantState.Interrupted, "Click cancelled because you moved the mouse.");
+                    var verbOcr = button switch { "double" => "Double-clicked", "right" => "Right-clicked", _ => "Clicked" };
+                    AppLogger.Info("Vision", $"Local OCR fallback clicked '{ocrHit.MatchedText}' ({ox},{oy}) after cloud error: {vision.Error}");
+                    return new ActionResult(true, AssistantState.Done, $"{verbOcr} {ocrHit.MatchedText} (local OCR).");
+                }
+                return new ActionResult(false, AssistantState.Error,
+                    $"Cloud screen vision is temporarily busy and local OCR could not locate '{targetDescription}'. Try reading text or clicking by exact button name.");
+            }
             if (vision.Found)
             {
                 if (vision.IsHighRisk)

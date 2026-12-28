@@ -33,9 +33,10 @@ export function getProviderRegistry() {
       secretEnv: "GROQ_API_KEY",
       modelEnv: "GROQ_MODEL",
       defaultModel: "llama-3.3-70b-versatile",
+      visionModel: "meta-llama/llama-4-scout-17b-16e-instruct",
       baseUrl: "https://api.groq.com/openai/v1",
       freeEligible: true,
-      vision: false,
+      vision: true,
       jsonMode: true,
       priority: 5
     },
@@ -45,6 +46,7 @@ export function getProviderRegistry() {
       secretEnv: "OPENROUTER_API_KEY",
       modelEnv: "OPENROUTER_MODEL",
       defaultModel: "meta-llama/llama-3.3-70b-instruct:free",
+      visionModel: "openrouter/free",
       baseUrl: "https://openrouter.ai/api/v1",
       freeEligible: true,
       vision: true,
@@ -94,6 +96,7 @@ export function getProviderRegistry() {
       secretEnv: "NVIDIA_API_KEY",
       modelEnv: "NVIDIA_MODEL",
       defaultModel: "meta/llama-3.3-70b-instruct",
+      visionModel: "meta/llama-3.2-11b-vision-instruct",
       baseUrl: "https://integrate.api.nvidia.com/v1",
       freeEligible: true,
       vision: true,
@@ -270,7 +273,10 @@ export function shouldRetryWithoutThinking(status, errorText) {
 
 export async function callSingleProvider(provider, { systemPrompt, userPrompt, jsonMode = false, responseSchema = null, imageBase64 = "", maxTokens = 512, enableGoogleSearch = false, fastMode = false, timeoutMs = 0 }) {
   const secret = process.env[provider.secretEnv].trim();
-  const model = (process.env[provider.modelEnv] || provider.defaultModel).trim();
+  // Use dedicated multimodal model when sending screenshots (never send images to text-only llama-3.3-70b!).
+  const model = (imageBase64 && provider.visionModel
+    ? (process.env[provider.visionModelEnv || ""] || provider.visionModel)
+    : (process.env[provider.modelEnv] || provider.defaultModel)).trim();
   const effectiveTimeoutMs = timeoutMs > 0 ? timeoutMs : (fastMode ? FAST_PROVIDER_TIMEOUT_MS : DEFAULT_PROVIDER_TIMEOUT_MS);
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), effectiveTimeoutMs);
@@ -426,8 +432,8 @@ export async function runSilentFailover(opts) {
   const maxAttempts = Math.min(routes.length, MAX_SILENT_ATTEMPTS);
   const candidates = routes.slice(0, maxAttempts);
 
-  // Fast hedged race across top-3 free providers for instant ~250-700ms text answers!
-  if (opts.fastMode && !opts.imageBase64 && candidates.length >= 2) {
+  // Fast hedged race across top-3 free providers for BOTH instant text (~250-700ms) AND vision (~0.8-2.5s)!
+  if (opts.fastMode && candidates.length >= 2) {
     const hedgeCount = Math.min(3, candidates.length);
     const hedged = candidates.slice(0, hedgeCount);
     try {

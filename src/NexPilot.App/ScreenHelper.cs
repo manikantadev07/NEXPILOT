@@ -164,4 +164,110 @@ public static class ScreenHelper
             try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
         }
     }
+
+    /// <summary>
+    /// Fast offline OCR bounding-box lookup via Windows.Media.Ocr (zero API cost, zero 503/quota!).
+    /// Used automatically whenever UI Automation misses AND cloud vision returns 503/timeout.
+    /// </summary>
+    public static async Task<(bool Found, System.Windows.Rect? ScreenRect, string MatchedText)> FindTextBoundsWithWindowsOcrAsync(
+        byte[] jpegBytes,
+        string targetDescription,
+        System.Windows.Rect captureBounds,
+        CancellationToken ct)
+    {
+        if (jpegBytes.Length == 0 || string.IsNullOrWhiteSpace(targetDescription))
+            return (false, null, "");
+
+        // Strip common filler words ("button", "option", "click", "on screen", "in context menu")
+        var cleaned = System.Text.RegularExpressions.Regex.Replace(
+            targetDescription.Trim().ToLowerInvariant(),
+            @"\b(the|a|an|button|icon|link|tab|option|menu|item|in|on|context|screen|field|box|please|click|tap)\b",
+            " ").Trim();
+        cleaned = System.Text.RegularExpressions.Regex.Replace(cleaned, @"\s+", " ");
+        if (cleaned.Length < 2) return (false, null, "");
+
+        var tmp = Path.Combine(Path.GetTempPath(), $"nexpilot-ocrbox-{Guid.NewGuid():N}.jpg");
+        try
+        {
+            await File.WriteAllBytesAsync(tmp, jpegBytes, ct).ConfigureAwait(false);
+            var script =
+                "$ErrorActionPreference='Stop'; " +
+                "Add-Type -AssemblyName System.Runtime.WindowsRuntime; " +
+                "$null = [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType=WindowsRuntime]; " +
+                "$null = [Windows.Storage.StorageFile, Windows.Storage, ContentType=WindowsRuntime]; " +
+                "$null = [Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics, ContentType=WindowsRuntime]; " +
+                "function Await($op,$t){$m=([System.WindowsRuntimeSystemExtensions].GetMethods()|?{$_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'})[0].MakeGenericMethod($t); $tk=$m.Invoke($null,@($op)); $tk.Wait(); $tk.Result}; " +
+                "$f = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($env:NP_OCR_FILE)) ([Windows.Storage.StorageFile]); " +
+                "$s = Await ($f.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream]); " +
+                "$d = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($s)) ([Windows.Graphics.Imaging.BitmapDecoder]); " +
+                "$w = $d.PixelWidth; $h = $d.PixelHeight; " +
+                "$b = Await ($d.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap]); " +
+                "$e = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages(); " +
+                "if ($null -eq $e) { exit 0 }; " +
+                "$r = Await ($e.RecognizeAsync($b)) ([Windows.Media.Ocr.OcrResult]); " +
+                "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; " +
+                "foreach ($line in $r.Lines) { " +
+                "  $lt = $line.Text; " +
+                "  $minX = 999999; $minY = 999999; $maxX = 0; $maxY = 0; " +
+                "  foreach ($wd in $line.Words) { $rc = $wd.BoundingRect; if ($rc.X -lt $minX) { $minX = $rc.X }; if ($rc.Y -lt $minY) { $minY = $rc.Y }; if (($rc.X + $rc.Width) -gt $maxX) { $maxX = $rc.X + $rc.Width }; if (($rc.Y + $rc.Height) -gt $maxY) { $maxY = $rc.Y + $rc.Height } }; " +
+                "  Write-Output (\"$w|$h|$minX|$minY|$maxX|$maxY|$lt\") " +
+                "}";
+
+            var psi = new ProcessStartInfo("powershell", $"-NoProfile -NonInteractive -WindowStyle Hidden -Command \"{script}\"")
+            {
+                CreateNoWindow = true,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                StandardOutputEncoding = System.Text.Encoding.UTF8
+            };
+            psi.Environment["NP_OCR_FILE"] = tmp;
+            using var proc = Process.Start(psi);
+            if (proc is null) return (false, null, "");
+            using var tCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            tCts.CancelAfter(TimeSpan.FromSeconds(5));
+            var outTxt = await proc.StandardOutput.ReadToEndAsync(tCts.Token).ConfigureAwait(false);
+            await proc.WaitForExitAsync(tCts.Token).ConfigureAwait(false);
+
+            var tokens = cleaned.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            (int score, System.Windows.Rect rect, string text)? best = null;
+            foreach (var rawLine in outTxt.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var p = rawLine.Trim().Split('|', 7);
+                if (p.Length < 7) continue;
+                if (!double.TryParse(p[0], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var imgW) || imgW <= 0) continue;
+                if (!double.TryParse(p[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var imgH) || imgH <= 0) continue;
+                if (!double.TryParse(p[2], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var x0)) continue;
+                if (!double.TryParse(p[3], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var y0)) continue;
+                if (!double.TryParse(p[4], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var x1)) continue;
+                if (!double.TryParse(p[5], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var y1)) continue;
+                var lineText = p[6].Trim();
+                var low = lineText.ToLowerInvariant();
+                int score = 0;
+                if (low.Equals(cleaned, StringComparison.Ordinal)) score = 100;
+                else if (low.Contains(cleaned, StringComparison.Ordinal)) score = 80;
+                else if (tokens.Length > 0)
+                {
+                    int hits = tokens.Count(t => t.Length >= 2 && low.Contains(t, StringComparison.Ordinal));
+                    if (hits > 0 && hits >= Math.Ceiling(tokens.Length * 0.6)) score = 40 + hits * 10;
+                }
+                if (score == 0 || x1 <= x0 || y1 <= y0) continue;
+                var sx = captureBounds.Left + (x0 / imgW) * captureBounds.Width;
+                var sy = captureBounds.Top + (y0 / imgH) * captureBounds.Height;
+                var sw = ((x1 - x0) / imgW) * captureBounds.Width;
+                var sh = ((y1 - y0) / imgH) * captureBounds.Height;
+                if (best is null || score > best.Value.score)
+                    best = (score, new System.Windows.Rect(sx, sy, sw, sh), lineText);
+            }
+            return best is not null ? (true, best.Value.rect, best.Value.text) : (false, null, "");
+        }
+        catch
+        {
+            return (false, null, "");
+        }
+        finally
+        {
+            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+        }
+    }
 }
