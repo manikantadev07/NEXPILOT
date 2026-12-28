@@ -148,7 +148,7 @@ public sealed class NexPilotSettings
     public bool ShowOnDesktop { get; set; } = true;
     public bool ListenOnLaunch { get; set; }
     public bool AlwaysListening { get; set; } = true;
-    public bool AlwaysShowVirtualCursor { get; set; } = true;
+    public bool AlwaysShowVirtualCursor { get; set; } = false;
     public bool ReducedMotion { get; set; }
     public bool VisualSharingEnabled { get; set; }
     public string GmailMode { get; set; } = "visible"; // "visible" | "api"

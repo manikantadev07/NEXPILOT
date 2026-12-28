@@ -364,7 +364,7 @@
                                     <CheckBox x:Name="SetShowOnDesktop" Content="Show on desktop" Foreground="#E2E8F0" FontSize="12" Margin="0,0,0,4"/>
                                     <CheckBox x:Name="SetListenOnLaunch" Content="Listen on launch" Foreground="#E2E8F0" FontSize="12" Margin="0,0,0,4"/>
                                     <CheckBox x:Name="SetVisualSharing" Content="Live Screen Vision (SkyDive)" Foreground="#7DD3FC" FontSize="12" Margin="0,0,0,4"/>
-                                    <CheckBox x:Name="SetAlwaysShowCursor" Content="Always show live virtual cursor" Foreground="#7DD3FC" FontSize="12" Margin="0,0,0,4"/>
+                                    <CheckBox x:Name="SetAlwaysShowCursor" Content="Virtual AI cursor (off = system mouse only)" Foreground="#7DD3FC" FontSize="12" Margin="0,0,0,4"/>
                                     <CheckBox x:Name="SetReducedMotion" Content="Reduce motion" Foreground="#E2E8F0" FontSize="12" Margin="0,0,0,6"/>
 
                                     <TextBlock Text="Voice shortcut" FontSize="10.5" Foreground="#94A3B8" Margin="0,0,0,2"/>

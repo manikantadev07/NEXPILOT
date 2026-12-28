@@ -24,6 +24,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
     private readonly GmailApiClient _gmailApi;
     private readonly GeminiLiveSession _live = new();
     private DateTimeOffset _supabaseCacheCooldownUntilUtc = DateTimeOffset.MinValue;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTimeOffset> _directCooldownUntil = new(StringComparer.OrdinalIgnoreCase);
     private volatile IReadOnlyList<SupabaseWorkflow> _cachedWorkflows = Array.Empty<SupabaseWorkflow>();
     private int _linuxLessonIndex;
     private volatile bool _alwaysListening;
@@ -293,6 +294,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             if (needsVision && !profile.SupportsVision) return;
             if (profile.RequiresKey && string.IsNullOrWhiteSpace(key)) return;
             var dedupe = $"{profile.Id}|{(key ?? "").Trim()}";
+            if (_directCooldownUntil.TryGetValue(dedupe, out var until) && DateTimeOffset.UtcNow < until) return;
             if (!seen.Add(dedupe)) return;
             var effUrl = string.IsNullOrWhiteSpace(baseUrl) ? profile.DefaultBaseUrl : baseUrl.Trim();
             var effModel = string.IsNullOrWhiteSpace(model)
@@ -340,6 +342,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
                 ? await _gemini.FindScreenTargetAsync(cand.ApiKey!, cand.Model, jpegBytes, description, ct)
                 : await _multiAi.FindScreenTargetAsync(cand.Profile, cand.ApiKey, cand.BaseUrl, cand.Model, jpegBytes, description, ct);
             if (vRes.Ok) return vRes;
+            MarkDirectCooldown(cand.Profile.Id, cand.ApiKey, vRes.Error);
             AppLogger.Warn("Vision", $"Vault failover from {cand.Label}: {vRes.Error}");
         }
 
@@ -710,6 +713,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
                 winnerLabel = cand.Label;
                 break;
             }
+            MarkDirectCooldown(cand.Profile.Id, cand.ApiKey, reply.Error);
             AppLogger.Warn("TextAI", $"Vault failover from {cand.Label}: {reply.Error}");
             if (streamed.Length > 0) break; // Never splice half-sentences from two providers!
         }
@@ -864,10 +868,17 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             return new ActionResult(false, AssistantState.Error, $"Window '{targetWindow ?? "active"}' not found.");
 
         var title = Win32Interop.GetWindowTitle(hwnd);
+        // Never accidentally minimize/close NexPilot's own overlay or cue window!
+        if (title.Equals("NexPilot Cue", StringComparison.OrdinalIgnoreCase) ||
+            title.Equals("NexPilot", StringComparison.OrdinalIgnoreCase))
+        {
+            return new ActionResult(false, AssistantState.Error, "Cannot minimize or close NexPilot's own overlay; focus another app first.");
+        }
         var verb = action switch { "minimize" => "Minimized", "maximize" => "Maximized", "restore" => "Restored", "close" => "Closed", _ => action };
 
-        // Realistic virtual cursor click on the actual window title-bar button (—, □, ✕)!
-        if (action is "minimize" or "maximize" or "restore" or "close")
+        // Realistic virtual cursor click on the actual window title-bar button ONLY when virtual cursor mode is enabled;
+        // in default System Mouse mode, execute instantaneously (<15ms, zero Chrome DOM tree walk!).
+        if (_settings.AlwaysShowVirtualCursor && action is "minimize" or "maximize" or "restore" or "close")
         {
             var btn = UiAutomationHelper.FindWindowCaptionButtonBounds(hwnd, action);
             if (btn.Ok && btn.Bounds is not null)
@@ -875,7 +886,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
                 var r = btn.Bounds.Value;
                 int bx = (int)Math.Round(r.Left + r.Width / 2.0);
                 int by = (int)Math.Round(r.Top + r.Height / 2.0);
-                if (!await MoveHoverAndClickAsync(bx, by, r, "left", ct, steps: 14, label: btn.Message))
+                if (!await MoveHoverAndClickAsync(bx, by, r, "left", ct, steps: 6, label: btn.Message))
                     return new ActionResult(false, AssistantState.Interrupted, $"{verb} cancelled because you moved the mouse.");
                 return new ActionResult(true, AssistantState.Done, $"{verb} {title}.");
             }
@@ -1202,19 +1213,32 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         return new ActionResult(true, AssistantState.Done, $"Scrolled {direction}.");
     }
 
-    private async Task<bool> MoveHoverAndClickAsync(int px, int py, Rect highlightRect, string button, CancellationToken ct, int steps = 12, string? label = null)
+    private void MarkDirectCooldown(string providerId, string? apiKey, string? error)
     {
-        await Win32Interop.MoveMouseSmoothAsync(px, py, ct, steps: steps, stepDelayMs: 6, onStep: (cx, cy) => _cue.FollowCursorAt(cx, cy));
+        var key = $"{providerId}|{(apiKey ?? "").Trim()}";
+        var e = (error ?? "").ToLowerInvariant();
+        if (e.Contains("exceeded") || e.Contains("quota") || e.Contains("per day") || e.Contains("insufficient_quota"))
+            _directCooldownUntil[key] = DateTimeOffset.UtcNow.AddMinutes(10);
+        else if (e.Contains("429") || e.Contains("rate limit") || e.Contains("resource_exhausted"))
+            _directCooldownUntil[key] = DateTimeOffset.UtcNow.AddMinutes(2);
+        else if (e.Contains("401") || e.Contains("403") || e.Contains("invalid api key"))
+            _directCooldownUntil[key] = DateTimeOffset.UtcNow.AddMinutes(15);
+    }
+
+    private async Task<bool> MoveHoverAndClickAsync(int px, int py, Rect highlightRect, string button, CancellationToken ct, int steps = 6, string? label = null)
+    {
+        bool showVirtual = _settings.AlwaysShowVirtualCursor;
+        Action<int, int>? onStep = showVirtual ? (cx, cy) => _cue.FollowCursorAt(cx, cy) : null;
+        await Win32Interop.MoveMouseSmoothAsync(px, py, ct, steps: steps, stepDelayMs: 4, onStep: onStep);
         var verb = button switch { "double" => "Double-clicking", "right" => "Right-clicking", _ => "Clicking" };
         var shortLabel = string.IsNullOrWhiteSpace(label) ? $"{verb}..." : $"{verb} {(label.Length > 30 ? label[..30] + "..." : label)}";
-        // Keep Aurora Halo cursor visible right at (px, py) with tip ripple & press pulse — NO rectangle box!
-        _cue.ShowCursorClickAt(px, py, shortLabel, button);
-        _overlay.ShowTransientNote(shortLabel, 650);
-        // Brief visible preview pause so user sees exactly WHAT is clicked and WHEN (Esc or moving mouse cancels!)
-        await Task.Delay(220, ct);
+        if (showVirtual)
+            _cue.ShowCursorClickAt(px, py, shortLabel, button);
+        _overlay.ShowTransientNote(shortLabel, 450);
+        await Task.Delay(showVirtual ? 120 : 60, ct);
         if (Win32Interop.GetCursorPos(out var actual) && SafetyGuard.DidUserMoveMouseManually(px, py, actual.X, actual.Y, tolerancePx: 45))
         {
-            _overlay.ShowTransientNote("Click cancelled — you moved the mouse.", 1600);
+            _overlay.ShowTransientNote("Click cancelled — you moved the mouse.", 1400);
             return false;
         }
         Win32Interop.ClickAtScreenPoint(px, py, button);
@@ -1527,8 +1551,8 @@ public sealed class AssistantController : IActionExecutor, IDisposable
     public async Task<ActionResult> ExecutePressKeyAsync(string keyName, ExecutionContextSnapshot ctx, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        // Realistic virtual cursor click on the active browser tab's '×' Close button when closing a tab!
-        if (keyName.Equals("ctrl+w", StringComparison.OrdinalIgnoreCase))
+        // Instant ctrl+w in default System Mouse mode (<15ms!); glide virtual cursor onto tab '×' only when virtual cursor mode is enabled.
+        if (_settings.AlwaysShowVirtualCursor && keyName.Equals("ctrl+w", StringComparison.OrdinalIgnoreCase))
         {
             var title = Win32Interop.GetWindowTitle(ctx.ActiveWindowHandle);
             if (title.Contains("Chrome", StringComparison.OrdinalIgnoreCase) || title.Contains("Edge", StringComparison.OrdinalIgnoreCase))

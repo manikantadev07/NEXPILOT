@@ -7,7 +7,7 @@ import { redactSensitiveInput, verifyProxyRequest } from "./_lib/security.js";
 
 const SYSTEM_PROMPT = "Reply in 1-2 short natural spoken sentences in the user's single language (Telugu, English, Hindi, Tamil, Kannada, Malayalam, etc.). No filler.";
 const MAX_STREAM_ATTEMPTS = 11;
-const FIRST_BYTE_TIMEOUT_MS = 5000;
+const FIRST_BYTE_TIMEOUT_MS = 2600;
 
 function extractDeltaFromJsonLine(rawJson) {
   try {

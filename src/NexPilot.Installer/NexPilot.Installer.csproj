@@ -7,7 +7,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>NexPilot-Setup</AssemblyName>
     <ApplicationIcon>..\NexPilot.App\Assets\nexpilot.ico</ApplicationIcon>
-    <Version>17.8.0</Version>
+    <Version>17.9.0</Version>
     <Product>NexPilot Installer</Product>
   </PropertyGroup>
   <ItemGroup>

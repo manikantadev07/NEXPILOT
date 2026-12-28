@@ -9,8 +9,8 @@ const cooldownUntil = new Map(); // providerId -> epochMs
 const fastTextCache = new Map(); // normalizedPrompt -> { text, expiresAt }
 const MAX_CACHE_ENTRIES = 64;
 const CACHE_TTL_MS = 5 * 60_000;
-const DEFAULT_PROVIDER_TIMEOUT_MS = 7000;
-const FAST_PROVIDER_TIMEOUT_MS = 5500;
+const DEFAULT_PROVIDER_TIMEOUT_MS = 4500;
+const FAST_PROVIDER_TIMEOUT_MS = 2600;
 const MAX_SILENT_ATTEMPTS = 11;
 
 export function getProviderRegistry() {
@@ -424,7 +424,44 @@ export async function runSilentFailover(opts) {
   }
 
   const maxAttempts = Math.min(routes.length, MAX_SILENT_ATTEMPTS);
-  for (const provider of routes.slice(0, maxAttempts)) {
+  const candidates = routes.slice(0, maxAttempts);
+
+  // Fast hedged race across top-3 free providers for instant ~250-700ms text answers!
+  if (opts.fastMode && !opts.imageBase64 && candidates.length >= 2) {
+    const hedgeCount = Math.min(3, candidates.length);
+    const hedged = candidates.slice(0, hedgeCount);
+    try {
+      const winner = await Promise.any(
+        hedged.map(async (provider) => {
+          const res = await callSingleProvider(provider, { ...opts, userPrompt: safePrompt });
+          if (res.ok) {
+            console.info(`nexpilot-proxy: hedge-ok provider=${provider.id} ms=${res.ms}`);
+            return res;
+          }
+          if (res.retryMs > 0) markProviderCooldown(provider.id, res.retryMs);
+          console.warn(`nexpilot-proxy: hedge-miss provider=${provider.id} status=${res.status} cooldownMs=${res.retryMs} ms=${res.ms}`);
+          throw new Error(`miss:${provider.id}`);
+        })
+      );
+      if (cacheKey) setCachedText(cacheKey, winner.text);
+      return { ok: true, text: winner.text, status: 200 };
+    } catch {
+      // All top-3 missed — fall through sequentially to remaining configured providers!
+    }
+    for (const provider of candidates.slice(hedgeCount)) {
+      const res = await callSingleProvider(provider, { ...opts, userPrompt: safePrompt });
+      if (res.ok) {
+        console.info(`nexpilot-proxy: ok provider=${provider.id} ms=${res.ms}`);
+        if (cacheKey) setCachedText(cacheKey, res.text);
+        return { ok: true, text: res.text, status: 200 };
+      }
+      if (res.retryMs > 0) markProviderCooldown(provider.id, res.retryMs);
+      console.warn(`nexpilot-proxy: failover provider=${provider.id} status=${res.status} cooldownMs=${res.retryMs} ms=${res.ms}`);
+    }
+    return { ok: false, status: 503, error: "Cloud AI is temporarily busy. Local controls and browser search are ready." };
+  }
+
+  for (const provider of candidates) {
     const res = await callSingleProvider(provider, { ...opts, userPrompt: safePrompt });
     if (res.ok) {
       console.info(`nexpilot-proxy: ok provider=${provider.id} ms=${res.ms}`);
