@@ -45,6 +45,12 @@ public partial class App : System.Windows.Application
             Shutdown(0);
             return;
         }
+        if (e.Args.Length == 2 && e.Args[0] == "--verify-download-ui")
+        {
+            VerifyDownloadUi(e.Args[1]);
+            Shutdown(0);
+            return;
+        }
         if (e.Args.Length == 2 && e.Args[0] == "--test-desktop")
         {
             DesktopIntegrationTests.RunAll(e.Args[1]);
@@ -358,6 +364,31 @@ public partial class App : System.Windows.Application
         cue.UpdateLayout();
         SaveWin(cue, "07-Virtual-Cursor.png", false);
         cue.Close();
+    }
+
+    private static void VerifyDownloadUi(string outDir)
+    {
+        Directory.CreateDirectory(outDir);
+        var lw = new LaunchWindow(new NexPilotSettings(), new WindowsCredentialStore(), autoAdvanceSplash: false);
+        lw.Show();
+        lw.OpenDownloadResourcesForPreview();
+        lw.UpdateLayout();
+        lw.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Render);
+        int width = Math.Max(1, (int)Math.Ceiling(lw.ActualWidth));
+        int height = Math.Max(1, (int)Math.Ceiling(lw.ActualHeight));
+        var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap(width, height, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+        var dv = new System.Windows.Media.DrawingVisual();
+        using (var dc = dv.RenderOpen())
+        {
+            dc.DrawRectangle(new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(7, 10, 16)), null, new Rect(0, 0, width, height));
+            dc.DrawRectangle(new System.Windows.Media.VisualBrush(lw) { Stretch = System.Windows.Media.Stretch.None, AlignmentX = System.Windows.Media.AlignmentX.Left, AlignmentY = System.Windows.Media.AlignmentY.Top }, null, new Rect(0, 0, width, height));
+        }
+        rtb.Render(dv);
+        var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+        enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(rtb));
+        using var fs = File.Create(Path.Combine(outDir, "downloading_resources_pong.png"));
+        enc.Save(fs);
+        lw.Close();
     }
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)

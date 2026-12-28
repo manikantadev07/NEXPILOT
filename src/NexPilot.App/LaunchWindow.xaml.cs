@@ -17,6 +17,10 @@ public partial class LaunchWindow : Window
     private readonly NexPilotSettings _settings;
     private readonly ICredentialStore _creds;
     private readonly FirebaseAuthClient _firebase = new();
+    private readonly ResourceDownloadManager _downloader = new();
+    private HardwareProfile? _detectedHw;
+    private ResourceTierPlan? _currentTierPlan;
+    private bool _dlUiInitialized;
     private readonly DispatcherTimer _splashTimer;
     private readonly DispatcherTimer _typeTimer;
     private int _typeIndex;
@@ -78,6 +82,7 @@ public partial class LaunchWindow : Window
         {
             _splashTimer.Stop();
             _typeTimer.Stop();
+            _downloader.Dispose();
             _firebase.Dispose();
         };
     }
@@ -148,7 +153,9 @@ public partial class LaunchWindow : Window
         StartScreen.Visibility = Visibility.Collapsed;
         InternalSettingsScreen.Visibility = Visibility.Collapsed;
         OnboardingVideoScreen.Visibility = Visibility.Collapsed;
+        DownloadingResourcesScreen.Visibility = Visibility.Collapsed;
         StopOnboardingVideo();
+        PongGame.SetActive(false);
         MoreMenuBtn.Visibility = Visibility.Collapsed;
         MoreMenuDivider.Visibility = Visibility.Collapsed;
 
@@ -169,6 +176,14 @@ public partial class LaunchWindow : Window
                 OnboardingVideoScreen.Visibility = Visibility.Visible;
                 LoadAndPlayOnboardingVideo();
                 break;
+            case "downloads":
+                InitializeDownloadScreenUi();
+                StartScreen.Visibility = Visibility.Visible;
+                DownloadingResourcesScreen.Visibility = Visibility.Visible;
+                PongGame.SetActive(true);
+                MoreMenuBtn.Visibility = Visibility.Visible;
+                MoreMenuDivider.Visibility = Visibility.Visible;
+                break;
             case "settings":
                 LoadInternalSettingsUi();
                 StartScreen.Visibility = Visibility.Visible;
@@ -187,6 +202,26 @@ public partial class LaunchWindow : Window
     public void OpenInternalSettings() => ShowScreen("settings");
 
     public void OpenOnboardingForPreview() => ShowScreen("onboarding");
+
+    public void OpenDownloadResourcesForPreview()
+    {
+        ShowScreen("downloads");
+        DlTierCombo.SelectedItem = ResourceTierId.Balanced;
+        DlTierBadge.Text = "AUTO · BALANCED";
+        DlSubtitleText.Text = "అన్ని పనులకు బెస్ట్ బ్యాలెన్స్ ~3.0 GB ప్యాక్ (Pinned SHA-256 వెరిఫైడ్!).";
+        DlRamChip.Text = "RAM: 16.0 GB";
+        DlDiskChip.Text = "Disk Free: 84.2 GB";
+        DlCpuChip.Text = "CPU: 12 cores";
+        DlSizeChip.Text = "Pack: 2.78 GB";
+        DlItemNameText.Text = "Local AI Planner (Qwen3-4B-Q4_K_M.gguf)";
+        DlPercentText.Text = "64%";
+        DlProgressFill.Width = Math.Round(744 * 0.64);
+        DlStatusDetailText.Text = "Downloading Qwen3-4B-Q4_K_M.gguf: 1.59 GB / 2.50 GB (verified SHA-256 on finish)";
+        DlSpeedEtaText.Text = "18.4 MB/s · ETA 49s";
+        DlStartBtn.Content = "Resume";
+        DlPauseBtn.IsEnabled = true;
+        PongGame.PoseForPreview();
+    }
 
     // Kept for verify-launch-ui screenshot compatibility
     public void OpenTutorialsForPreview()
@@ -1002,6 +1037,97 @@ public partial class LaunchWindow : Window
         {
             OfflineReadinessText.Text = $"Voice check failed: {ex.Message}";
         }
+    }
+
+    private void OpenDownloadResources_Click(object sender, RoutedEventArgs e) => ShowScreen("downloads");
+
+    private void InitializeDownloadScreenUi()
+    {
+        if (!_dlUiInitialized)
+        {
+            _dlUiInitialized = true;
+            DlTierCombo.ItemsSource = Enum.GetValues<ResourceTierId>();
+            _detectedHw = SystemHardwareProbe.Probe(OfflineManifest.ResolveModelsRoot(_settings.OfflineModelsDir));
+            var autoPlan = ResourceTierPlanner.SelectBestTier(_detectedHw, LocalEngineChoice.PrivateGgufStdio);
+            DlTierCombo.SelectedItem = autoPlan.TierId;
+#if NEXPILOT_LOCAL_ONLY
+            DlEngineOllama.IsEnabled = false;
+            DlStartBtn.IsEnabled = false;
+            DlStatusDetailText.Text = "Local-Only USB build: internet disabled. Copy models via USB or use Standard build to download in-app.";
+#endif
+        }
+        RefreshDownloadTierPlan();
+    }
+
+    private void DlEngineOrTierChanged(object sender, RoutedEventArgs e)
+    {
+        if (!_dlUiInitialized) return;
+        RefreshDownloadTierPlan();
+    }
+
+    private void RefreshDownloadTierPlan()
+    {
+        var hw = _detectedHw ?? SystemHardwareProbe.Probe(OfflineManifest.ResolveModelsRoot(_settings.OfflineModelsDir));
+        var eng = DlEngineOllama.IsChecked == true ? LocalEngineChoice.OllamaLocal : LocalEngineChoice.PrivateGgufStdio;
+        var tier = DlTierCombo.SelectedItem is ResourceTierId t ? t : ResourceTierPlanner.SelectBestTier(hw, eng).TierId;
+        _currentTierPlan = ResourceTierPlanner.BuildPlanForTier(tier, hw, eng);
+
+        DlTierBadge.Text = $"AUTO · {tier.ToString().ToUpperInvariant()}";
+        DlRamChip.Text = $"RAM: {hw.TotalRamGb:0.0} GB";
+        DlDiskChip.Text = $"Disk Free: {hw.FreeDiskGb:0.0} GB";
+        DlCpuChip.Text = $"CPU: {hw.CpuCores} cores";
+        DlSizeChip.Text = $"Pack: {ResourceTierPlanner.FormatBytes(_currentTierPlan.TotalBytes)}";
+        DlSubtitleText.Text = _currentTierPlan.TierSummaryTe;
+        if (!string.IsNullOrWhiteSpace(_currentTierPlan.Warning))
+            DlStatusDetailText.Text = _currentTierPlan.Warning;
+        else if (!_downloader.IsRunning)
+            DlStatusDetailText.Text = $"Ready to install {_currentTierPlan.Items.Count} item(s) inside NexPilot — no browser or API key required.";
+    }
+
+    private async void DlStart_Click(object sender, RoutedEventArgs e)
+    {
+        if (_currentTierPlan is null) RefreshDownloadTierPlan();
+        if (_currentTierPlan is null) return;
+
+        DlStartBtn.IsEnabled = false;
+        DlPauseBtn.IsEnabled = true;
+        DlTierCombo.IsEnabled = false;
+        DlEngineGguf.IsEnabled = false;
+        DlEngineOllama.IsEnabled = false;
+        PongGame.SetActive(true);
+
+        var modelsRoot = OfflineManifest.ResolveModelsRoot(_settings.OfflineModelsDir);
+        var (ok, msg) = await _downloader.DownloadAndSetupTierAsync(_currentTierPlan, modelsRoot, _settings, p =>
+        {
+            Dispatcher.BeginInvoke(() =>
+            {
+                DlItemNameText.Text = p.ItemName;
+                DlPercentText.Text = $"{p.Percent:0.#}%";
+                DlProgressFill.Width = Math.Round(744.0 * Math.Clamp(p.Percent / 100.0, 0.0, 1.0));
+                DlStatusDetailText.Text = p.StatusText;
+                DlSpeedEtaText.Text = p.SpeedBytesPerSec > 0
+                    ? $"{ResourceTierPlanner.FormatBytes((long)p.SpeedBytesPerSec)}/s · ETA {(int)Math.Ceiling(p.EtaSeconds)}s"
+                    : p.Step.ToUpperInvariant();
+            });
+        });
+
+        DlStartBtn.IsEnabled = !ok;
+        DlStartBtn.Content = ok ? "Installed" : "Resume";
+        DlPauseBtn.IsEnabled = false;
+        DlTierCombo.IsEnabled = true;
+        DlEngineGguf.IsEnabled = true;
+#if !NEXPILOT_LOCAL_ONLY
+        DlEngineOllama.IsEnabled = true;
+#endif
+        if (ok) SettingsUpdated?.Invoke(_settings);
+    }
+
+    private void DlPause_Click(object sender, RoutedEventArgs e) => _downloader.CancelOrPause();
+
+    private void DlClose_Click(object sender, RoutedEventArgs e)
+    {
+        PongGame.SetActive(false);
+        ShowScreen("settings");
     }
 
     private void SaveInternalSettings_Click(object sender, RoutedEventArgs e)

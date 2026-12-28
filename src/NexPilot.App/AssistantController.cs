@@ -757,9 +757,27 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             return;
         }
 
-        // 3. Fallback BYOK Vault (sequential one-after-another!) -> Proxy (9 free providers sequentially!)
+        // 3. Fallback BYOK Vault (sequential one-after-another!) -> Optional Local Ollama -> Proxy!
         var byokList = GetDirectByokCandidates(needsVision: false);
         var gemAuth = GetGeminiAuth();
+#if !NEXPILOT_LOCAL_ONLY
+        if (byokList.Count == 0 && !isEmailRequest && ResourceDownloadManager.FindOllamaExecutable() is not null)
+        {
+            var localModels = await LocalOllamaClient.ListLocalModelsAsync();
+            if (localModels.Count > 0)
+            {
+                _overlay.SetState(AssistantState.Thinking, $"Local Ollama ({localModels[0]})...");
+                var olRes = await LocalOllamaClient.ChatAsync(localModels[0], text, "Be brief and helpful. Respond in the user's single language (Telugu or English) in plain spoken sentences.");
+                if (olRes.Ok && !string.IsNullOrWhiteSpace(olRes.Text))
+                {
+                    _overlay.ShowStreamingReply(olRes.Text, isFinal: true);
+                    _overlay.SetState(AssistantState.Done, olRes.Text);
+                    _speech.Speak(olRes.Text);
+                    return;
+                }
+            }
+        }
+#endif
         if (byokList.Count == 0 && !gemAuth.HasAny)
         {
             if (!isEmailRequest)
