@@ -68,6 +68,12 @@ public sealed class SettingsStore
             target.ShowOnDesktop = loaded.ShowOnDesktop;
             target.ListenOnLaunch = loaded.ListenOnLaunch;
             target.AlwaysListening = loaded.AlwaysListening;
+            target.AlwaysShowVirtualCursor = loaded.AlwaysShowVirtualCursor;
+            target.LocalOnly = OfflinePolicy.IsCompileTimeLocalOnly || loaded.LocalOnly;
+            if (!string.IsNullOrWhiteSpace(loaded.OfflineModelsDir)) target.OfflineModelsDir = loaded.OfflineModelsDir.Trim();
+            if (loaded.OfflineLanguage is "auto" or "te" or "en" or "hi") target.OfflineLanguage = loaded.OfflineLanguage;
+            target.OfflineWakeWordEnabled = loaded.OfflineWakeWordEnabled;
+            if (!string.IsNullOrWhiteSpace(loaded.SelectedOfflineVoice)) target.SelectedOfflineVoice = loaded.SelectedOfflineVoice.Trim();
             target.ReducedMotion = loaded.ReducedMotion;
             target.VisualSharingEnabled = loaded.VisualSharingEnabled;
             target.GmailMode = loaded.GmailMode;
@@ -135,6 +141,10 @@ public sealed class SettingsStore
         if (string.IsNullOrWhiteSpace(s.StopShortcut)) s.StopShortcut = "Ctrl+Alt+F12";
         if (string.IsNullOrWhiteSpace(s.LiveModel)) s.LiveModel = "gemini-live-1";
         if (string.IsNullOrWhiteSpace(s.TextModel)) s.TextModel = "gemini-helium";
+        if (s.OfflineLanguage is not ("auto" or "te" or "en" or "hi")) s.OfflineLanguage = "auto";
+#if NEXPILOT_LOCAL_ONLY
+        s.LocalOnly = true;
+#endif
         if (string.IsNullOrWhiteSpace(s.DefaultLanguage)) s.DefaultLanguage = "te-IN";
         if (s.TutorialLanguage is not ("te" or "en")) s.TutorialLanguage = "te";
         if (string.IsNullOrWhiteSpace(s.ActiveAiProvider)) s.ActiveAiProvider = "gemini";

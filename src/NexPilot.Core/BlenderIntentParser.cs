@@ -95,9 +95,18 @@ public static class BlenderIntentParser
 
     public static double ExtractDurationSeconds(string text, double defaultSec = 0)
     {
-        var m = Regex.Match(text ?? "", @"(\d+(?:\.\d+)?)\s*(?:seconds?|secs?|s|సెకన్లు|సెకన్ల|సెకండ్|सेकंड)\b", RegexOptions.IgnoreCase);
+        var raw = text ?? "";
+        var m = Regex.Match(raw, @"(\d+(?:\.\d+)?)\s*(?:seconds?|secs?|s|సెకన్లు|సెకన్ల|సెకండ్|सेकंड)\b", RegexOptions.IgnoreCase);
         if (m.Success && double.TryParse(m.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var s) && s > 0)
             return s;
+        var w = Regex.Match(raw, @"([^\s,.]+)\s*(?:సెకన్లు|సెకన్ల|సెకండ్|seconds?|secs?|सेकंड)", RegexOptions.IgnoreCase);
+        if (w.Success && NumberWords.TryGetValue(w.Groups[1].Value.Trim(), out var nw) && nw > 0)
+            return nw;
+        var lower = raw.ToLowerInvariant();
+        if (lower.Contains("పది సెకన్") || lower.Contains("ten second") || lower.Contains("दस सेकंड")) return 10;
+        if (lower.Contains("ఇరవై సెకన్") || lower.Contains("twenty second") || lower.Contains("बीस सेकंड")) return 20;
+        if (lower.Contains("ముప్పై సెకన్") || lower.Contains("thirty second") || lower.Contains("तीस सेकंड")) return 30;
+        if (lower.Contains("పన్నెండు సెకన్") || lower.Contains("twelve second")) return 12;
         return defaultSec;
     }
 
@@ -115,6 +124,7 @@ public static class BlenderIntentParser
     {
         var l = (text ?? "").ToLowerInvariant();
         var fmts = new List<string>();
+        if (Regex.IsMatch(l, @"\bblend\b")) fmts.Add("BLEND");
         if (Regex.IsMatch(l, @"\bfbx\b")) fmts.Add("FBX");
         if (Regex.IsMatch(l, @"\bglb\b")) fmts.Add("GLB");
         if (Regex.IsMatch(l, @"\bgltf\b")) fmts.Add("GLTF");
@@ -428,12 +438,54 @@ public static class BlenderIntentParser
             return objs;
         }
 
+        // Parametric wooden stool ("బ్లెండర్‌లో చెక్కతో మూడు కాళ్ల స్టూల్ తయారు చేయి. ఎత్తు 45 సెంటీమీటర్లు. సీటు వ్యాసం 32 సెంటీమీటర్లు. BLEND, GLB రెండూ సేవ్ చేయి.")
+        if (lower.Contains("స్టూల్") || Regex.IsMatch(lower, @"\bstool\b"))
+        {
+            double heightM = ExtractMetricLengthMeters(raw, ["ఎత్తు", "height", "ऊंचाई"], defaultMeters: 0.45);
+            double diameterM = ExtractMetricLengthMeters(raw, ["వ్యాసం", "సీటు వ్యాసం", "diameter", "seat diameter", "width", "व्यास"], defaultMeters: 0.32);
+            int legs = ExtractCountBeforeKeyword(lower, ["కాళ్ల", "కాళ్ళ", "కాళ్లు", "leg", "legs", "पाय"], defaultCount: 3);
+            if (legs < 3 || legs > 6) legs = 3;
+            bool isWood = lower.Contains("చెక్క") || lower.Contains("wood") || lower.Contains("wooden") || lower.Contains("लकड़ी");
+            var col = ExtractColor(raw)?.Rgba ?? (isWood ? new RgbaColor(0.46, 0.28, 0.13) : new RgbaColor(0.42, 0.24, 0.12));
+            objs.Add(new BlenderObjectSpec("stool_main", "WoodenStool", "stool", 1, new Vec3(0, 0, 0),
+                Aliases: ["stool", "స్టూల్", "seat", "సీటు", "legs", "కాళ్లు"],
+                PrimaryMaterial: new BlenderMaterialSpec(isWood ? "StoolOakWood" : "StoolMat", col, Metallic: 0.0, Roughness: 0.42, CoatWeight: 0.18, TextureStyle: "wood"),
+                InferredDefaults: new Dictionary<string, string>
+                {
+                    ["height_m"] = heightM.ToString("0.####", CultureInfo.InvariantCulture),
+                    ["seat_diameter_m"] = diameterM.ToString("0.####", CultureInfo.InvariantCulture),
+                    ["leg_count"] = legs.ToString(CultureInfo.InvariantCulture),
+                    ["material"] = isWood ? "wood" : "custom"
+                }));
+            return objs;
+        }
+
         // Completely open-ended unfamiliar object fallback: structured generic assembly driven by the executor (or AI plan!)
         objs.Add(new BlenderObjectSpec("subject_01", MakeSafeSlug(raw, "CustomSubject"), "generic_assembly", 1, new Vec3(0, 0, 0),
             Aliases: [raw],
             PrimaryMaterial: new BlenderMaterialSpec("PrimaryMat", ExtractColor(raw)?.Rgba ?? new RgbaColor(0.38, 0.52, 0.72), Metallic: 0.42, Roughness: 0.32),
             InferredDefaults: new Dictionary<string, string> { ["brief"] = raw, ["dimensions"] = "inferred 2.0m studio scale" }));
         return objs;
+    }
+
+    private static double ExtractMetricLengthMeters(string text, string[] labels, double defaultMeters)
+    {
+        foreach (var label in labels)
+        {
+            var m = Regex.Match(text, $@"{Regex.Escape(label)}\s*[:=]?\s*(\d+(?:\.\d+)?)\s*(సెంటీమీటర్లు|సెంటీమీటర్ల|సెం\.?మీ\.?|cm|centimeters?|millimeters?|mm|meters?|m\b|మీటర్లు)?", RegexOptions.IgnoreCase);
+            if (m.Success && double.TryParse(m.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var val) && val > 0)
+            {
+                var unit = (m.Groups[2].Value ?? "").ToLowerInvariant();
+                if (string.IsNullOrEmpty(unit) || unit.Contains("సెంటీ") || unit.Contains("సెం.") || unit.StartsWith("cm") || unit.Contains("centi"))
+                    return val / 100.0;
+                if (unit.StartsWith("mm") || unit.Contains("milli"))
+                    return val / 1000.0;
+                if (unit.Contains("మీటర్") || unit.Contains("meter") || unit == "m")
+                    return val;
+                return val / 100.0;
+            }
+        }
+        return defaultMeters;
     }
 
     private static int ExtractCountBeforeKeyword(string lower, string[] keywords, int defaultCount)

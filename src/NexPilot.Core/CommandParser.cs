@@ -52,6 +52,7 @@ public static partial class CommandParser
     private static readonly Dictionary<string, string> AppAliases = new(StringComparer.OrdinalIgnoreCase)
     {
         ["కాలిక్యులేటర్"] = "Calculator",
+        ["క్యాలిక్యులేటర్"] = "Calculator",
         ["క్యాల్కులేటర్"] = "Calculator",
         ["calc"] = "Calculator",
         ["calculator"] = "Calculator",

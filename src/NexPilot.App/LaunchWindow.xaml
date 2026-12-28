@@ -391,7 +391,7 @@
                                     </StackPanel>
 
                                     <TextBlock Text="CLOUD PROXY (9 FREE AI)" FontSize="10.5" FontWeight="Bold" Foreground="#38BDF8" Margin="0,0,0,3"/>
-                                    <Grid Margin="0,0,0,3">
+                                    <Grid x:Name="CloudProxyPanel" Margin="0,0,0,3">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*"/>
                                             <ColumnDefinition Width="6"/>
@@ -403,7 +403,34 @@
                                         <Button Grid.Column="2" Content="Save" Height="28" Padding="10,2" Background="#1E293B" Foreground="#F8FAFC" BorderBrush="#334155" BorderThickness="1" FontSize="10.5" Cursor="Hand" Click="SaveProxyToken_Click"/>
                                         <Button Grid.Column="4" x:Name="TestProxyBtn" Content="Test" Height="28" Padding="10,2" Background="#0E1A2A" Foreground="#7DD3FC" BorderBrush="#2D405C" BorderThickness="1" FontSize="10.5" Cursor="Hand" Click="TestProxy_Click"/>
                                     </Grid>
-                                    <TextBlock x:Name="ProxyStatusText" Text="Built-in proxy active" FontSize="10" Foreground="#4ADE80" TextWrapping="Wrap"/>
+                                    <TextBlock x:Name="ProxyStatusText" Text="Built-in proxy active" FontSize="10" Foreground="#4ADE80" TextWrapping="Wrap" Margin="0,0,0,8"/>
+
+                                    <Border Background="#07131E" BorderBrush="#1E3A5F" BorderThickness="1" CornerRadius="8" Padding="9,8" Margin="0,0,0,4">
+                                        <StackPanel>
+                                            <Grid Margin="0,0,0,4">
+                                                <TextBlock Text="OFFLINE LOCAL-ONLY SETUP" FontSize="10.5" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center"/>
+                                                <Border HorizontalAlignment="Right" CornerRadius="8" Background="#0D281E" BorderBrush="#15803D" BorderThickness="1" Padding="6,1">
+                                                    <TextBlock x:Name="OfflineLockBadge" Text="Optional" FontSize="9.5" Foreground="#4ADE80"/>
+                                                </Border>
+                                            </Grid>
+                                            <CheckBox x:Name="SetLocalOnlyCheck" Content="Local-Only mode (zero cloud / zero server / zero key)" Foreground="#E2E8F0" FontSize="10.8" Margin="0,0,0,4"/>
+                                            <TextBlock Text="Offline models folder (ggml-small.bin + Qwen3-4B-Q4_K_M.gguf)" FontSize="9.5" Foreground="#94A3B8" Margin="0,0,0,2"/>
+                                            <Grid Margin="0,0,0,4">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="5"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBox Grid.Column="0" x:Name="OfflineModelsDirBox" Style="{StaticResource DarkInputBox}" Height="25" Padding="6,0" FontSize="10"/>
+                                                <Button Grid.Column="2" Content="Browse" Height="25" Padding="8,1" Background="#1E293B" Foreground="#F8FAFC" BorderBrush="#334155" BorderThickness="1" FontSize="10" Cursor="Hand" Click="BrowseOfflineModels_Click"/>
+                                            </Grid>
+                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
+                                                <Button x:Name="OfflineProbeBtn" Content="Verify SHA-256 &amp; Probe (6)" Height="24" Padding="8,1" Background="#0E2A3F" Foreground="#7DD3FC" BorderBrush="#2B6CB0" BorderThickness="1" FontSize="10" Cursor="Hand" Click="OfflineProbe_Click" Margin="0,0,6,0"/>
+                                                <Button Content="Test Voice" Height="24" Padding="8,1" Background="#1E293B" Foreground="#E2E8F0" BorderBrush="#334155" BorderThickness="1" FontSize="10" Cursor="Hand" Click="OfflineTestVoice_Click"/>
+                                            </StackPanel>
+                                            <TextBlock x:Name="OfflineReadinessText" Text="Click Probe to verify Text, Speech, Voice, Image, Video &amp; Blender." FontSize="9.5" Foreground="#CBD5E1" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                    </Border>
                                 </StackPanel>
 
                                 <!-- Right Column: Multi-Key Custom API Vault (AI Studio Secrets style), Mic & Address Book -->

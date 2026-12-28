@@ -93,7 +93,8 @@ public partial class App : System.Windows.Application
         SetupTrayIcon();
         RegisterHotkeys();
         _speech.WarmUpAsync();
-        _ = _controller.WarmUpProxyAsync();
+        if (OfflinePolicy.AllowsNetwork(_settings))
+            _ = _controller.WarmUpProxyAsync();
 
         // New V15 flow: Splash -> Sign In -> glowing Start ring -> click Start launches floating Orb + mini input/mic!
         _launchWindow = new LaunchWindow(_settings, _creds, autoAdvanceSplash: true);
@@ -193,7 +194,8 @@ public partial class App : System.Windows.Application
             try { Win32Interop.SetDesktopShortcut(_settings.ShowOnDesktop, exe, ico); } catch { }
             UnregisterHotkeys();
             RegisterHotkeys();
-            _ = _controller.RefreshSupabaseWorkflowsAsync();
+            if (OfflinePolicy.AllowsNetwork(_settings))
+                _ = _controller.RefreshSupabaseWorkflowsAsync();
         };
         _settingsWindow.Closed += (_, _) => _settingsWindow = null;
         _settingsWindow.Show();

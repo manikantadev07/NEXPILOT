@@ -15,6 +15,10 @@
     <Description>NexPilot Windows Voice Assistant</Description>
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$(OfflineBuild)' == 'true'">
+    <DefineConstants>$(DefineConstants);NEXPILOT_LOCAL_ONLY</DefineConstants>
+  </PropertyGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\NexPilot.Core\NexPilot.Core.csproj" />
     <PackageReference Include="NAudio" Version="2.2.1" />
@@ -30,6 +34,6 @@
       <Link>runtime.defaults.json</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
-    <EmbeddedResource Include="..\..\runtime.local.json" LogicalName="runtime.local.json" Condition="Exists('..\..\runtime.local.json')" />
+    <EmbeddedResource Include="..\..\runtime.local.json" LogicalName="runtime.local.json" Condition="'$(OfflineBuild)' != 'true' And Exists('..\..\runtime.local.json')" />
   </ItemGroup>
 </Project>

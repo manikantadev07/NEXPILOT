@@ -574,6 +574,94 @@ def build_bow_and_arrow(spec, registry):
     setup_studio((0.0, -9.2, 1.95), (0.0, 0.0, 1.65), key_energy=860.0, rim_color=(0.65, 0.85, 1.0), lens=38.0)
 
 
+def build_stool(spec, registry):
+    """Parametric wooden stool in exact real-world meters (default: 0.45m height, 0.32m seat diameter, 3 splayed tapered legs)."""
+    inf = spec.get("inferredDefaults") or {}
+    height_m = float(inf.get("height_m", 0.45))
+    seat_dia_m = float(inf.get("seat_diameter_m", 0.32))
+    leg_count = max(3, min(6, int(float(inf.get("leg_count", 3)))))
+    seat_r = seat_dia_m * 0.5
+    seat_thick = max(0.028, min(0.052, height_m * 0.08))
+    leg_top_z = height_m - seat_thick * 0.65
+
+    col = rgba_tuple((spec.get("primaryMaterial") or {}).get("baseColor"), (0.46, 0.28, 0.13, 1.0))
+    wood_seat = make_material("StoolSeatOak", col, metallic=0.0, roughness=0.38, coat_weight=0.22, style="wood")
+    wood_legs = make_material("StoolLegsOak", (max(0.05, col[0] * 0.86), max(0.05, col[1] * 0.86), max(0.05, col[2] * 0.86), 1.0),
+                              metallic=0.0, roughness=0.44, coat_weight=0.14, style="wood")
+
+    root = bpy.data.objects.new(spec["id"], None)
+    bpy.context.scene.collection.objects.link(root)
+    tag_obj(root, spec["id"], "stool", spec.get("aliases", ["stool", "స్టూల్"]))
+
+    # Beveled solid round seat resting cleanly with top exactly at z = height_m
+    seat_center_z = height_m - seat_thick * 0.5
+    seat = add_cyl("StoolSeat", (0.0, 0.0, seat_center_z), seat_r, seat_thick, wood_seat, verts=48)
+    bev = seat.modifiers.new("SeatBevel", type="BEVEL")
+    bev.width = min(0.008, seat_thick * 0.22)
+    bev.segments = 3
+    seat.parent = root
+    tag_obj(seat, "stool_seat", "seat", ["seat", "సీటు"], root)
+    registry.append({"objectId": "stool_seat", "blenderName": seat.name, "kind": "seat", "aliases": ["seat", "సీటు"], "creationOrder": len(registry) + 1, "parentId": spec["id"]})
+
+    # Subtle recessed wooden mounting ring beneath seat
+    apron = add_cyl("StoolApron", (0.0, 0.0, height_m - seat_thick - 0.012), seat_r * 0.62, 0.024, wood_legs, verts=32)
+    apron.parent = root
+    tag_obj(apron, "stool_apron", "apron", ["apron"], root)
+
+    # Splayed tapered legs touching exact floor z = 0.0 -> leg_top_z
+    top_ring_r = seat_r * 0.58
+    bot_ring_r = seat_r * 0.84
+    r_top = max(0.014, seat_r * 0.115)
+    r_bot = max(0.011, seat_r * 0.088)
+    leg_anchors_mid = []
+    for i in range(leg_count):
+        ang = (2.0 * math.pi * i) / float(leg_count) + math.pi / 6.0
+        p_top = mathutils.Vector((top_ring_r * math.cos(ang), top_ring_r * math.sin(ang), leg_top_z))
+        p_bot = mathutils.Vector((bot_ring_r * math.cos(ang), bot_ring_r * math.sin(ang), 0.0))
+        vec = p_top - p_bot
+        leg_len = vec.length
+        mid = (p_top + p_bot) * 0.5
+        leg = add_cone(f"StoolLeg_{i+1:02d}", (mid.x, mid.y, mid.z), r_bot, r_top, leg_len, wood_legs, verts=24)
+        leg.rotation_euler = vec.normalized().to_track_quat("Z", "Y").to_euler()
+        leg.parent = root
+        lid = f"stool_leg_{i+1:02d}"
+        tag_obj(leg, lid, "leg", ["leg", "కాలు", f"leg {i+1}"], root)
+        registry.append({"objectId": lid, "blenderName": leg.name, "kind": "leg", "aliases": ["leg", "కాలు"], "creationOrder": len(registry) + 1, "parentId": spec["id"]})
+        leg_anchors_mid.append(p_bot.lerp(p_top, 0.34))
+
+    # Stretcher braces connecting legs for realistic woodworking stability
+    for i in range(leg_count):
+        a = leg_anchors_mid[i]
+        b = leg_anchors_mid[(i + 1) % leg_count]
+        d = b - a
+        mid = (a + b) * 0.5
+        brace = add_cyl(f"StoolBrace_{i+1:02d}", (mid.x, mid.y, mid.z), max(0.008, r_bot * 0.62), d.length, wood_legs, verts=16)
+        brace.rotation_euler = d.normalized().to_track_quat("Z", "Y").to_euler()
+        brace.parent = root
+        tag_obj(brace, f"stool_brace_{i+1:02d}", "brace", ["brace", "stretcher"], root)
+
+    # Exact studio product lighting scaled appropriately for real-world 0.45m furniture!
+    registry.append({"objectId": spec["id"], "blenderName": root.name, "kind": "stool", "aliases": spec.get("aliases", []), "creationOrder": len(registry) + 1})
+    dist = max(1.05, height_m * 2.55)
+    setup_studio((dist * 0.65, -dist * 0.92, height_m * 1.18), (0.0, 0.0, height_m * 0.48),
+                 world_rgba=(0.14, 0.17, 0.22, 1.0), key_energy=720.0, rim_color=(0.82, 0.92, 1.0), lens=50.0)
+    # Also boost world background & bring lights closer so wood grain + bevel catch bright crisp speculars
+    bg_node = bpy.context.scene.world.node_tree.nodes.get("Background")
+    if bg_node:
+        bg_node.inputs[1].default_value = 1.4
+    for lname, loc, energy, sz in [
+        ("KeyLight", (dist * 1.1, -dist * 1.2, height_m * 1.85), 115.0, 0.9),
+        ("FillLight", (-dist * 1.2, -dist * 0.85, height_m * 1.25), 55.0, 1.1),
+        ("RimLight", (-dist * 0.4, dist * 1.25, height_m * 1.75), 95.0, 1.0),
+    ]:
+        lo = bpy.data.objects.get(lname)
+        if lo and lo.type == "LIGHT":
+            lo.location = loc
+            lo.data.energy = energy
+            lo.data.size = sz
+            aim_at(lo, (0.0, 0.0, height_m * 0.48))
+
+
 def build_generic_assembly(spec, registry):
     """Builds any unfamiliar subject from parts[] or inferred structured blockout (clearly marked)."""
     root = bpy.data.objects.new(spec["id"], None)
@@ -616,6 +704,8 @@ def handle_build_model(plan, out_dir):
         k = spec.get("kind", "generic_assembly")
         if k == "veena":
             build_veena(spec, registry)
+        elif k == "stool":
+            build_stool(spec, registry)
         elif k == "flying_library":
             build_flying_library(spec, registry)
         elif k in ("river_terrain", "boat", "house", "bridge"):
@@ -1136,6 +1226,8 @@ def export_requested(plan, out_dir, use_selection=False):
     exported = []
     for fmt in plan.get("exportFormats") or []:
         f = fmt.upper()
+        if f == "BLEND":
+            continue # Native .blend already saved above
         try:
             if f == "GLB":
                 p = os.path.join(out_dir, f"{plan['projectName']}.glb")
@@ -1193,28 +1285,72 @@ def save_scene_state(plan, out_dir, blend_path, registry):
 
 def verify_and_audit(blend_path, plan, exports, previews, registry):
     bpy.ops.wm.open_mainfile(filepath=blend_path, load_ui=False, use_scripts=False)
+    bpy.context.view_layer.update()
     meshes = [o for o in bpy.context.scene.objects if o.type == "MESH"]
     texts = [o for o in bpy.context.scene.objects if o.type == "FONT"]
     no_mat = [o.name for o in meshes if not o.data.materials]
+    mesh_count = len(meshes)
+    text_count = len(texts)
+    total_verts = sum(len(o.data.vertices) for o in meshes)
+    total_polys = sum(len(o.data.polygons) for o in meshes)
+    frame_range = [bpy.context.scene.frame_start, bpy.context.scene.frame_end]
+
+    # Measure world bounding box across all meshes in meters BEFORE any re-import resets scene!
+    bbox = None
+    if meshes:
+        xs, ys, zs = [], [], []
+        for o in meshes:
+            for pt in o.bound_box:
+                wp = o.matrix_world @ mathutils.Vector(pt)
+                xs.append(wp.x); ys.append(wp.y); zs.append(wp.z)
+        bbox = {
+            "widthX": round(max(xs) - min(xs), 4),
+            "depthY": round(max(ys) - min(ys), 4),
+            "heightZ": round(max(zs) - min(zs), 4),
+            "minZ": round(min(zs), 4),
+            "maxZ": round(max(zs), 4),
+        }
+
     reimport_checks = []
     for ex in exports:
         ext = os.path.splitext(ex)[1].lower()
         ok_re = os.path.exists(ex) and os.path.getsize(ex) > 0
-        reimport_checks.append({"path": ex, "format": ext.lstrip(".").upper(), "existsNonEmpty": ok_re, "bytes": os.path.getsize(ex) if ok_re else 0})
+        re_meshes = 0
+        re_ok = False
+        if ok_re and ext in (".glb", ".gltf"):
+            try:
+                bpy.ops.wm.read_factory_settings(use_empty=True)
+                bpy.ops.import_scene.gltf(filepath=ex)
+                re_meshes = len([o for o in bpy.context.scene.objects if o.type == "MESH"])
+                re_ok = re_meshes > 0
+            except Exception as ex_err:
+                re_ok = False
+                print(f"NEXPILOT_REIMPORT_WARN {ex}: {ex_err}", flush=True)
+        else:
+            re_ok = ok_re
+        reimport_checks.append({
+            "path": ex,
+            "format": ext.lstrip(".").upper(),
+            "existsNonEmpty": ok_re,
+            "reimportOk": re_ok,
+            "reimportMeshCount": re_meshes,
+            "bytes": os.path.getsize(ex) if ok_re else 0,
+        })
     return {
-        "ok": len(meshes) > 0 and len(no_mat) == 0 and (plan.get("allowLetters", True) or len(texts) == 0),
+        "ok": mesh_count > 0 and len(no_mat) == 0 and all(c["reimportOk"] for c in reimport_checks) and (plan.get("allowLetters", True) or text_count == 0),
         "blenderVersion": bpy.app.version_string,
         "operation": plan.get("operation"),
         "blendPath": blend_path,
-        "meshCount": len(meshes),
-        "textObjectCount": len(texts),
-        "totalVertices": sum(len(o.data.vertices) for o in meshes),
-        "totalPolygons": sum(len(o.data.polygons) for o in meshes),
+        "meshCount": mesh_count,
+        "textObjectCount": text_count,
+        "totalVertices": total_verts,
+        "totalPolygons": total_polys,
+        "boundingBoxMeters": bbox,
         "meshesWithoutMaterial": no_mat,
         "objectRegistryCount": len(registry),
         "exports": reimport_checks,
         "previews": previews,
-        "frameRange": [bpy.context.scene.frame_start, bpy.context.scene.frame_end],
+        "frameRange": frame_range,
     }
 
 

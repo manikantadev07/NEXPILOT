@@ -23,6 +23,11 @@ public sealed class AssistantController : IActionExecutor, IDisposable
     private readonly CentralBrainClient _central = new();
     private readonly GmailApiClient _gmailApi;
     private readonly GeminiLiveSession _live = new();
+    private readonly OfflineVoiceBuffer _offlineVoiceBuf = new();
+    private readonly OfflineSpeechEngine _offlineSpeech = new();
+    private readonly OfflinePlannerEngine _offlinePlanner = new();
+    private readonly SemaphoreSlim _offlineTurnGate = new(1, 1);
+    private volatile bool _offlineModeActive;
     private DateTimeOffset _supabaseCacheCooldownUntilUtc = DateTimeOffset.MinValue;
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTimeOffset> _directCooldownUntil = new(StringComparer.OrdinalIgnoreCase);
     private volatile IReadOnlyList<SupabaseWorkflow> _cachedWorkflows = Array.Empty<SupabaseWorkflow>();
@@ -57,7 +62,8 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         _gmailApi = new GmailApiClient(creds);
         Dispatcher = new ActionDispatcher(this, settings.ConfirmationTimeoutSeconds);
         _apps.WarmUpAsync();
-        _ = RefreshSupabaseWorkflowsAsync();
+        if (OfflinePolicy.AllowsNetwork(_settings))
+            _ = RefreshSupabaseWorkflowsAsync();
 
         Dispatcher.StateChanged += OnDispatcherStateChanged;
         Dispatcher.PendingDraftChanged += draft => _overlay.ShowDraftReview(draft);
@@ -123,13 +129,18 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             _speech.Speak(msg);
     }
 
-    public Task WarmUpProxyAsync() => _gemini.WarmUpProxyAsync(_settings.ProxyUrl);
+    public Task WarmUpProxyAsync() =>
+        OfflinePolicy.AllowsNetwork(_settings) ? _gemini.WarmUpProxyAsync(_settings.ProxyUrl) : Task.CompletedTask;
 
     public void StopAll(string reason = "Stopped")
     {
         _userStopped = true;
         _alwaysListening = false;
+        _offlineModeActive = false;
         _reconnectAttempts = 0;
+        _offlineVoiceBuf.Reset();
+        _offlineSpeech.StopActive();
+        _offlinePlanner.StopActive();
         StopLiveScreenStream();
         _overlay.SetAlwaysListening(false);
         _audio.StopCapture();
@@ -358,9 +369,42 @@ public sealed class AssistantController : IActionExecutor, IDisposable
 
     public async Task ToggleVoiceAsync()
     {
-        if (_audio.IsCapturing && _alwaysListening)
+        if (_audio.IsCapturing && (_alwaysListening || _offlineModeActive))
         {
             StopAll("Voice stopped");
+            return;
+        }
+
+        if (OfflinePolicy.IsLocalOnly(_settings))
+        {
+            var modelsRoot = OfflineManifest.ResolveModelsRoot(_settings.OfflineModelsDir);
+            var whisperExe = OfflineSpeechEngine.FindWhisperExecutable(modelsRoot);
+            var whisperModel = OfflineSpeechEngine.FindMultilingualModelPath(modelsRoot);
+            if (whisperExe is null || whisperModel is null)
+            {
+                _overlay.SetAlwaysListening(false);
+                var msg = "ఆఫ్‌లైన్ వాయిస్ కోసం whisper-cli.exe మరియు ggml-small.bin ఇంకా లేవు. Settings > Offline Setup లో మోడల్ ఫోల్డర్ ఎంచుకోండి.";
+                AppLogger.Warn("OfflineVoice", msg);
+                _overlay.SetState(AssistantState.Error, msg);
+                _speech.Speak(msg);
+                return;
+            }
+            var (oMicOk, oMicErr) = _audio.StartCapture(_settings.SelectedMicDevice);
+            if (!oMicOk)
+            {
+                _overlay.SetAlwaysListening(false);
+                var msg = oMicErr ?? "Microphone unavailable.";
+                _overlay.SetState(AssistantState.Error, msg);
+                _speech.Speak(msg);
+                return;
+            }
+            _userStopped = false;
+            _offlineModeActive = true;
+            _alwaysListening = true;
+            _offlineVoiceBuf.Reset();
+            _overlay.SetAlwaysListening(true);
+            _cue.SetPersistentMode(_settings.AlwaysShowVirtualCursor);
+            _overlay.SetState(AssistantState.Listening, "Listening (Offline)");
             return;
         }
 
@@ -480,6 +524,11 @@ public sealed class AssistantController : IActionExecutor, IDisposable
 
     public async Task RefreshSupabaseWorkflowsAsync()
     {
+        if (!OfflinePolicy.AllowsNetwork(_settings))
+        {
+            _cachedWorkflows = Array.Empty<SupabaseWorkflow>();
+            return;
+        }
         var url = _settings.SupabaseUrl?.Trim();
         var key = _creds.Read(WindowsCredentialStore.SupabaseAnonKeyTarget);
         if (!SupabaseClient.IsValidSupabaseUrl(url) || string.IsNullOrWhiteSpace(key))
@@ -539,13 +588,73 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             return;
         }
 
-        if (CommandParser.IsStopCommand(text))
+        if (CommandParser.IsStopCommand(text) || OfflinePolicy.ClassifyHighPriorityStop(text).IsStop)
         {
             StopAll("Stopped");
             return;
         }
 
         var gen = Dispatcher.BeginNewRequest();
+
+        // 0. Strict LocalOnly mode: ZERO cloud, HTTP, proxy, Ollama daemon, or browser search fallback!
+        if (OfflinePolicy.IsLocalOnly(_settings))
+        {
+            var onlineCheck = OfflinePolicy.CheckOnlineOnlyRequest(text);
+            if (onlineCheck.RequiresInternet)
+            {
+                var replyMsg = onlineCheck.OfflineReplyTe ?? "ఈ పనికి ఇంటర్నెట్ కనెక్షన్ అవసరం.";
+                _overlay.SetState(AssistantState.Done, replyMsg);
+                _speech.Speak(replyMsg);
+                return;
+            }
+
+            // Deterministic local execution works even when NO local LLM is installed!
+            var offlineLocal = CommandParser.TryParseLocal(text, gen);
+            if (offlineLocal is not null)
+            {
+                await Dispatcher.DispatchAsync(offlineLocal);
+                return;
+            }
+
+            // Optional local llama.cpp planner (private stdio child process — zero port/daemon)
+            var modelsRoot = OfflineManifest.ResolveModelsRoot(_settings.OfflineModelsDir);
+            if (OfflinePlannerEngine.FindLlamaExecutable(modelsRoot) is not null && OfflinePlannerEngine.FindModelPath(modelsRoot) is not null)
+            {
+                _overlay.SetState(AssistantState.Thinking, "Planning offline...");
+                var planned = await _offlinePlanner.PlanAsync(text, Array.Empty<string>(), modelsRoot);
+                if (planned.Ok && planned.Plan is not null)
+                {
+                    if (!string.IsNullOrWhiteSpace(planned.Plan.Question))
+                    {
+                        _overlay.SetState(AssistantState.WaitingConfirmation, planned.Plan.Question);
+                        _speech.Speak(planned.Plan.Question);
+                        return;
+                    }
+                    if (!string.IsNullOrWhiteSpace(planned.Plan.MissingCapability))
+                    {
+                        var missMsg = $"ఈ లోకల్ బిల్డ్‌లో సామర్థ్యం లేదు: {planned.Plan.MissingCapability}";
+                        _overlay.SetState(AssistantState.Error, missMsg);
+                        _speech.Speak(missMsg);
+                        return;
+                    }
+                    var first = planned.Plan.Steps.FirstOrDefault();
+                    if (first is not null && first.Op.Equals("app.open", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(first.Target))
+                    {
+                        await Dispatcher.DispatchAsync(new ActionProposal($"off-{Guid.NewGuid():N}", ActionType.OpenApp, gen, Target: first.Target));
+                        return;
+                    }
+                    var sum = $"ప్లాన్ సిద్ధమైంది ({planned.Plan.Steps.Count} దశలు, {planned.ElapsedMs} ms).";
+                    _overlay.SetState(AssistantState.Done, sum);
+                    _speech.Speak(sum);
+                    return;
+                }
+            }
+
+            const string noPlannerMsg = "ఈ అభ్యర్థనకు అవసరమైన లోకల్ AI ప్లానర్ (Qwen3-4B-Q4_K_M.gguf) ఈ కంప్యూటర్‌లో ఇంకా లేదు. క్యాలిక్యులేటర్, ఫోటో, వీడియో, బ్లెండర్ డైరెక్ట్ కమాండ్స్ వెంటనే పనిచేస్తాయి.";
+            _overlay.SetState(AssistantState.Error, noPlannerMsg);
+            _speech.Speak(noPlannerMsg);
+            return;
+        }
 
         // 1. Direct local deterministic routing (works offline with ZERO API key!)
         var local = CommandParser.TryParseLocal(text, gen);
@@ -746,6 +855,44 @@ public sealed class AssistantController : IActionExecutor, IDisposable
 
     private void OnAudioChunkCaptured(byte[] pcm)
     {
+        if (_offlineModeActive && OfflinePolicy.IsLocalOnly(_settings))
+        {
+            var utt = _offlineVoiceBuf.PushChunk(pcm, _audio.IsPlayingOutput);
+            if (utt is null) return;
+            if (utt.Clipped)
+                AppLogger.Warn("OfflineVoice", "Microphone input clipped during utterance.");
+            _ = Task.Run(async () =>
+            {
+                if (!await _offlineTurnGate.WaitAsync(0)) return;
+                try
+                {
+                    var modelsRoot = OfflineManifest.ResolveModelsRoot(_settings.OfflineModelsDir);
+                    var stt = await _offlineSpeech.TranscribePcm16Async(utt.Pcm16Mono16k, _settings.OfflineLanguage, modelsRoot);
+                    if (!stt.Ok || string.IsNullOrWhiteSpace(stt.Transcript))
+                    {
+                        if (!string.IsNullOrWhiteSpace(stt.Error))
+                            AppLogger.Warn("OfflineVoice", stt.Error);
+                        return;
+                    }
+                    var heard = stt.Transcript.Trim();
+                    if (_offlineVoiceBuf.ShouldDeduplicateTranscript(heard, DateTimeOffset.UtcNow))
+                        return;
+                    if (_settings.OfflineWakeWordEnabled && !OfflinePolicy.ClassifyHighPriorityStop(heard).IsStop)
+                    {
+                        var (matched, rem) = OfflineVoiceBuffer.CheckWakePhrase(heard);
+                        if (!matched || string.IsNullOrWhiteSpace(rem)) return;
+                        heard = rem;
+                    }
+                    AppLogger.Info("OfflineVoice", $"lang={stt.DetectedLanguage} ms={stt.ElapsedMs} len={heard.Length}");
+                    await System.Windows.Application.Current.Dispatcher.InvokeAsync(async () => await HandleTextCommandAsync(heard));
+                }
+                finally
+                {
+                    _offlineTurnGate.Release();
+                }
+            });
+            return;
+        }
         if (_live.IsConnected)
             _ = _live.SendPcm16AudioAsync(pcm);
     }
@@ -804,6 +951,9 @@ public sealed class AssistantController : IActionExecutor, IDisposable
     public async Task<ActionResult> ExecuteSearchInstallAppAsync(string appQuery, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
+        if (!OfflinePolicy.AllowsNetwork(_settings))
+            return new ActionResult(false, AssistantState.Error,
+                $"'{appQuery}' ఈ కంప్యూటర్‌లో ఇన్‌స్టాల్ కాలేదు. ఆఫ్‌లైన్ లోకల్-ఓన్లీ మోడ్‌లో స్టోర్ / వెబ్ డౌన్‌లోడ్ పనిచేయదు.", "offline_install_blocked");
         var info = LinuxTutor.ResolveInstallEntry(appQuery);
         try
         {
@@ -940,6 +1090,9 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         if (!_settings.EnableAutonomousGoals)
             return new ActionResult(false, AssistantState.Error, "Autonomous multi-step goals are disabled in Settings.");
 
+        if (!OfflinePolicy.AllowsNetwork(_settings))
+            return new ActionResult(false, AssistantState.Error, "Multi-step cloud agent goals are disabled in Offline Local-Only mode.", "offline_blocked");
+
         var cs = await GetCentralSessionAsync();
         var active = GetActiveTextAiAuth();
         var gemAuth = GetGeminiAuth();
@@ -1012,7 +1165,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             studioPlan.Operation is BlenderOperation.CreateTitle or BlenderOperation.CreateFilm or BlenderOperation.EditVse or BlenderOperation.Undo or BlenderOperation.CancelJob or BlenderOperation.ResumeJob ||
             (studioPlan.Operation == BlenderOperation.ImportAsset && studioPlan.Asset?.NoSubstitute == true) ||
             (studioPlan.Operation == BlenderOperation.EditPart && activeState is not null) ||
-            studioPlan.Objects.Any(o => o.Kind is "veena" or "flying_library" or "river_terrain" or "boat" or "bridge" or "bow_and_arrow" or "arrow");
+            studioPlan.Objects.Any(o => o.Kind is "veena" or "stool" or "flying_library" or "river_terrain" or "boat" or "bridge" or "bow_and_arrow" or "arrow");
 
         if (useTrustedExecutor)
         {
@@ -1093,56 +1246,59 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             "FORBIDDEN: os, subprocess, urllib, requests, socket, eval, exec, __import__, ctypes, winreg, shutil.rmtree. " +
             "Return ONLY JSON: {\"script\":\"...\",\"summary\":\"...\"}.";
 
-        var cs = await GetCentralSessionAsync();
-        var byokBlender = GetDirectByokCandidates(needsVision: false);
-        var gemAuth = GetGeminiAuth();
-
-        try
+        if (OfflinePolicy.AllowsNetwork(_settings))
         {
-            if (cs.Ready && !_central.IsInCooldown)
+            var cs = await GetCentralSessionAsync();
+            var byokBlender = GetDirectByokCandidates(needsVision: false);
+            var gemAuth = GetGeminiAuth();
+
+            try
             {
-                using var aiCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                aiCts.CancelAfter(TimeSpan.FromSeconds(10));
-                var aiRes = await _central.GenerateBlenderScriptAsync(cs.Url!, cs.AnonKey!, cs.AccessToken!, prompt, blendPath!, aiCts.Token);
-                if (aiRes.Ok)
-                    scriptToRun = BlenderAutomation.ExtractAndFinalizeBlenderScript(aiRes.Script, blendPath!, glbPath!, previewPath);
-            }
-            if (scriptToRun is null)
-            {
-                foreach (var cand in byokBlender)
+                if (cs.Ready && !_central.IsInCooldown)
                 {
                     using var aiCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    aiCts.CancelAfter(TimeSpan.FromSeconds(5.5));
-                    var aiRes = cand.Profile.Kind == AiProviderKind.Gemini
-                        ? await _gemini.GenerateTextAsync(cand.ApiKey!, cand.Model,
-                            $"Create detailed Blender 3D scene: {prompt}\nSave .blend to: {blendPath}", blenderSysPrompt, aiCts.Token,
-                            responseMimeType: "application/json", maxOutputTokens: 1600)
-                        : await _multiAi.GenerateTextAsync(cand.Profile, cand.ApiKey, cand.BaseUrl, cand.Model,
-                            $"Create detailed Blender 3D scene: {prompt}\nSave .blend to: {blendPath}", blenderSysPrompt, aiCts.Token, maxTokens: 1600);
+                    aiCts.CancelAfter(TimeSpan.FromSeconds(10));
+                    var aiRes = await _central.GenerateBlenderScriptAsync(cs.Url!, cs.AnonKey!, cs.AccessToken!, prompt, blendPath!, aiCts.Token);
                     if (aiRes.Ok)
+                        scriptToRun = BlenderAutomation.ExtractAndFinalizeBlenderScript(aiRes.Script, blendPath!, glbPath!, previewPath);
+                }
+                if (scriptToRun is null)
+                {
+                    foreach (var cand in byokBlender)
                     {
-                        scriptToRun = BlenderAutomation.ExtractAndFinalizeBlenderScript(aiRes.Text, blendPath!, glbPath!, previewPath);
-                        if (scriptToRun is not null)
+                        using var aiCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                        aiCts.CancelAfter(TimeSpan.FromSeconds(5.5));
+                        var aiRes = cand.Profile.Kind == AiProviderKind.Gemini
+                            ? await _gemini.GenerateTextAsync(cand.ApiKey!, cand.Model,
+                                $"Create detailed Blender 3D scene: {prompt}\nSave .blend to: {blendPath}", blenderSysPrompt, aiCts.Token,
+                                responseMimeType: "application/json", maxOutputTokens: 1600)
+                            : await _multiAi.GenerateTextAsync(cand.Profile, cand.ApiKey, cand.BaseUrl, cand.Model,
+                                $"Create detailed Blender 3D scene: {prompt}\nSave .blend to: {blendPath}", blenderSysPrompt, aiCts.Token, maxTokens: 1600);
+                        if (aiRes.Ok)
                         {
-                            AppLogger.Info("Blender", $"Direct BYOK ({cand.Label}) script ok=true");
-                            break;
+                            scriptToRun = BlenderAutomation.ExtractAndFinalizeBlenderScript(aiRes.Text, blendPath!, glbPath!, previewPath);
+                            if (scriptToRun is not null)
+                            {
+                                AppLogger.Info("Blender", $"Direct BYOK ({cand.Label}) script ok=true");
+                                break;
+                            }
                         }
+                        AppLogger.Warn("Blender", $"Vault failover from {cand.Label}: {aiRes.Error}");
                     }
-                    AppLogger.Warn("Blender", $"Vault failover from {cand.Label}: {aiRes.Error}");
+                }
+                if (scriptToRun is null && !string.IsNullOrWhiteSpace(gemAuth.ProxyUrl) && !string.IsNullOrWhiteSpace(gemAuth.ProxyToken))
+                {
+                    using var aiCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    aiCts.CancelAfter(TimeSpan.FromSeconds(11));
+                    var pxRes = await _gemini.GenerateBlenderScriptViaProxyAsync(gemAuth.ProxyUrl!, gemAuth.ProxyToken!, prompt, blendPath!, aiCts.Token);
+                    if (pxRes.Ok)
+                        scriptToRun = BlenderAutomation.ExtractAndFinalizeBlenderScript(pxRes.Script, blendPath!, glbPath!, previewPath);
                 }
             }
-            if (scriptToRun is null && !string.IsNullOrWhiteSpace(gemAuth.ProxyUrl) && !string.IsNullOrWhiteSpace(gemAuth.ProxyToken))
+            catch (Exception ex)
             {
-                using var aiCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                aiCts.CancelAfter(TimeSpan.FromSeconds(11));
-                var pxRes = await _gemini.GenerateBlenderScriptViaProxyAsync(gemAuth.ProxyUrl!, gemAuth.ProxyToken!, prompt, blendPath!, aiCts.Token);
-                if (pxRes.Ok)
-                    scriptToRun = BlenderAutomation.ExtractAndFinalizeBlenderScript(pxRes.Script, blendPath!, glbPath!, previewPath);
+                AppLogger.Warn("Blender", $"AI script generation fell back to procedural template: {ex.Message}");
             }
-        }
-        catch (Exception ex)
-        {
-            AppLogger.Warn("Blender", $"AI script generation fell back to procedural template: {ex.Message}");
         }
 
         // 2. Built-in zero-latency parametric bpy template (works offline & with zero API key!)
@@ -1158,8 +1314,10 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         var run = await BlenderAutomation.ExecuteScriptAsync(scriptToRun, backgroundRender ? previewPath : blendPath, backgroundRender, ct, projectDir, glbPath);
 
         // 3. One-shot AI traceback self-repair loop when a custom AI bpy script fails inside Blender!
-        if (!run.Ok && kindLabel == "custom" && !string.IsNullOrWhiteSpace(run.ErrorLog))
+        if (OfflinePolicy.AllowsNetwork(_settings) && !run.Ok && kindLabel == "custom" && !string.IsNullOrWhiteSpace(run.ErrorLog))
         {
+            var byokBlender = GetDirectByokCandidates(needsVision: false);
+            var gemAuth = GetGeminiAuth();
             var errTail = run.ErrorLog.Length > 1200 ? run.ErrorLog[^1200..] : run.ErrorLog;
             var repairPrompt =
                 $"Fix this Blender Python script error and return ONLY corrected JSON {{\"script\":\"...\"}}.\n" +
@@ -1271,29 +1429,32 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             "Never use eval() or document.cookie. " +
             "Return ONLY valid JSON: {\"indexHtml\":\"<!DOCTYPE html>...\",\"stylesCss\":\"...\",\"appJs\":\"...\",\"summary\":\"...\"}.";
 
-        var byokWeb = GetDirectByokCandidates(needsVision: false);
-        try
+        if (OfflinePolicy.AllowsNetwork(_settings))
         {
-            foreach (var cand in byokWeb)
+            var byokWeb = GetDirectByokCandidates(needsVision: false);
+            try
             {
-                using var aiCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                aiCts.CancelAfter(TimeSpan.FromSeconds(5.5));
-                var r = cand.Profile.Kind == AiProviderKind.Gemini
-                    ? await _gemini.GenerateTextAsync(cand.ApiKey!, cand.Model,
-                        $"Business profile & goal: {profilePrompt}", webSysPrompt, aiCts.Token,
-                        responseMimeType: "application/json", maxOutputTokens: 2800)
-                    : await _multiAi.GenerateTextAsync(cand.Profile, cand.ApiKey, cand.BaseUrl, cand.Model,
-                        $"Business profile & goal: {profilePrompt}", webSysPrompt, aiCts.Token, maxTokens: 2800);
-                if (r.Ok)
+                foreach (var cand in byokWeb)
                 {
-                    site = WebsiteBuilderPlanner.TryExtractFromAiResponse(r.Text, profilePrompt);
-                    if (site is not null) break;
+                    using var aiCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    aiCts.CancelAfter(TimeSpan.FromSeconds(5.5));
+                    var r = cand.Profile.Kind == AiProviderKind.Gemini
+                        ? await _gemini.GenerateTextAsync(cand.ApiKey!, cand.Model,
+                            $"Business profile & goal: {profilePrompt}", webSysPrompt, aiCts.Token,
+                            responseMimeType: "application/json", maxOutputTokens: 2800)
+                        : await _multiAi.GenerateTextAsync(cand.Profile, cand.ApiKey, cand.BaseUrl, cand.Model,
+                            $"Business profile & goal: {profilePrompt}", webSysPrompt, aiCts.Token, maxTokens: 2800);
+                    if (r.Ok)
+                    {
+                        site = WebsiteBuilderPlanner.TryExtractFromAiResponse(r.Text, profilePrompt);
+                        if (site is not null) break;
+                    }
                 }
             }
-        }
-        catch (Exception ex)
-        {
-            AppLogger.Warn("WebStudio", $"AI website generation fell back to preset template: {ex.Message}");
+            catch (Exception ex)
+            {
+                AppLogger.Warn("WebStudio", $"AI website generation fell back to preset template: {ex.Message}");
+            }
         }
 
         site ??= WebsiteBuilderPlanner.BuildModernTemplate(profilePrompt);
@@ -1307,6 +1468,8 @@ public sealed class AssistantController : IActionExecutor, IDisposable
     /// </summary>
     private async Task<(bool Ok, string Text, string? Error)> RunFastTextWithAuthAsync(string prompt, string systemPrompt, int maxTokens, CancellationToken ct)
     {
+        if (!OfflinePolicy.AllowsNetwork(_settings))
+            return (false, "", "Offline Local-Only mode: cloud AI is disabled.");
         foreach (var cand in GetDirectByokCandidates(needsVision: false))
         {
             try
@@ -1385,7 +1548,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         var ai = await RunFastTextWithAuthAsync($"Research and build a comparison table for: {topic}", sys, 900, ct);
         var table = ai.Ok
             ? ai.Text
-            : $"| Aspect | Details |\n| :--- | :--- |\n| Topic | {topic} |\n| Note | Live Cloud AI was temporarily busy; open browser search to verify current specs/prices. |";
+            : $"| Aspect | Details |\n| :--- | :--- |\n| Topic | {topic} |\n| Note | {(OfflinePolicy.IsLocalOnly(_settings) ? "Offline Local-Only build: live web research disabled." : "Live Cloud AI was temporarily busy; open browser search to verify current specs/prices.")} |";
         var saved = await SkydiveSuite.SaveAndOpenResearchNotesAsync(topic, table, ct);
         return new ActionResult(saved.Ok, saved.Ok ? AssistantState.Done : AssistantState.Error, saved.Message, saved.Ok ? null : "notes_failed");
     }
@@ -1424,6 +1587,9 @@ public sealed class AssistantController : IActionExecutor, IDisposable
     public async Task<ActionResult> ExecuteSearch3DAssetsAsync(string query, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
+        if (!OfflinePolicy.AllowsNetwork(_settings))
+            return new ActionResult(false, AssistantState.Error,
+                "కొత్త ఆన్లైన్ 3D మోడల్స్ వెతకడానికి ఇంటర్నెట్ కనెక్షన్ అవసరం. ఈ కంప్యూటర్‌లో ఉన్న మోడల్ ఫైళ్లను మాత్రం వెంటనే ఇంపోర్ట్ చేయగలను.", "offline_blocked");
         var encoded = Uri.EscapeDataString(query.Trim());
         // Open ONE clean visible legal CC0/downloadable 3D model page matching user's preferred library (no multi-tab clutter or silent downloads!)
         var qLower = query.Trim().ToLowerInvariant();
@@ -1465,6 +1631,9 @@ public sealed class AssistantController : IActionExecutor, IDisposable
     public Task<ActionResult> ExecuteOpenSiteAsync(string url, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
+        if (!OfflinePolicy.AllowsNetwork(_settings))
+            return Task.FromResult(new ActionResult(false, AssistantState.Error,
+                "ఈ లోకల్-ఓన్లీ బిల్డ్‌లో ఆన్లైన్ వెబ్‌సైట్లు ఓపెన్ చేయడం నిలిపివేయబడింది.", "offline_blocked"));
         var browserApp = _settings.PreferredBrowser == "edge" ? _apps.Resolve("Microsoft Edge") : _apps.Resolve("Google Chrome");
         try
         {
@@ -1613,6 +1782,8 @@ public sealed class AssistantController : IActionExecutor, IDisposable
 
     private bool HasAnyVisionAuth()
     {
+        if (!OfflinePolicy.AllowsNetwork(_settings))
+            return false;
         if (GetDirectByokCandidates(needsVision: true).Count > 0)
             return true;
         return GetGeminiAuth().HasAny;
@@ -1634,6 +1805,26 @@ public sealed class AssistantController : IActionExecutor, IDisposable
                     return new ActionResult(false, AssistantState.Interrupted, "Click cancelled because you moved the mouse.");
                 return new ActionResult(true, AssistantState.Done, uia.Message.Replace("Found ", "Clicked "));
             }
+        }
+
+        if (!OfflinePolicy.AllowsNetwork(_settings))
+        {
+            var localShot = ScreenHelper.CaptureActiveScreen();
+            if (localShot is null)
+                return new ActionResult(false, AssistantState.Error, "Could not capture the screen for local OCR.");
+            var localCapRect = new Rect(localShot.ScreenBounds.Left, localShot.ScreenBounds.Top, localShot.ScreenBounds.Width, localShot.ScreenBounds.Height);
+            var localHit = await ScreenHelper.FindTextBoundsWithWindowsOcrAsync(localShot.JpegBytes, targetDescription, localCapRect, ct);
+            if (localHit.Found && localHit.ScreenRect is not null)
+            {
+                var or = localHit.ScreenRect.Value;
+                int ox = (int)Math.Round(or.Left + or.Width / 2.0);
+                int oy = (int)Math.Round(or.Top + or.Height / 2.0);
+                if (!await MoveHoverAndClickAsync(ox, oy, or, button, ct, label: localHit.MatchedText))
+                    return new ActionResult(false, AssistantState.Interrupted, "Click cancelled because you moved the mouse.");
+                var verbOcr = button switch { "double" => "Double-clicked", "right" => "Right-clicked", _ => "Clicked" };
+                return new ActionResult(true, AssistantState.Done, $"{verbOcr} {localHit.MatchedText} (local OCR).");
+            }
+            return new ActionResult(false, AssistantState.Error, $"Control '{targetDescription}' not found offline via UI Automation or Windows OCR.");
         }
 
         if (!HasAnyVisionAuth())
@@ -2008,6 +2199,16 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         var now = DateTimeOffset.UtcNow;
         bool hasValidEmail = !string.IsNullOrWhiteSpace(resolvedTo) && resolvedTo.Contains('@');
 
+        if (!OfflinePolicy.AllowsNetwork(_settings))
+        {
+            var draftDir = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "NexPilot", "LocalDrafts");
+            System.IO.Directory.CreateDirectory(draftDir);
+            var draftFile = System.IO.Path.Combine(draftDir, $"email_draft_{now:yyyyMMdd_HHmmss}.txt");
+            await System.IO.File.WriteAllTextAsync(draftFile, $"To: {resolvedTo}\r\nSubject: {subject}\r\n\r\n{body}\r\n", ct);
+            return new ActionResult(true, AssistantState.Done,
+                $"ఆఫ్‌లైన్ మోడ్‌లో ఈమెయిల్ పంపడం సాధ్యం కాదు. లోకల్ డ్రాఫ్ట్ సేవ్ చేయబడింది: {System.IO.Path.GetFileName(draftFile)}");
+        }
+
         if (_settings.GmailMode == "visible")
         {
             var url = "https://mail.google.com/mail/?view=cm&fs=1"
@@ -2093,6 +2294,9 @@ public sealed class AssistantController : IActionExecutor, IDisposable
     public void Dispose()
     {
         _ = _live.DisposeAsync();
+        _offlineSpeech.Dispose();
+        _offlinePlanner.Dispose();
+        _offlineTurnGate.Dispose();
         _toolQueue.Dispose();
         _speech.Dispose();
         _audio.Dispose();

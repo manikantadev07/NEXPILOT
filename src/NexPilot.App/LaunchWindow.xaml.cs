@@ -366,6 +366,17 @@ public partial class LaunchWindow : Window
             : new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(251, 191, 36));
         _revealedVaultIds.Clear();
         RenderVaultKeys();
+
+        SetLocalOnlyCheck.IsChecked = OfflinePolicy.IsLocalOnly(_settings);
+        SetLocalOnlyCheck.IsEnabled = !OfflinePolicy.IsCompileTimeLocalOnly;
+        OfflineLockBadge.Text = OfflinePolicy.IsCompileTimeLocalOnly ? "LOCKED LOCAL" : (OfflinePolicy.IsLocalOnly(_settings) ? "LOCAL-ONLY" : "Optional");
+        OfflineModelsDirBox.Text = OfflineManifest.ResolveModelsRoot(_settings.OfflineModelsDir);
+#if NEXPILOT_LOCAL_ONLY
+        CloudProxyPanel.IsEnabled = false;
+        ProxyStatusText.Text = "Disabled in Local-Only offline build (no cloud credentials embedded).";
+        ProxyStatusText.Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(148, 163, 184));
+#endif
+
         InternalSettingsStatus.Text = "";
     }
 
@@ -519,6 +530,11 @@ public partial class LaunchWindow : Window
 
     private void AdvanceAfterSplash()
     {
+        if (OfflinePolicy.IsLocalOnly(_settings))
+        {
+            ShowScreen("start");
+            return;
+        }
         var fbRaw = _creds.Read(WindowsCredentialStore.FirebaseSessionTarget);
         var fbSess = string.IsNullOrWhiteSpace(fbRaw) ? null : FirebaseAuthClient.ParseAuthResponse(fbRaw);
         if (_settings.HasCompletedLogin || fbSess is not null)
@@ -582,6 +598,11 @@ public partial class LaunchWindow : Window
 
     private async void SignIn_Click(object sender, RoutedEventArgs e)
     {
+        if (OfflinePolicy.IsLocalOnly(_settings))
+        {
+            SetAuthMessage("Sign-in is disabled in Local-Only offline mode.");
+            return;
+        }
         var email = EmailBox.Text.Trim();
         var pwd = _passwordVisible ? PasswordVisibleBox.Text : PasswordBox.Password;
         var cfg = EmbeddedFirebaseConfig.Load(_settings, _creds);
@@ -624,6 +645,11 @@ public partial class LaunchWindow : Window
 
     private async Task RunBrowserProviderSignInAsync(string provider)
     {
+        if (OfflinePolicy.IsLocalOnly(_settings))
+        {
+            SetAuthMessage("Browser sign-in is disabled in Local-Only offline mode.");
+            return;
+        }
         var cfg = EmbeddedFirebaseConfig.Load(_settings, _creds);
         if (!FirebaseAuthClient.IsValidApiKey(cfg.ApiKey))
         {
@@ -659,6 +685,11 @@ public partial class LaunchWindow : Window
 
     private async void ForgotPassword_Click(object sender, RoutedEventArgs e)
     {
+        if (OfflinePolicy.IsLocalOnly(_settings))
+        {
+            SetAuthMessage("Password reset requires internet (disabled in Local-Only mode).");
+            return;
+        }
         var cfg = EmbeddedFirebaseConfig.Load(_settings, _creds);
         if (!FirebaseAuthClient.IsValidApiKey(cfg.ApiKey))
         {
@@ -679,7 +710,7 @@ public partial class LaunchWindow : Window
 
     private void StartNexPilot_Click(object sender, RoutedEventArgs e)
     {
-        if (!_settings.HasCompletedFirstTutorial)
+        if (!OfflinePolicy.IsLocalOnly(_settings) && !_settings.HasCompletedFirstTutorial)
         {
             ShowScreen("onboarding");
             return;
@@ -785,6 +816,11 @@ public partial class LaunchWindow : Window
 
     private async void QuickTestKey_Click(object sender, RoutedEventArgs e)
     {
+        if (OfflinePolicy.IsLocalOnly(_settings))
+        {
+            QuickApiStatus.Text = "Blocked in Local-Only offline mode (zero network calls).";
+            return;
+        }
         var profile = QuickProviderCombo.SelectedItem as AiProviderProfile;
         if (profile is null) return;
         var typedKey = QuickApiKeyBox.Password.Trim();
@@ -853,6 +889,11 @@ public partial class LaunchWindow : Window
 
     private async void TestProxy_Click(object sender, RoutedEventArgs e)
     {
+        if (OfflinePolicy.IsLocalOnly(_settings))
+        {
+            ProxyStatusText.Text = "Blocked in Local-Only offline mode (zero network calls).";
+            return;
+        }
         var (pUrl, pTok) = EmbeddedFirebaseConfig.LoadProxyAuth(_settings, _creds);
         var overrideTok = ProxyTokenBox.Password.Trim();
         if (!string.IsNullOrEmpty(overrideTok)) pTok = overrideTok;
@@ -906,6 +947,63 @@ public partial class LaunchWindow : Window
         catch { }
     }
 
+    private void BrowseOfflineModels_Click(object sender, RoutedEventArgs e)
+    {
+        using var dlg = new System.Windows.Forms.FolderBrowserDialog
+        {
+            Description = "Select folder containing ggml-small.bin and Qwen3-4B-Q4_K_M.gguf",
+            SelectedPath = Directory.Exists(OfflineModelsDirBox.Text) ? OfflineModelsDirBox.Text : OfflineManifest.DefaultModelsRoot
+        };
+        if (dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK && !string.IsNullOrWhiteSpace(dlg.SelectedPath))
+        {
+            OfflineModelsDirBox.Text = dlg.SelectedPath;
+            _settings.OfflineModelsDir = dlg.SelectedPath;
+        }
+    }
+
+    private async void OfflineProbe_Click(object sender, RoutedEventArgs e)
+    {
+        OfflineProbeBtn.IsEnabled = false;
+        var root = OfflineModelsDirBox.Text.Trim();
+        OfflineReadinessText.Text = "Running 6 offline probes + SHA-256 verification...";
+        try
+        {
+            var probes = await Task.Run(() => OfflineReadinessChecker.RunAllProbes(root, verifyFullSha256: true));
+            OfflineReadinessText.Text = string.Join(Environment.NewLine,
+                probes.Select(p => $"• {p.Subsystem}: {p.Status} ({p.Version}) — {p.ElapsedMs} ms"));
+        }
+        catch (Exception ex)
+        {
+            OfflineReadinessText.Text = $"Probe error: {ex.Message}";
+        }
+        finally
+        {
+            OfflineProbeBtn.IsEnabled = true;
+        }
+    }
+
+    private async void OfflineTestVoice_Click(object sender, RoutedEventArgs e)
+    {
+        OfflineReadinessText.Text = "Checking installed offline voices...";
+        try
+        {
+            var voices = await Task.Run(OfflineVoiceInventory.EnumerateInstalledVoices);
+            if (voices.Count == 0)
+            {
+                OfflineReadinessText.Text = "No local voices enumerated (on-screen replies remain active).";
+                return;
+            }
+            var hasTe = OfflineVoiceInventory.HasTeluguVoice(voices);
+            OfflineReadinessText.Text = $"Found {voices.Count} voice(s). Telugu installed: {(hasTe ? "Yes" : "No (install Windows Telugu pack or espeak-ng)")}.";
+            using var sp = new OfflineSpeechService();
+            sp.Speak(hasTe ? "నెక్స్ పైలట్ ఆఫ్‌లైన్ వాయిస్ సిద్ధంగా ఉంది." : "NexPilot offline voice check complete.");
+        }
+        catch (Exception ex)
+        {
+            OfflineReadinessText.Text = $"Voice check failed: {ex.Message}";
+        }
+    }
+
     private void SaveInternalSettings_Click(object sender, RoutedEventArgs e)
     {
         _settings.StartWithWindows = SetStartWithWindows.IsChecked == true;
@@ -913,6 +1011,9 @@ public partial class LaunchWindow : Window
         _settings.ListenOnLaunch = SetListenOnLaunch.IsChecked == true;
         _settings.VisualSharingEnabled = SetVisualSharing.IsChecked == true;
         _settings.AlwaysShowVirtualCursor = SetAlwaysShowCursor.IsChecked == true;
+        _settings.LocalOnly = OfflinePolicy.IsCompileTimeLocalOnly || SetLocalOnlyCheck.IsChecked == true;
+        if (!string.IsNullOrWhiteSpace(OfflineModelsDirBox.Text))
+            _settings.OfflineModelsDir = OfflineModelsDirBox.Text.Trim();
         _settings.ReducedMotion = SetReducedMotion.IsChecked == true;
         if (!string.IsNullOrWhiteSpace(SetVoiceShortcutBox.Text))
             _settings.VoiceShortcut = SetVoiceShortcutBox.Text.Trim();

@@ -153,7 +153,12 @@ public sealed class NexPilotSettings
     public bool ShowOnDesktop { get; set; } = true;
     public bool ListenOnLaunch { get; set; }
     public bool AlwaysListening { get; set; } = true;
-    public bool AlwaysShowVirtualCursor { get; set; } = false;
+    public bool AlwaysShowVirtualCursor { get; set; } = true;
+    public bool LocalOnly { get; set; } = OfflinePolicy.IsCompileTimeLocalOnly;
+    public string? OfflineModelsDir { get; set; }
+    public string OfflineLanguage { get; set; } = "auto"; // "auto" | "te" | "en" | "hi"
+    public bool OfflineWakeWordEnabled { get; set; } = false;
+    public string? SelectedOfflineVoice { get; set; }
     public bool ReducedMotion { get; set; }
     public bool VisualSharingEnabled { get; set; }
     public string GmailMode { get; set; } = "visible"; // "visible" | "api"

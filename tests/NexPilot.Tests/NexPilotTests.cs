@@ -1231,7 +1231,7 @@ public class NexPilotTests
     public void CustomApiVaultDefaultsAndPrefixDetectionWork()
     {
         var s = new NexPilotSettings();
-        Assert.False(s.AlwaysShowVirtualCursor);
+        Assert.True(s.AlwaysShowVirtualCursor);
         Assert.Empty(s.CustomApiKeys);
 
         var entry = new CustomApiKeyEntry { Id = "abc123def456", ProviderId = "groq", Label = "Work" };
