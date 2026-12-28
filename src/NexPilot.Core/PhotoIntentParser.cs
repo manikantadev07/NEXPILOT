@@ -80,6 +80,8 @@ public static class PhotoIntentParser
             lower.Contains("4:5") || lower.Contains("transparent png") || lower.Contains("transparent jpeg") ||
             lower.Contains("show version") || lower.Contains("reduce the effect") || lower.Contains("ఇంకొంచెం తగ్గించు") ||
             lower.Contains("మొదటిది") || lower.Contains("రెండోది") || lower.Contains("అదే లుక్") ||
+            lower.Contains("dslr") || lower.Contains("డిఎస్ఎల్ఆర్") || lower.Contains("డిఎస్ఎల్‌ఆర్") ||
+            lower.Contains("bokeh") || lower.Contains("బొకే") || lower.Contains("portrait mode") ||
             lower.Contains("png గా desktop") || lower.Contains("desktop లో సేవ్") ||
             (lower.Contains("save") && (lower.Contains("png") || lower.Contains("jpg") || lower.Contains("jpeg")));
 
@@ -381,6 +383,21 @@ public static class PhotoIntentParser
                 ExpectedResult: protectFaces
                     ? "Restrained light/color balance applied while masking out protected faces."
                     : "Restrained light/color balance applied on a separate editable adjustment layer."));
+        }
+
+        // 15b. DSLR portrait bokeh mode ("DSLR లాగా ఎడిట్ చెయ్" / "portrait mode background blur")
+        bool wantsDslr = lower.Contains("dslr") || lower.Contains("డిఎస్ఎల్ఆర్") || lower.Contains("డిఎస్ఎల్‌ఆర్") ||
+                         lower.Contains("bokeh") || lower.Contains("బొకే") || lower.Contains("portrait mode") ||
+                         lower.Contains("background blur") || lower.Contains("బ్యాక్‌గ్రౌండ్ బ్లర్") || lower.Contains("బ్యాక్గ్రౌండ్ బ్లర్");
+        if (wantsDslr)
+        {
+            plan.Steps.Add(new PhotoPlanStep("step_dslr_bokeh", PhotoOperation.SetEffect, "dslr_portrait_bokeh",
+                LayerId: "layer_dslr_bokeh",
+                Parameters: new() { ["mode"] = "dslr_bokeh", ["blurRadius"] = "14", ["subjectCrispness"] = "1.12", ["noBeautyFilter"] = "true" },
+                ExpectedResult: "Apply natural DSLR shallow depth-of-field bokeh ONLY to the background while keeping subjects & faces sharp.",
+                ReadbackCheck: "Foreground faces remain sharp; background variance reduced smoothly."));
+            AddChecklist(plan, raw, null, "background", PhotoOperation.SetEffect, 1.0, false,
+                "DSLR portrait bokeh blur on background only; subjects crisp & natural.");
         }
 
         // 16. Quoted text overlay ("ఈ ఫోటో మీద ‘ఆరా’ అని పెట్టు. 4:5 ప్రివ్యూ మాత్రమే చూపించు.")

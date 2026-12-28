@@ -516,6 +516,14 @@ public static class PhotoStudioEngine
                         break;
                     }
 
+                    case PhotoOperation.SetEffect when step.Parameters?.GetValueOrDefault("mode") == "dslr_bokeh":
+                    {
+                        ApplyDslrPortraitBokeh(activeBmp, masks.ForegroundMask, blurPasses: 5);
+                        activeLayers.Add(new PhotoLayerSpec(step.LayerId ?? "layer_dslr_bokeh", "DSLR_PORTRAIT_BOKEH", "effect", Opacity: 1.0, Parameters: step.Parameters));
+                        completedChecklist.Add(ToChecklist(step, PhotoChecklistStatus.Completed, "Applied shallow DSLR bokeh blur ONLY to background with crisp subject isolation & natural contrast."));
+                        break;
+                    }
+
                     case PhotoOperation.SetEffect:
                     {
                         ApplyCustomMoodEffect(activeBmp, step.Parameters, step.Strength);
@@ -1239,6 +1247,46 @@ public static class PhotoStudioEngine
         {
             bmp.UnlockBits(data);
         }
+    }
+
+    private static void ApplyDslrPortraitBokeh(Bitmap bmp, byte[] fgMask, int blurPasses)
+    {
+        int w = bmp.Width, h = bmp.Height;
+        using var fgCopy = new Bitmap(bmp);
+        ApplyBackgroundCutout(fgCopy, fgMask, spillSuppress: true);
+
+        // Two-stage downsampled optical bokeh (creamy shallow depth-of-field blur, super fast!)
+        int sw1 = Math.Max(16, w / 4), sh1 = Math.Max(16, h / 4);
+        int sw2 = Math.Max(8, w / Math.Max(4, blurPasses * 2)), sh2 = Math.Max(8, h / Math.Max(4, blurPasses * 2));
+        using var mid = new Bitmap(sw1, sh1, DPixelFormat.Format32bppArgb);
+        using (var gm = Graphics.FromImage(mid))
+        {
+            gm.InterpolationMode = InterpolationMode.HighQualityBilinear;
+            gm.DrawImage(bmp, 0, 0, sw1, sh1);
+        }
+        using var tiny = new Bitmap(sw2, sh2, DPixelFormat.Format32bppArgb);
+        using (var gt = Graphics.FromImage(tiny))
+        {
+            gt.InterpolationMode = InterpolationMode.HighQualityBilinear;
+            gt.DrawImage(mid, 0, 0, sw2, sh2);
+        }
+        using var bokehBg = new Bitmap(w, h, DPixelFormat.Format32bppArgb);
+        using (var gb = Graphics.FromImage(bokehBg))
+        {
+            gb.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            gb.PixelOffsetMode = PixelOffsetMode.Half;
+            using var attrs = new ImageAttributes();
+            attrs.SetWrapMode(WrapMode.TileFlipXY);
+            gb.DrawImage(tiny, new DRectangle(0, 0, w, h), 0, 0, tiny.Width, tiny.Height, GraphicsUnit.Pixel, attrs);
+        }
+        // Subtle natural contrast lift on bokeh background only (never touches protected faces!)
+        ApplyToneAdjust(bokehBg, tempShift: 0.04, contrast: 1.07, sat: 1.08, exposure: -0.02, faceProtectMask: null);
+
+        using var g = Graphics.FromImage(bmp);
+        g.Clear(DColor.Transparent);
+        g.CompositingMode = CompositingMode.SourceOver;
+        g.DrawImage(bokehBg, 0, 0, w, h);
+        g.DrawImage(fgCopy, 0, 0, w, h);
     }
 
     private static void ApplyCustomMoodEffect(Bitmap bmp, Dictionary<string, string>? p, double strength)

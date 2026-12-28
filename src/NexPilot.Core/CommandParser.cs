@@ -312,6 +312,10 @@ public static partial class CommandParser
             return new ActionProposal(id, ActionType.ClickNamedControl, generation, Target: target);
         }
 
+        // Rich compound voice-controlled video editing studio requests (before bare OpenApp & YouTube shortcuts!)
+        if (VideoIntentParser.IsCompoundOrStudioCommand(raw))
+            return new ActionProposal(id, ActionType.EditVideo, generation, Text: raw);
+
         // Rich multilingual photo-editing studio requests (before bare OpenApp so "ఫొటోను Photoshop లో ఓపెన్ చెయ్యి..." routes to PhotoStudio!)
         // Narrow simple shortcuts ("enhance my photo", "remove background from photo", "create youtube thumbnail") keep their legacy mode labels.
         bool isSimpleLegacyPhotoShortcut =

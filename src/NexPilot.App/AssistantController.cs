@@ -1219,6 +1219,43 @@ public sealed class AssistantController : IActionExecutor, IDisposable
     public async Task<ActionResult> ExecuteEditVideoAsync(string instruction, string? fileHint, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
+        if (VideoIntentParser.IsCompoundOrStudioCommand(instruction))
+        {
+            var latestDir = VideoProjectRegistry.FindLatestProjectDir();
+            var activeState = latestDir is not null ? VideoProjectRegistry.LoadState(latestDir) : null;
+            var plan = VideoIntentParser.ParseToPlan(instruction ?? "", activeState);
+            if ((instruction?.Length ?? 0) > 400)
+                VideoProjectRegistry.SaveLongBrief(plan.JobId, instruction!);
+
+            var assets = new List<VideoAssetSpec>();
+            if (!string.IsNullOrWhiteSpace(fileHint) && System.IO.File.Exists(fileHint))
+            {
+                assets.Add(await VideoStudioEngine.ProbeAssetAsync(fileHint, VideoAssetRole.VideoClip, 0, ct));
+            }
+            for (int i = 0; i < plan.ExplicitFilePaths.Count; i++)
+            {
+                var p = plan.ExplicitFilePaths[i];
+                var ext = System.IO.Path.GetExtension(p).ToLowerInvariant();
+                var role = ext is ".png" or ".jpg" or ".jpeg" or ".webp" ? VideoAssetRole.Photo
+                         : ext is ".mp3" or ".wav" or ".m4a" ? VideoAssetRole.Soundtrack
+                         : ext is ".srt" ? VideoAssetRole.SubtitleFile
+                         : VideoAssetRole.VideoClip;
+                assets.Add(await VideoStudioEngine.ProbeAssetAsync(p, role, i, ct));
+            }
+
+            // If no explicit file was listed and not using an active project, leave empty so engine asks honestly rather than substituting!
+            var jobRes = await VideoStudioEngine.BuildAndRenderAsync(plan, assets,
+                existingProjectDir: plan.UseActiveProject ? latestDir : null, ct: ct);
+            var st = jobRes.State switch
+            {
+                VideoJobState.AwaitingInput => AssistantState.WaitingConfirmation,
+                VideoJobState.Cancelled => AssistantState.Interrupted,
+                VideoJobState.Completed or VideoJobState.PreviewReady or VideoJobState.Partial => AssistantState.Done,
+                _ => AssistantState.Error
+            };
+            return new ActionResult(jobRes.Ok, st, jobRes.Message, jobRes.Ok ? null : $"video_{jobRes.State.ToString().ToLowerInvariant()}");
+        }
+
         var res = await VideoAutomation.ExecuteAsync(instruction, fileHint, ct);
         return new ActionResult(res.Ok, res.Ok ? AssistantState.Done : AssistantState.Error, res.Message, res.Ok ? null : "video_edit_failed");
     }

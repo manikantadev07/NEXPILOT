@@ -328,9 +328,11 @@ public sealed class ActionDispatcher
                 return null;
 
             case ActionType.EditVideo:
-                if (string.IsNullOrWhiteSpace(p.Text) || p.Text.Length > 400)
-                    return "Video edit instruction must be between 1 and 400 characters.";
-                if (p.Target is { Length: > 120 })
+                if (string.IsNullOrWhiteSpace(p.Text) || p.Text.Length > VideoPlanValidator.MaxBriefChars)
+                    return $"Video edit instruction must be between 1 and {VideoPlanValidator.MaxBriefChars} characters.";
+                if (PhotoPlanValidator.LooksLikeArbitraryScript(p.Text))
+                    return "Refused: arbitrary executable script content is not allowed inside a video edit request.";
+                if (p.Target is { Length: > 260 })
                     return "Video filename hint is too long.";
                 return null;
 
