@@ -33,3 +33,13 @@ secrets.json
 verify_shots/
 Thumbs.db
 desktop.ini
+
+# Private local datasets, tutorial kits, review logs & generated models (NEVER commit!)
+.private/
+private_kb/
+NEXPilot-Private/
+NEXPilot-Blender-Kit/
+Blender-Transcripts/
+*.gguf
+*.safetensors
+demo_reviews.jsonl

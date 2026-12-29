@@ -662,6 +662,65 @@ def build_stool(spec, registry):
             aim_at(lo, (0.0, 0.0, height_m * 0.48))
 
 
+def build_table(spec, registry):
+    """Parametric four-legged wooden table in exact real-world meters (default: 1.2m x 0.7m x 0.75m)."""
+    inf = spec.get("inferredDefaults") or {}
+    length_m = float(inf.get("length_m", 1.20))
+    width_m = float(inf.get("width_m", 0.70))
+    height_m = float(inf.get("height_m", 0.75))
+    leg_count = max(3, min(6, int(float(inf.get("leg_count", 4)))))
+    top_thick = max(0.03, min(0.06, height_m * 0.067))
+    leg_h = max(0.10, height_m - top_thick)
+    leg_w = max(0.04, min(0.07, min(length_m, width_m) * 0.072))
+    inset = leg_w * 0.65
+
+    col = rgba_tuple((spec.get("primaryMaterial") or {}).get("baseColor"), (0.36, 0.16, 0.055, 1.0))
+    wood_mat = make_material("TableOak", col, metallic=0.0, roughness=0.40, coat_weight=0.18, style="wood")
+
+    root = bpy.data.objects.new(spec["id"], None)
+    bpy.context.scene.collection.objects.link(root)
+    tag_obj(root, spec["id"], "table", spec.get("aliases", ["table", "టేబుల్"]))
+
+    # Table top centered cleanly so max Z == exact height_m
+    top = add_box("TableTop", (0.0, 0.0, height_m - top_thick * 0.5), (length_m * 0.5, width_m * 0.5, top_thick * 0.5), wood_mat, bevel=0.0)
+    top.parent = root
+    tag_obj(top, "table_top", "top", ["top", "tabletop"], root)
+    registry.append({"objectId": "table_top", "blenderName": top.name, "kind": "top", "aliases": ["top"], "creationOrder": len(registry) + 1, "parentId": spec["id"]})
+
+    # Legs placed flush from floor z = 0.0 up to bottom of top (z = leg_h)
+    lx = max(0.05, length_m * 0.5 - inset - leg_w * 0.5)
+    ly = max(0.05, width_m * 0.5 - inset - leg_w * 0.5)
+    coords = [(-lx, -ly), (lx, -ly), (-lx, ly), (lx, ly)]
+    if leg_count != 4:
+        coords = [(lx * math.cos(2.0 * math.pi * i / leg_count), ly * math.sin(2.0 * math.pi * i / leg_count)) for i in range(leg_count)]
+
+    for i, (px, py) in enumerate(coords):
+        leg = add_box(f"TableLeg_{i+1:02d}", (px, py, leg_h * 0.5), (leg_w * 0.5, leg_w * 0.5, leg_h * 0.5), wood_mat, bevel=0.0)
+        leg.parent = root
+        lid = f"table_leg_{i+1:02d}"
+        tag_obj(leg, lid, "leg", ["leg", "కాలు", f"leg {i+1}"], root)
+        registry.append({"objectId": lid, "blenderName": leg.name, "kind": "leg", "aliases": ["leg", "కాలు"], "creationOrder": len(registry) + 1, "parentId": spec["id"]})
+
+    registry.append({"objectId": spec["id"], "blenderName": root.name, "kind": "table", "aliases": spec.get("aliases", []), "creationOrder": len(registry) + 1})
+    dist = max(2.2, max(length_m, height_m) * 2.15)
+    setup_studio((dist * 0.72, -dist * 0.95, height_m * 1.45), (0.0, 0.0, height_m * 0.45),
+                 world_rgba=(0.14, 0.17, 0.22, 1.0), key_energy=760.0, rim_color=(0.82, 0.92, 1.0), lens=45.0)
+    bg_node = bpy.context.scene.world.node_tree.nodes.get("Background")
+    if bg_node:
+        bg_node.inputs[1].default_value = 1.4
+    for lname, loc, energy, sz in [
+        ("KeyLight", (dist * 1.1, -dist * 1.2, height_m * 2.2), 185.0, 1.3),
+        ("FillLight", (-dist * 1.2, -dist * 0.85, height_m * 1.5), 85.0, 1.4),
+        ("RimLight", (-dist * 0.4, dist * 1.25, height_m * 2.0), 135.0, 1.2),
+    ]:
+        lo = bpy.data.objects.get(lname)
+        if lo and lo.type == "LIGHT":
+            lo.location = loc
+            lo.data.energy = energy
+            lo.data.size = sz
+            aim_at(lo, (0.0, 0.0, height_m * 0.45))
+
+
 def build_generic_assembly(spec, registry):
     """Builds any unfamiliar subject from parts[] or inferred structured blockout (clearly marked)."""
     root = bpy.data.objects.new(spec["id"], None)
@@ -706,6 +765,8 @@ def handle_build_model(plan, out_dir):
             build_veena(spec, registry)
         elif k == "stool":
             build_stool(spec, registry)
+        elif k == "table":
+            build_table(spec, registry)
         elif k == "flying_library":
             build_flying_library(spec, registry)
         elif k in ("river_terrain", "boat", "house", "bridge"):
@@ -837,6 +898,7 @@ def handle_create_title(plan, out_dir):
 
     # Load DirectWrite-shaped SVG curve (exact Indic conjunct shaping!) with native font fallback
     shaped_ok = False
+    title_root_obj = None
     if svg_path and os.path.exists(svg_path) and hasattr(bpy.ops.import_curve, "svg"):
         before = set(bpy.context.scene.objects)
         bpy.ops.import_curve.svg(filepath=svg_path)
@@ -869,6 +931,7 @@ def handle_create_title(plan, out_dir):
             parent_empty.scale = (scale, scale, scale)
             parent_empty.rotation_euler = (math.pi / 2.0, 0.0, 0.0)
             parent_empty.location = (0.0, -0.05, 0.15)
+            title_root_obj = parent_empty
             shaped_ok = True
 
     if not shaped_ok:
@@ -888,6 +951,16 @@ def handle_create_title(plan, out_dir):
             except Exception:
                 pass
         assign_mat(tobj, title_mat)
+        title_root_obj = tobj
+
+    reveal_style = t.get("revealStyle", "")
+    location_keyframes = []
+    if reveal_style == "bottom_to_center" and title_root_obj is not None:
+        title_root_obj.location = (0.0, -0.05, -2.6)
+        title_root_obj.keyframe_insert(data_path="location", frame=1)
+        title_root_obj.location = (0.0, -0.05, 0.0)
+        title_root_obj.keyframe_insert(data_path="location", frame=total_frames)
+        location_keyframes = [1, total_frames]
 
     cam_dist = 10.6 if aspect == "9:16" else 10.6
     cam = setup_studio((0.0, -cam_dist, 0.25), (0.0, 0.0, 0.12), world_rgba=bg_col, key_energy=680.0, rim_color=rim_col, lens=50.0)
@@ -938,6 +1011,9 @@ def handle_create_title(plan, out_dir):
         "resolution": [w, h],
         "fps": fps,
         "frameRange": [1, total_frames],
+        "locationKeyframes": location_keyframes,
+        "revealStyle": reveal_style,
+        "movieExported": bool(mp4_path and os.path.exists(mp4_path) and os.path.getsize(mp4_path) > 0),
         "blendPath": blend_path,
         "previewPath": preview_path,
         "framesDir": os.path.join(out_dir, f"frames{blend_suffix}") if r.get("exportMp4") else None,
@@ -1373,7 +1449,7 @@ def main():
         print("NEXPILOT_EXECUTOR_RESULT " + json.dumps({"ok": False, "error": "Missing --plan argument"}), flush=True)
         return
     plan_path = args[args.index("--plan") + 1]
-    with open(plan_path, "r", encoding="utf-8") as f:
+    with open(plan_path, "r", encoding="utf-8-sig") as f:
         plan = json.load(f)
     out_dir = plan.get("outputDir") or os.path.dirname(os.path.abspath(plan_path))
     os.makedirs(out_dir, exist_ok=True)

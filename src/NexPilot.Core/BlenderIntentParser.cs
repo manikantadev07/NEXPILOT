@@ -96,7 +96,7 @@ public static class BlenderIntentParser
     public static double ExtractDurationSeconds(string text, double defaultSec = 0)
     {
         var raw = text ?? "";
-        var m = Regex.Match(raw, @"(\d+(?:\.\d+)?)\s*(?:seconds?|secs?|s|సెకన్లు|సెకన్ల|సెకండ్|सेकंड)\b", RegexOptions.IgnoreCase);
+        var m = Regex.Match(raw, @"(\d+(?:\.\d+)?)\s*(?:seconds?|secs?|సెకన్లు|సెకన్ల|సెకండ్|सेकंड|s(?![A-Za-z]))", RegexOptions.IgnoreCase);
         if (m.Success && double.TryParse(m.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var s) && s > 0)
             return s;
         var w = Regex.Match(raw, @"([^\s,.]+)\s*(?:సెకన్లు|సెకన్ల|సెకండ్|seconds?|secs?|सेकंड)", RegexOptions.IgnoreCase);
@@ -288,6 +288,12 @@ public static class BlenderIntentParser
 
             int tw = aspect == "9:16" ? 1080 : 1920;
             int th = aspect == "9:16" ? 1920 : 1080;
+            bool bottomToCenter = lower.Contains("కింద నుంచి మధ్య") || lower.Contains("bottom to center") ||
+                                  lower.Contains("from bottom") || lower.Contains("slide up");
+            int titleFrames = bottomToCenter
+                ? Math.Max(2, (int)Math.Round(dur * 24) + 1) // 2s @ 24fps => keyframes 1 and 49
+                : totalFrames;
+            bool exportMp4 = !bottomToCenter || lower.Contains("video") || lower.Contains("వీడియో") || lower.Contains("mp4") || lower.Contains("export");
             return new BlenderScenePlan
             {
                 JobId = jobId,
@@ -296,18 +302,18 @@ public static class BlenderIntentParser
                 BriefOriginal = raw,
                 Language = lang,
                 Operation = BlenderOperation.CreateTitle,
-                OutputType = BlenderOutputType.TitleVideo,
+                OutputType = exportMp4 ? BlenderOutputType.TitleVideo : BlenderOutputType.ModelBlend,
                 AllowLetters = true,
                 UseSameScene = useSameScene,
                 SourceBlendPath = useSameScene ? context?.ActiveBlendPath : null,
                 NegativeConstraints = negs,
-                Render = new BlenderRenderSettings(tw, th, 24, 1, totalFrames, ExportMp4: true, IncludeAudio: false),
+                Render = new BlenderRenderSettings(tw, th, 24, 1, titleFrames, ExportMp4: exportMp4, IncludeAudio: false),
                 Title = new BlenderTitleSpec(
                     ScreenText: screenText,
                     ScriptLanguage: DetectLanguage(screenText),
                     Motif: motif,
                     Mood: lower.Contains("మిస్టరీ") || lower.Contains("mystery") ? "mystery" : "cinematic",
-                    RevealStyle: rainMirror ? "mirror_rain_reveal" : (riverRefl ? "water_ripple_reveal" : "depth_reveal"),
+                    RevealStyle: bottomToCenter ? "bottom_to_center" : (rainMirror ? "mirror_rain_reveal" : (riverRefl ? "water_ripple_reveal" : "depth_reveal")),
                     DurationSec: dur,
                     Fps: 24,
                     AspectRatio: aspect,
@@ -460,6 +466,28 @@ public static class BlenderIntentParser
             return objs;
         }
 
+        // Parametric four-legged table ("1.2 మీటర్ల పొడవు, 70 సెంటీమీటర్ల వెడల్పు, 75 సెంటీమీటర్ల ఎత్తు ఉన్న నాలుగు కాళ్ల టేబుల్ తయారు చేయి.")
+        if (lower.Contains("టేబుల్") || Regex.IsMatch(lower, @"\btable\b"))
+        {
+            double lengthM = ExtractMetricLengthMeters(raw, ["పొడవు", "length", "लंबाई"], defaultMeters: 1.20);
+            double widthM = ExtractMetricLengthMeters(raw, ["వెడల్పు", "width", "चौड़ाई"], defaultMeters: 0.70);
+            double heightM = ExtractMetricLengthMeters(raw, ["ఎత్తు", "height", "ऊंचाई"], defaultMeters: 0.75);
+            int legs = ExtractCountBeforeKeyword(lower, ["కాళ్ల", "కాళ్ళ", "కాళ్లు", "leg", "legs", "पाय"], defaultCount: 4);
+            if (legs < 3 || legs > 6) legs = 4;
+            var col = ExtractColor(raw)?.Rgba ?? new RgbaColor(0.36, 0.16, 0.055);
+            objs.Add(new BlenderObjectSpec("table_main", "WoodenTable", "table", 1, new Vec3(0, 0, 0),
+                Aliases: ["table", "టేబుల్", "top", "legs", "కాళ్లు"],
+                PrimaryMaterial: new BlenderMaterialSpec("TableWood", col, Metallic: 0.0, Roughness: 0.40, CoatWeight: 0.16, TextureStyle: "wood"),
+                InferredDefaults: new Dictionary<string, string>
+                {
+                    ["length_m"] = lengthM.ToString("0.####", CultureInfo.InvariantCulture),
+                    ["width_m"] = widthM.ToString("0.####", CultureInfo.InvariantCulture),
+                    ["height_m"] = heightM.ToString("0.####", CultureInfo.InvariantCulture),
+                    ["leg_count"] = legs.ToString(CultureInfo.InvariantCulture)
+                }));
+            return objs;
+        }
+
         // Completely open-ended unfamiliar object fallback: structured generic assembly driven by the executor (or AI plan!)
         objs.Add(new BlenderObjectSpec("subject_01", MakeSafeSlug(raw, "CustomSubject"), "generic_assembly", 1, new Vec3(0, 0, 0),
             Aliases: [raw],
@@ -472,20 +500,29 @@ public static class BlenderIntentParser
     {
         foreach (var label in labels)
         {
-            var m = Regex.Match(text, $@"{Regex.Escape(label)}\s*[:=]?\s*(\d+(?:\.\d+)?)\s*(సెంటీమీటర్లు|సెంటీమీటర్ల|సెం\.?మీ\.?|cm|centimeters?|millimeters?|mm|meters?|m\b|మీటర్లు)?", RegexOptions.IgnoreCase);
+            // 1. Label-before-number: "ఎత్తు 45 సెంటీమీటర్లు" / "height 0.75 m"
+            var m = Regex.Match(text, $@"{Regex.Escape(label)}\s*[:=]?\s*(\d+(?:\.\d+)?)\s*(సెంటీమీటర్లు|సెంటీమీటర్ల|సెం\.?మీ\.?|cm|centimeters?|millimeters?|mm|మీటర్లు|మీటర్ల|మీటర్|meters?|m\b)?", RegexOptions.IgnoreCase);
             if (m.Success && double.TryParse(m.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var val) && val > 0)
-            {
-                var unit = (m.Groups[2].Value ?? "").ToLowerInvariant();
-                if (string.IsNullOrEmpty(unit) || unit.Contains("సెంటీ") || unit.Contains("సెం.") || unit.StartsWith("cm") || unit.Contains("centi"))
-                    return val / 100.0;
-                if (unit.StartsWith("mm") || unit.Contains("milli"))
-                    return val / 1000.0;
-                if (unit.Contains("మీటర్") || unit.Contains("meter") || unit == "m")
-                    return val;
-                return val / 100.0;
-            }
+                return ConvertMetricToMeters(val, m.Groups[2].Value);
+
+            // 2. Number-before-label: "1.2 మీటర్ల పొడవు" / "70 సెంటీమీటర్ల వెడల్పు" / "75 cm height"
+            var m2 = Regex.Match(text, $@"(\d+(?:\.\d+)?)\s*(సెంటీమీటర్లు|సెంటీమీటర్ల|సెం\.?మీ\.?|cm|centimeters?|millimeters?|mm|మీటర్లు|మీటర్ల|మీటర్|meters?|m\b)\s*(?:ఉన్న\s+)?{Regex.Escape(label)}", RegexOptions.IgnoreCase);
+            if (m2.Success && double.TryParse(m2.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var val2) && val2 > 0)
+                return ConvertMetricToMeters(val2, m2.Groups[2].Value);
         }
         return defaultMeters;
+    }
+
+    private static double ConvertMetricToMeters(double val, string rawUnit)
+    {
+        var unit = (rawUnit ?? "").ToLowerInvariant();
+        if (string.IsNullOrEmpty(unit) || unit.Contains("సెంటీ") || unit.Contains("సెం.") || unit.StartsWith("cm") || unit.Contains("centi"))
+            return val / 100.0;
+        if (unit.StartsWith("mm") || unit.Contains("milli"))
+            return val / 1000.0;
+        if (unit.Contains("మీటర్") || unit.Contains("meter") || unit == "m")
+            return val;
+        return val / 100.0;
     }
 
     private static int ExtractCountBeforeKeyword(string lower, string[] keywords, int defaultCount)
