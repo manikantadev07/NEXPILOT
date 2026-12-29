@@ -10,22 +10,57 @@ bl_info = {
 
 import json
 import os
+import time
 import bpy
 
 QUEUE_DIR = os.path.join(os.path.expanduser("~"), "Documents", "NexPilot", "BlenderQueue")
 INBOX_DIR = os.path.join(QUEUE_DIR, "inbox")
 OUTBOX_DIR = os.path.join(QUEUE_DIR, "outbox")
+HEARTBEAT_PATH = os.path.join(QUEUE_DIR, "heartbeat.json")
+
+
+def _focus_material_view():
+    try:
+        for win in bpy.context.window_manager.windows:
+            for area in win.screen.areas:
+                if area.type == "VIEW_3D":
+                    for sp in area.spaces:
+                        if sp.type == "VIEW_3D":
+                            sp.shading.type = "MATERIAL"
+                            sp.shading.use_scene_lights = True
+                            sp.shading.use_scene_world = True
+                            if bpy.context.scene.camera is not None:
+                                sp.region_3d.view_perspective = "CAMERA"
+                    reg = next((r for r in area.regions if r.type == "WINDOW"), None)
+                    if reg is not None:
+                        with bpy.context.temp_override(window=win, area=area, region=reg):
+                            try:
+                                bpy.ops.view3d.view_camera()
+                            except Exception:
+                                bpy.ops.view3d.view_all()
+    except Exception:
+        pass
+
+
+def _write_heartbeat():
+    try:
+        os.makedirs(QUEUE_DIR, exist_ok=True)
+        with open(HEARTBEAT_PATH, "w", encoding="utf-8") as hf:
+            json.dump({"ts": time.time(), "blender": bpy.app.version_string, "filepath": bpy.data.filepath}, hf)
+    except Exception:
+        pass
 
 
 def _process_next_job():
     try:
         os.makedirs(INBOX_DIR, exist_ok=True)
         os.makedirs(OUTBOX_DIR, exist_ok=True)
+        _write_heartbeat()
         files = sorted(f for f in os.listdir(INBOX_DIR) if f.endswith(".json"))
         if not files:
             return 0.5
         req_path = os.path.join(INBOX_DIR, files[0])
-        with open(req_path, "r", encoding="utf-8") as rf:
+        with open(req_path, "r", encoding="utf-8-sig") as rf:
             req = json.load(rf)
         job_id = str(req.get("jobId", "unknown"))
         op = str(req.get("operation", "")).lower()
@@ -37,6 +72,27 @@ def _process_next_job():
                 for o in bpy.context.scene.objects
             ]
             result = {"ok": True, "jobId": job_id, "blendPath": bpy.data.filepath, "objects": objs}
+        elif op == "loadblend":
+            bp = str(req.get("blendPath", "")).strip()
+            if not bp or not os.path.exists(bp):
+                result = {"ok": False, "jobId": job_id, "error": f"Blend file missing: {bp}"}
+            else:
+                # Undo-safe non-destructive append into a fresh NexPilot_Live collection!
+                bpy.ops.ed.undo_push(message=f"NexPilot load {job_id}")
+                live_col = bpy.data.collections.get("NexPilot_Live")
+                if live_col is None:
+                    live_col = bpy.data.collections.new("NexPilot_Live")
+                    bpy.context.scene.collection.children.link(live_col)
+                appended = []
+                with bpy.data.libraries.load(bp, link=False) as (data_from, data_to):
+                    data_to.objects = list(data_from.objects)
+                for ob in data_to.objects:
+                    if ob is not None:
+                        live_col.objects.link(ob)
+                        appended.append(ob.name)
+                bpy.context.view_layer.update()
+                _focus_material_view()
+                result = {"ok": True, "jobId": job_id, "appendedObjects": appended}
         elif op == "editpart":
             # Undo-safe live targeted edit on main thread (NEVER clears user scene!)
             bpy.ops.ed.undo_push(message=f"NexPilot {job_id}")

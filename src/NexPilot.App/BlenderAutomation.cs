@@ -66,7 +66,7 @@ public static class BlenderAutomation
         return candidates.FirstOrDefault();
     }
 
-    public static string? ExtractAndFinalizeBlenderScript(string? rawResponse, string blendPath, string glbPath, string? renderPreviewPath = null)
+    public static string? ExtractAndFinalizeBlenderScript(string? rawResponse, string blendPath, string glbPath, string? renderPreviewPath = null, bool configureLiveViewport = false)
     {
         if (string.IsNullOrWhiteSpace(rawResponse)) return null;
         var text = rawResponse.Trim();
@@ -106,6 +106,20 @@ public static class BlenderAutomation
             sb.AppendLine("bpy.context.scene.render.image_settings.file_format = 'PNG'");
             sb.AppendLine($"bpy.context.scene.render.filepath = r\"{EscapePythonRaw(renderPreviewPath)}\"");
             sb.AppendLine("bpy.ops.render.render(write_still=True)");
+        }
+        if (configureLiveViewport)
+        {
+            sb.AppendLine("try:");
+            sb.AppendLine("    for _w in bpy.context.window_manager.windows:");
+            sb.AppendLine("        for _a in _w.screen.areas:");
+            sb.AppendLine("            if _a.type == 'VIEW_3D':");
+            sb.AppendLine("                for _sp in _a.spaces:");
+            sb.AppendLine("                    if _sp.type == 'VIEW_3D':");
+            sb.AppendLine("                        _sp.shading.type = 'MATERIAL'");
+            sb.AppendLine("                        _sp.shading.use_scene_lights = True");
+            sb.AppendLine("                        if bpy.context.scene.camera is not None: _sp.region_3d.view_perspective = 'CAMERA'");
+            sb.AppendLine("except Exception:");
+            sb.AppendLine("    pass");
         }
         return sb.ToString();
     }

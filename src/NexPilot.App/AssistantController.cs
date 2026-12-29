@@ -1220,12 +1220,15 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             {
                 AppLogger.Info("BlenderJob", $"job={ev.JobId} state={ev.State} step={ev.Step} frame={ev.Frame}/{ev.TotalFrames} ({ev.Percent:0.#}%)");
             }, ct);
-            if (jobRes.Ok && !backgroundRender && !string.IsNullOrWhiteSpace(jobRes.BlendPath) && studioPlan.Operation is BlenderOperation.BuildModel or BlenderOperation.EditPart)
+            string liveSuffix = "";
+            if (jobRes.Ok && !backgroundRender && !string.IsNullOrWhiteSpace(jobRes.BlendPath))
             {
-                _apps.TryFocusExistingWindow("Blender");
+                var liveRes = BlenderStudioEngine.OpenInLiveBlender(jobRes.BlendPath, studioPlan.JobId);
+                if (liveRes.Ok) liveSuffix = $" ({liveRes.Message})";
+                else AppLogger.Warn("BlenderLive", liveRes.Message);
             }
             return new ActionResult(jobRes.Ok, jobRes.Ok ? AssistantState.Done : (jobRes.State == BlenderJobState.AwaitingInput ? AssistantState.WaitingConfirmation : AssistantState.Error),
-                jobRes.Message, jobRes.Ok ? null : "blender_studio_failed");
+                jobRes.Message + liveSuffix, jobRes.Ok ? null : "blender_studio_failed");
         }
 
         // 0a. Non-destructive edit of the latest .blend file (recolor, metallic, scale up, rim light)
@@ -1307,7 +1310,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             "Return ONLY JSON: {\"script\":\"...\",\"summary\":\"...\"}." +
             (string.IsNullOrWhiteSpace(tutContext) ? "" : "\n\n" + tutContext);
 
-        if (OfflinePolicy.AllowsNetwork(_settings))
+        if (OfflinePolicy.CanUseCloudNow(_settings))
         {
             var cs = await GetCentralSessionAsync();
             var byokBlender = GetDirectByokCandidates(needsVision: false);
@@ -1318,26 +1321,26 @@ public sealed class AssistantController : IActionExecutor, IDisposable
                 if (cs.Ready && !_central.IsInCooldown)
                 {
                     using var aiCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    aiCts.CancelAfter(TimeSpan.FromSeconds(10));
+                    aiCts.CancelAfter(TimeSpan.FromSeconds(22));
                     var aiRes = await _central.GenerateBlenderScriptAsync(cs.Url!, cs.AnonKey!, cs.AccessToken!, prompt, blendPath!, aiCts.Token);
                     if (aiRes.Ok)
-                        scriptToRun = BlenderAutomation.ExtractAndFinalizeBlenderScript(aiRes.Script, blendPath!, glbPath!, previewPath);
+                        scriptToRun = BlenderAutomation.ExtractAndFinalizeBlenderScript(aiRes.Script, blendPath!, glbPath!, previewPath, configureLiveViewport: !backgroundRender);
                 }
                 if (scriptToRun is null)
                 {
                     foreach (var cand in byokBlender)
                     {
                         using var aiCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                        aiCts.CancelAfter(TimeSpan.FromSeconds(5.5));
+                        aiCts.CancelAfter(TimeSpan.FromSeconds(22));
                         var aiRes = cand.Profile.Kind == AiProviderKind.Gemini
                             ? await _gemini.GenerateTextAsync(cand.ApiKey!, cand.Model,
                                 $"Create detailed Blender 3D scene: {prompt}\nSave .blend to: {blendPath}", blenderSysPrompt, aiCts.Token,
-                                responseMimeType: "application/json", maxOutputTokens: 1600)
+                                responseMimeType: "application/json", maxOutputTokens: 3200)
                             : await _multiAi.GenerateTextAsync(cand.Profile, cand.ApiKey, cand.BaseUrl, cand.Model,
-                                $"Create detailed Blender 3D scene: {prompt}\nSave .blend to: {blendPath}", blenderSysPrompt, aiCts.Token, maxTokens: 1600);
+                                $"Create detailed Blender 3D scene: {prompt}\nSave .blend to: {blendPath}", blenderSysPrompt, aiCts.Token, maxTokens: 3200);
                         if (aiRes.Ok)
                         {
-                            scriptToRun = BlenderAutomation.ExtractAndFinalizeBlenderScript(aiRes.Text, blendPath!, glbPath!, previewPath);
+                            scriptToRun = BlenderAutomation.ExtractAndFinalizeBlenderScript(aiRes.Text, blendPath!, glbPath!, previewPath, configureLiveViewport: !backgroundRender);
                             if (scriptToRun is not null)
                             {
                                 AppLogger.Info("Blender", $"Direct BYOK ({cand.Label}) script ok=true");
@@ -1350,10 +1353,10 @@ public sealed class AssistantController : IActionExecutor, IDisposable
                 if (scriptToRun is null && !string.IsNullOrWhiteSpace(gemAuth.ProxyUrl) && !string.IsNullOrWhiteSpace(gemAuth.ProxyToken))
                 {
                     using var aiCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    aiCts.CancelAfter(TimeSpan.FromSeconds(11));
+                    aiCts.CancelAfter(TimeSpan.FromSeconds(25));
                     var pxRes = await _gemini.GenerateBlenderScriptViaProxyAsync(gemAuth.ProxyUrl!, gemAuth.ProxyToken!, prompt, blendPath!, aiCts.Token);
                     if (pxRes.Ok)
-                        scriptToRun = BlenderAutomation.ExtractAndFinalizeBlenderScript(pxRes.Script, blendPath!, glbPath!, previewPath);
+                        scriptToRun = BlenderAutomation.ExtractAndFinalizeBlenderScript(pxRes.Script, blendPath!, glbPath!, previewPath, configureLiveViewport: !backgroundRender);
                 }
             }
             catch (Exception ex)
@@ -2057,12 +2060,39 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         if (UiAutomationHelper.IsPasswordElementFocused())
             return new ActionResult(false, AssistantState.Error, "Refused: password field is focused.");
 
+        // Never blindly fire keystrokes into thin air or Blender hotkeys and falsely claim "Typed text."!
+        if (title.Contains("Blender", StringComparison.OrdinalIgnoreCase) && !UiAutomationHelper.IsEditableElementFocused())
+            return new ActionResult(false, AssistantState.Error, "No text box is focused in Blender. Open a Blender text field or tell me to create a 3D title instead.", "blender_no_text_focus");
+
+        bool editableNow = UiAutomationHelper.IsEditableElementFocused();
+        bool isDirectEditor = title.Contains("Notepad", StringComparison.OrdinalIgnoreCase) ||
+                              title.Contains("Visual Studio Code", StringComparison.OrdinalIgnoreCase) ||
+                              title.Contains("Word", StringComparison.OrdinalIgnoreCase) ||
+                              title.Contains("Terminal", StringComparison.OrdinalIgnoreCase) ||
+                              title.Contains("PowerShell", StringComparison.OrdinalIgnoreCase) ||
+                              title.Contains("Command Prompt", StringComparison.OrdinalIgnoreCase);
+
+        if (string.IsNullOrWhiteSpace(title) || title.Equals("NexPilot", StringComparison.OrdinalIgnoreCase))
+            return new ActionResult(false, AssistantState.Error, "Click the app or text box where you want me to type, then tell me again.", "no_target_window");
+
+        if (!editableNow && !isDirectEditor)
+            return new ActionResult(false, AssistantState.Error, $"No editable text box is focused in '{title}'. Click the input box first so I can type visibly.", "no_editable_focus");
+
         var caretBounds = UiAutomationHelper.GetFocusedCaretOrElementBounds();
         if (caretBounds is not null) _cue.ShowPointerAt(caretBounds);
         try
         {
             await Win32Interop.TypeUnicodeByGraphemeAsync(text, _ => { }, ct, clearExisting, pressEnter);
-            return new ActionResult(true, AssistantState.Done, pressEnter ? "Typed and submitted." : "Typed text.");
+            await Task.Delay(60, ct);
+            var readback = pressEnter ? null : UiAutomationHelper.TryReadFocusedTextValue();
+            var snippet = text.Length > 24 ? text[..24] : text;
+            bool confirmed = readback is not null && readback.Contains(snippet, StringComparison.OrdinalIgnoreCase);
+            var shortTitle = title.Length > 36 ? title[..36] + "..." : title;
+            if (pressEnter)
+                return new ActionResult(true, AssistantState.Done, $"Typed and submitted in {shortTitle}.");
+            if (confirmed)
+                return new ActionResult(true, AssistantState.Done, $"Typed and verified visibly in {shortTitle}.");
+            return new ActionResult(true, AssistantState.Done, $"Sent text to {shortTitle} (readback unavailable for this editor — verify on screen).");
         }
         finally
         {

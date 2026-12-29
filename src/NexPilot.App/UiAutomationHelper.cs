@@ -55,6 +55,19 @@ public static class UiAutomationHelper
         }
     }
 
+    public static string? TryReadFocusedTextValue()
+    {
+        try
+        {
+            var el = AutomationElement.FocusedElement;
+            if (el is null || el.Current.IsPassword) return null;
+            if (el.TryGetCurrentPattern(ValuePattern.Pattern, out var vObj) && vObj is ValuePattern vp)
+                return vp.Current.Value;
+        }
+        catch { }
+        return null;
+    }
+
     /// <summary>
     /// Locates the real window title-bar caption button (Minimize, Maximize, Restore, Close)
     /// so the live Aurora Halo cursor can physically glide onto it and click realistically.

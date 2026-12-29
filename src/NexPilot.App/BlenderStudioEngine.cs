@@ -255,6 +255,100 @@ public static class BlenderStudioEngine
             $"Restored previous checkpoint ({Path.GetFileName(lastCkpt)}) to {Path.GetFileName(restoredPath)}.", projDir, restoredPath, restoredPath);
     }
 
+    /// <summary>
+    /// Returns true if the reviewed NexPilot Live Bridge add-on inside an open Blender UI
+    /// wrote a fresh heartbeat within the last 5 seconds.
+    /// </summary>
+    public static bool IsLiveAddonRunning()
+    {
+        try
+        {
+            var hb = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "NexPilot", "BlenderQueue", "heartbeat.json");
+            return File.Exists(hb) && (DateTime.UtcNow - File.GetLastWriteTimeUtc(hb)) < TimeSpan.FromSeconds(5);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Queues a verified .blend file into the active Blender Live Bridge add-on (undo-safe append),
+    /// or launches visible Blender UI framed in MATERIAL preview shading so the user ALWAYS sees
+    /// their real built model right on screen (never a silent black-box or empty grey cube!).
+    /// </summary>
+    public static (bool Ok, string Mode, string Message) OpenInLiveBlender(string blendPath, string? jobId = null)
+    {
+        if (string.IsNullOrWhiteSpace(blendPath) || !File.Exists(blendPath))
+            return (false, "missing", $"Blend file not found: {blendPath}");
+
+        try
+        {
+            // 1. If the user already has Blender open with NexPilot Live Bridge active, stream it live!
+            if (IsLiveAddonRunning())
+            {
+                var inbox = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "NexPilot", "BlenderQueue", "inbox");
+                Directory.CreateDirectory(inbox);
+                var jid = string.IsNullOrWhiteSpace(jobId) ? $"live-{DateTime.UtcNow:HHmmss}-{Guid.NewGuid():N}"[..16] : jobId;
+                var reqPath = Path.Combine(inbox, $"{DateTime.UtcNow.Ticks}_{jid}.json");
+                var payload = JsonSerializer.Serialize(new { jobId = jid, operation = "loadblend", blendPath });
+                File.WriteAllText(reqPath, payload, new UTF8Encoding(false));
+                return (true, "live_addon", $"Sent {Path.GetFileName(blendPath)} directly into your open Blender viewport.");
+            }
+
+            // 2. Otherwise launch visible Blender UI with the verified .blend framed in MATERIAL preview!
+            var blenderExe = BlenderAutomation.FindBlenderExecutable();
+            if (blenderExe is null)
+                return (false, "missing_blender", "Blender executable not found.");
+
+            var helperDir = Path.GetDirectoryName(blendPath) ?? Path.GetTempPath();
+            var focusPy = Path.Combine(helperDir, "nexpilot_focus_viewport.py");
+            const string FocusCode = """
+                import bpy
+                def _np_setup_live_view():
+                    try:
+                        bpy.context.scene.frame_set(1)
+                        for win in bpy.context.window_manager.windows:
+                            for area in win.screen.areas:
+                                if area.type == 'VIEW_3D':
+                                    for sp in area.spaces:
+                                        if sp.type == 'VIEW_3D':
+                                            sp.shading.type = 'MATERIAL'
+                                            sp.shading.use_scene_lights = True
+                                            sp.shading.use_scene_world = True
+                                            if bpy.context.scene.camera is not None:
+                                                sp.region_3d.view_perspective = 'CAMERA'
+                                    reg = next((r for r in area.regions if r.type == 'WINDOW'), None)
+                                    if reg is not None:
+                                        with bpy.context.temp_override(window=win, area=area, region=reg):
+                                            try:
+                                                bpy.ops.view3d.view_camera()
+                                            except Exception:
+                                                bpy.ops.view3d.view_all()
+                    except Exception:
+                        pass
+                    return None
+                bpy.app.timers.register(_np_setup_live_view, first_interval=0.25)
+                """;
+            File.WriteAllText(focusPy, FocusCode, new UTF8Encoding(false));
+
+            var psi = new ProcessStartInfo(blenderExe)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = false
+            };
+            psi.ArgumentList.Add(blendPath);
+            psi.ArgumentList.Add("--python");
+            psi.ArgumentList.Add(focusPy);
+            Process.Start(psi);
+            return (true, "opened_visible_blender", $"Opened {Path.GetFileName(blendPath)} live in Blender (Material Preview).");
+        }
+        catch (Exception ex)
+        {
+            return (false, "error", $"Could not open live Blender: {ex.Message}");
+        }
+    }
+
     public static async Task<(bool Ok, string Message)> MuxFramesToMp4Async(
         string framesDir, string outputMp4, int fps, string? audioPath, CancellationToken ct)
     {

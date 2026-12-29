@@ -44,6 +44,26 @@ public static class OfflinePolicy
     public static bool AllowsNetwork(NexPilotSettings? settings) =>
         !IsLocalOnly(settings);
 
+    /// <summary>
+    /// Fast (&lt;1ms) runtime network check for the unified online+offline build.
+    /// Automatically switches to local offline execution when Wi-Fi/data is disconnected
+    /// without requiring a separate EXE or manual toggle.
+    /// </summary>
+    public static bool HasActiveNetwork()
+    {
+        try
+        {
+            return System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable();
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static bool CanUseCloudNow(NexPilotSettings? settings) =>
+        AllowsNetwork(settings) && HasActiveNetwork();
+
     public static OfflineStopClassification ClassifyHighPriorityStop(string? utterance)
     {
         var raw = (utterance ?? "").Trim();
