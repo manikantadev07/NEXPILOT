@@ -370,6 +370,15 @@ public sealed record VideoJobPlan
     public bool IsResumeRequest { get; set; }
     public bool IsDeriveVertical { get; set; }
     public string? ExecutionMode { get; set; } = "cursor"; // cursor | assisted
+    public VideoColorGradePreset ColorGradePreset { get; set; } = VideoColorGradePreset.None;
+    public bool BeautySmooth { get; set; }
+    public VideoSpeedRampMode SpeedRampMode { get; set; } = VideoSpeedRampMode.Normal;
+    public string? TransitionType { get; set; } = "none"; // none | fade | dissolve | wipeleft | wiperight
+    public double TransitionDurationSec { get; set; } = 0.5;
+    public string? ChromaKeyHex { get; set; }
+    public string? TitlePresetId { get; set; }
+    public double? LoudnessTargetLufs { get; set; }
+    public bool UseMobileSafeZone { get; set; } = true;
     public string? ExportFolder { get; set; }
     public string ExportFormat { get; set; } = "mp4";
     public string? AspectRatio { get; set; }

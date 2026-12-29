@@ -147,7 +147,7 @@ public static class TutorialImportService
         try
         {
             using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(14) };
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) NexPilot/18.1");
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) NexPilot/18.2");
             var html = await http.GetStringAsync($"https://www.youtube.com/watch?v={videoId}", ct);
 
             var titleMatch = Regex.Match(html, @"<title>(.*?)</title>", RegexOptions.Singleline | RegexOptions.IgnoreCase);

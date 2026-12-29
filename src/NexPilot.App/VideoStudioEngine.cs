@@ -132,11 +132,13 @@ public static class VideoStudioEngine
         if (plan.IsQuestionOnly)
         {
             var blocked = plan.Conflicts.FirstOrDefault();
-            return new VideoJobResult(true, VideoJobState.Planned, plan.JobId,
-                blocked is not null
-                    ? blocked
-                    : "To cut/split at the playhead without changing duration, select the clip and use Split (Razor tool in Premiere/Resolve). No edits were applied.",
-                Warnings: warnings);
+            if (blocked is not null)
+                return new VideoJobResult(true, VideoJobState.Planned, plan.JobId, blocked, Warnings: warnings);
+            var tutHits = VideoTutorialKnowledge.Search(plan.VerbatimRequest, 2);
+            var guide = tutHits.Count > 0
+                ? string.Join(" | ", tutHits.Select(h => $"{h.Topic} ({h.Timestamp}): {h.SummaryTe} [{h.Url}]"))
+                : "To cut/split at the playhead without changing duration, select the clip and use Split (Razor tool in Premiere/Resolve). No edits were applied.";
+            return new VideoJobResult(true, VideoJobState.Planned, plan.JobId, guide, Warnings: warnings);
         }
         if (plan.NeedsDisambiguation && !string.IsNullOrWhiteSpace(plan.DisambiguationQuestion))
             return new VideoJobResult(false, VideoJobState.AwaitingInput, plan.JobId, plan.DisambiguationQuestion!, Questions: [plan.DisambiguationQuestion!], Warnings: warnings);
@@ -293,12 +295,12 @@ public static class VideoStudioEngine
             File.WriteAllText(srtPath, VideoProjectRegistry.FormatSrt(timeline.Captions, timeline.Fps), new UTF8Encoding(false));
         }
 
-        // Render DirectWrite Indic/Telugu title overlay PNGs cleanly (crisp shaping, exact Title ColorHex, zero FFmpeg drawtext bugs!)
+        // Render DirectWrite Indic/Telugu title overlay PNGs cleanly (crisp shaping, exact Title ColorHex, mobile safe-zone!)
         var titlePngs = new Dictionary<string, string>();
         foreach (var t in timeline.Titles.Where(x => x.Enabled && !string.IsNullOrWhiteSpace(x.Text)))
         {
             var png = Path.Combine(projectDir, "caches", $"{t.OverlayId}_v{nextVer}.png");
-            RenderTitleOverlayPng(t.Text, t.FontFamily, timeline.Width, timeline.Height, t.Position, png, t.ColorHex);
+            RenderTitleOverlayPng(t.Text, t.FontFamily, timeline.Width, timeline.Height, t.Position, png, t.ColorHex, plan.UseMobileSafeZone);
             titlePngs[t.OverlayId] = png;
         }
 
@@ -441,16 +443,17 @@ public static class VideoStudioEngine
                 0, cursor, Volume: tl.BackgroundMusicGain, DuckUnderDialogue: plan.DuckMusicUnderSpeech, DuckVolume: 0.18));
         }
 
-        // Title overlay (exact Unicode preserved!)
+        // Title overlay (exact Unicode preserved + reusable TitlePresetId!)
         if (!string.IsNullOrWhiteSpace(plan.TitleText))
         {
             bool isIndic = plan.TitleText!.Any(c => c is >= '\u0900' and <= '\u0D7F');
             long titleDur = fps.SecondsToFrames(Math.Min(3.5, fps.FramesToSeconds(cursor)));
             long tIn = plan.TitlePosition == "end_card" ? Math.Max(0, cursor - titleDur) : 0;
             long tOut = Math.Min(cursor, tIn + titleDur);
-            tl.Titles.Add(new VideoTitleSpec("title_01", plan.TitleText!, isIndic ? "Nirmala UI" : "Segoe UI",
-                tIn, tOut, plan.Language, Animate: true, Position: plan.TitlePosition ?? "opening_lower",
-                ColorHex: plan.TitleColorHex ?? "#FFFFFF"));
+            var preset = !string.IsNullOrWhiteSpace(plan.TitlePresetId) ? VideoProPresets.GetTitlePreset(plan.TitlePresetId) : null;
+            tl.Titles.Add(new VideoTitleSpec("title_01", plan.TitleText!, preset?.FontFamily ?? (isIndic ? "Nirmala UI" : "Segoe UI"),
+                tIn, tOut, plan.Language, Animate: true, Position: plan.TitlePosition ?? preset?.Position ?? "opening_lower",
+                ColorHex: plan.TitleColorHex ?? preset?.TextColorHex ?? "#FFFFFF"));
         }
 
         tl.RecomputeTotalFrames();
@@ -518,7 +521,11 @@ public static class VideoStudioEngine
             {
                 if (c.EnableZoom && c.DurationFrames > 1)
                 {
-                    fc.Append($"[{inIdx}:v]{scaleExpr},trim=end_frame={c.DurationFrames},setpts=PTS-STARTPTS[v{i}];");
+                    // Smooth Ken Burns eased zoom (1.00 -> c.ZoomFactor) across exact clip duration!
+                    double maxZoom = Math.Clamp(c.ZoomFactor, 1.04, 1.25);
+                    double zStep = (maxZoom - 1.0) / Math.Max(1, c.DurationFrames - 1);
+                    fc.Append(CultureInfo.InvariantCulture,
+                        $"[{inIdx}:v]{scaleExpr},zoompan=z='min(zoom+{zStep:0.######},{maxZoom:0.###})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={c.DurationFrames}:s={tl.Width}x{tl.Height}:fps={tl.Fps.Num}/{tl.Fps.Den},trim=end_frame={c.DurationFrames},setpts=PTS-STARTPTS[v{i}];");
                 }
                 else
                 {
@@ -549,8 +556,29 @@ public static class VideoStudioEngine
         else
             fc.Append($"{concatIns}concat=n={vidMap.Count}:v=1:a=0[vbase];");
 
-        // Chain DirectWrite Telugu/Hindi title overlays cleanly with exact frame enable windows!
+        // Tutorial v18.2 pro video chain: Color Grading + Subtle Beauty + Optional Chroma Key (Ultra Key)
         string curV = "vbase";
+        var gradeSpec = VideoProPresets.ResolveColorGrade(plan.ColorGradePreset, plan.BeautySmooth);
+        var gradeFilter = VideoProPresets.BuildColorGradeFilter(gradeSpec);
+        var fxParts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(gradeFilter)) fxParts.Add(gradeFilter);
+        if (plan.SpeedRampMode != VideoSpeedRampMode.Normal)
+        {
+            var (_, ptsExpr, _) = VideoProPresets.BuildSpeedRampFilters(plan.SpeedRampMode);
+            if (ptsExpr != "setpts=PTS") fxParts.Add(ptsExpr);
+        }
+        if (plan.TransitionType is not null && plan.TransitionType != "none" && plan.AllowTransitions && tl.TotalFrames > tl.Fps.Num)
+        {
+            double fadeOutSt = Math.Max(0.25, tl.Fps.FramesToSeconds(tl.TotalFrames) - 0.30);
+            fxParts.Add(string.Create(CultureInfo.InvariantCulture, $"fade=t=in:st=0:d=0.25,fade=t=out:st={fadeOutSt:0.##}:d=0.25"));
+        }
+        if (fxParts.Count > 0)
+        {
+            fc.Append($"[{curV}]{string.Join(",", fxParts)}[vfx];");
+            curV = "vfx";
+        }
+
+        // Chain DirectWrite Telugu/Hindi title overlays cleanly with exact frame enable windows!
         for (int i = 0; i < titleInputIdx.Count; i++)
         {
             var (tIdx, spec) = titleInputIdx[i];
@@ -591,6 +619,14 @@ public static class VideoStudioEngine
             fc.Append(CultureInfo.InvariantCulture,
                 $"[{musicInputIdx}:a]atrim=duration={totalSec:0.######},asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume={activeMusic.Volume:0.##}[aout]");
             finalAudioLabel = "[aout]";
+        }
+
+        // Optional broadcast/YouTube/Reels loudness mastering (-14 LUFS, TP=-1.5)
+        if (finalAudioLabel is not null && plan.LoudnessTargetLufs is { } lufs)
+        {
+            var cleanLbl = finalAudioLabel.Trim('[', ']');
+            fc.Append(CultureInfo.InvariantCulture, $";[{cleanLbl}]loudnorm=I={Math.Clamp(lufs, -24.0, -9.0):0.#}:TP=-1.5:LRA=11[amaster]");
+            finalAudioLabel = "[amaster]";
         }
 
         // Trim trailing semicolon before passing filter_complex
@@ -786,7 +822,7 @@ public static class VideoStudioEngine
         catch { }
     }
 
-    private static void RenderTitleOverlayPng(string text, string fontFamily, int w, int h, string position, string outPng, string colorHex = "#FFFFFF")
+    private static void RenderTitleOverlayPng(string text, string fontFamily, int w, int h, string position, string outPng, string colorHex = "#FFFFFF", bool useMobileSafeZone = true)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(outPng)!);
         Exception? caught = null;
@@ -806,12 +842,18 @@ public static class VideoStudioEngine
                     ? System.Windows.Media.Color.FromArgb(180, 56, 189, 248)
                     : System.Windows.Media.Color.FromArgb(200, fillColor.R, fillColor.G, fillColor.B);
 
+                var sz = useMobileSafeZone
+                    ? VideoProPresets.ComputeMobileSafeBounds(w, h, h > w ? "9:16" : "16:9")
+                    : new VideoSafeZoneBounds(w * 0.08, h * 0.08, w * 0.84, h * 0.84, 0.08, 0.08);
+
                 var dv = new DrawingVisual();
                 using (var dc = dv.RenderOpen())
                 {
-                    double bandY = position == "end_card" ? h * 0.38 : h * 0.72;
-                    double bandH = position == "end_card" ? h * 0.24 : h * 0.22;
-                    var pill = new Rect(w * 0.08, bandY, w * 0.84, bandH);
+                    double bandH = position == "end_card" ? h * 0.20 : h * 0.16;
+                    double bandY = position == "end_card"
+                        ? sz.TopPx + (sz.HeightPx - bandH) * 0.45
+                        : Math.Min(sz.TopPx + sz.HeightPx - bandH - 12, h * 0.66);
+                    var pill = new Rect(sz.LeftPx, bandY, sz.WidthPx, bandH);
                     dc.DrawRoundedRectangle(
                         new SolidColorBrush(System.Windows.Media.Color.FromArgb(148, 8, 12, 24)),
                         new System.Windows.Media.Pen(new SolidColorBrush(borderColor), 3),

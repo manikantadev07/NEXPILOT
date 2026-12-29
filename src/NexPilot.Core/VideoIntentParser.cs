@@ -148,12 +148,41 @@ public static class VideoIntentParser
             return plan;
         }
 
-        // 0f. Restrained Editorial Style Modifiers (NEVER add forced black bars / watermark / slowmo!)
-        if (lower.Contains("cinematic")) plan.EditorialStyle = "cinematic";
+        // 0f. Restrained Editorial Style Modifiers & Pro Tutorial Presets (NEVER add forced black bars / watermark!)
+        if (lower.Contains("cinematic warm") || lower.Contains("warm film")) { plan.EditorialStyle = "cinematic"; plan.ColorGradePreset = VideoColorGradePreset.CinematicWarm; }
+        else if (lower.Contains("cinematic")) { plan.EditorialStyle = "cinematic"; plan.ColorGradePreset = VideoColorGradePreset.CinematicWarm; }
+        else if (lower.Contains("teal orange") || lower.Contains("teal and orange")) { plan.ColorGradePreset = VideoColorGradePreset.TealOrangeMild; }
+        else if (lower.Contains("crisp youtube") || lower.Contains("youtube look")) { plan.ColorGradePreset = VideoColorGradePreset.CrispYouTube; }
+        else if (lower.Contains("beauty") || lower.Contains("బ్యూటీ") || lower.Contains("స్కిన్ స్మూత్")) { plan.ColorGradePreset = VideoColorGradePreset.CleanBeauty; plan.BeautySmooth = true; }
         else if (lower.Contains("fast") && !lower.Contains("faststart")) plan.EditorialStyle = "fast";
         else if (lower.Contains("emotional")) plan.EditorialStyle = "emotional";
-        else if (lower.Contains("professional")) plan.EditorialStyle = "professional";
+        else if (lower.Contains("professional")) { plan.EditorialStyle = "professional"; plan.ColorGradePreset = VideoColorGradePreset.Natural; plan.LoudnessTargetLufs = -14.0; }
         else if (lower.Contains("simple")) plan.EditorialStyle = "simple";
+
+        // Speed ramping / Slow-mo presets (CapCut VEgEXeS_9Ik)
+        if (lower.Contains("slow motion") || lower.Contains("slow mo") || lower.Contains("స్లో మోషన్")) plan.SpeedRampMode = VideoSpeedRampMode.SlowMo05x;
+        else if (lower.Contains("speed ramp") || lower.Contains("స్పీడ్ ర్యాంప్")) plan.SpeedRampMode = VideoSpeedRampMode.DramaticEase;
+        else if (lower.Contains("2x speed") || lower.Contains("double speed")) plan.SpeedRampMode = VideoSpeedRampMode.Fast2x;
+
+        // Green screen / Chroma key / Ultra Key (Kowshik Maridi 8jGjkIHhYdY + CapCut VEgEXeS_9Ik)
+        if (lower.Contains("green screen") || lower.Contains("ultra key") || lower.Contains("chroma key") || lower.Contains("గ్రీన్ స్క్రీన్"))
+            plan.ChromaKeyHex = "0x00B140";
+
+        // Smooth xfade transition (ONLY when requested — never forced!)
+        if (plan.AllowTransitions && (lower.Contains("crossfade") || lower.Contains("dissolve") || lower.Contains("xfade")))
+            plan.TransitionType = "fade";
+        else if (plan.AllowTransitions && lower.Contains("wipe"))
+            plan.TransitionType = "wipeleft";
+
+        // Title / Name Preset selection
+        if (lower.Contains("godavari gold")) plan.TitlePresetId = "godavari_gold";
+        else if (lower.Contains("lower third")) plan.TitlePresetId = "creator_lower";
+        else if (lower.Contains("shorts bold")) plan.TitlePresetId = "shorts_bold";
+        else if (lower.Contains("cinema minimal")) plan.TitlePresetId = "cinema_minimal";
+
+        // Loudness normalization target (-14 LUFS for YouTube / Reels)
+        if (lower.Contains("-14 lufs") || lower.Contains("loudness") || lower.Contains("youtube audio"))
+            plan.LoudnessTargetLufs = -14.0;
 
         // 0g. Derive 9:16 vertical version from approved cut ("ఇది బాగుంది, ఇదే 9:16లో కూడా ఇవ్వు")
         if ((lower.Contains("ఇదే 9:16") || lower.Contains("same in 9:16") || lower.Contains("also give 9:16")) && activeState is not null)
