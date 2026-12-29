@@ -104,17 +104,21 @@ public partial class App : System.Windows.Application
 
         // New V15 flow: Splash -> Sign In -> glowing Start ring -> click Start launches floating Orb + mini input/mic!
         _launchWindow = new LaunchWindow(_settings, _creds, autoAdvanceSplash: true);
+        _speech.AllowOnlineTtsFallback = !OfflinePolicy.IsLocalOnly(_settings);
         _launchWindow.StartRequested += () =>
         {
             _overlay.Show();
             _cue.SetPersistentMode(_settings.AlwaysShowVirtualCursor);
-            _speech.Speak("Hi, tell me what do you want.");
+            _speech.Speak(_settings.DefaultLanguage.StartsWith("te", StringComparison.OrdinalIgnoreCase)
+                ? "నమస్కారం! నేను మీకు ఏ విధంగా సహాయపడగలను?"
+                : "Hello! How can I help you?");
             if (_settings.ListenOnLaunch)
                 _ = _controller.ToggleVoiceAsync();
         };
         _launchWindow.SettingsUpdated += updated =>
         {
             _settings = updated;
+            _speech.AllowOnlineTtsFallback = !OfflinePolicy.IsLocalOnly(_settings);
             _settingsStore.Save(_settings);
             _overlay.SetReducedMotion(_settings.ReducedMotion);
             if (_overlay.IsVisible)

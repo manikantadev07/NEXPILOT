@@ -597,9 +597,23 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         }
 
         var gen = Dispatcher.BeginNewRequest();
+        _speech.AllowOnlineTtsFallback = !OfflinePolicy.IsLocalOnly(_settings);
 
-        // 0. Strict LocalOnly mode: ZERO cloud, HTTP, proxy, Ollama daemon, or browser search fallback!
-        if (OfflinePolicy.IsLocalOnly(_settings))
+        // Instant <5ms zero-network greeting in Telugu voice (NO slow cloud hop, NO silent screen-only reply!)
+        var normGreet = text.Trim().TrimEnd('!', '.', '?', ',', '।').ToLowerInvariant();
+        if (normGreet is "hi" or "hii" or "hiii" or "hello" or "hey" or "hi nexpilot" or "hello nexpilot" or "hey nexpilot"
+            or "హాయ్" or "హలో" or "నమస్కారం" or "నమస్తే" or "namaskaram" or "namaste"
+            or "good morning" or "good afternoon" or "good evening")
+        {
+            const string greetTe = "నమస్కారం! నేను మీకు ఏ విధంగా సహాయపడగలను?";
+            _overlay.ShowStreamingReply(greetTe, isFinal: true);
+            _overlay.SetState(AssistantState.Done, greetTe);
+            _speech.Speak(greetTe);
+            return;
+        }
+
+        // 0. Strict LocalOnly OR automatic no-internet fallback inside unified EXE!
+        if (!OfflinePolicy.CanUseCloudNow(_settings))
         {
             var onlineCheck = OfflinePolicy.CheckOnlineOnlyRequest(text);
             if (onlineCheck.RequiresInternet)
@@ -678,14 +692,15 @@ public sealed class AssistantController : IActionExecutor, IDisposable
                               text.Contains("మెయిల్", StringComparison.OrdinalIgnoreCase) ||
                               text.Contains("ఈమెయిల్", StringComparison.OrdinalIgnoreCase);
 
-        // 1c. Shared Supabase public Q&A cache (only when CentralManagedMode is on or no direct local API key!)
+        // 1c. Shared Supabase public Q&A cache (ONLY in CentralManagedMode without direct BYOK/Proxy so v17.6 speed stays <1s!)
         var sb = GetSupabaseAuth();
         var fastDirectActive = GetActiveTextAiAuth();
         var fastDirectGem = GetGeminiAuth();
-        bool hasDirectByokKey = !_settings.CentralManagedMode &&
+        bool hasFastPathKeyOrProxy = !_settings.CentralManagedMode &&
             ((fastDirectActive.Profile.Kind != AiProviderKind.Gemini && fastDirectActive.Ready) ||
-             !string.IsNullOrWhiteSpace(fastDirectGem.ApiKey));
-        if (sb.Ready && !isEmailRequest && !hasDirectByokKey && DateTimeOffset.UtcNow >= _supabaseCacheCooldownUntilUtc)
+             !string.IsNullOrWhiteSpace(fastDirectGem.ApiKey) ||
+             (!string.IsNullOrWhiteSpace(fastDirectGem.ProxyUrl) && !string.IsNullOrWhiteSpace(fastDirectGem.ProxyToken)));
+        if (sb.Ready && !isEmailRequest && !hasFastPathKeyOrProxy && DateTimeOffset.UtcNow >= _supabaseCacheCooldownUntilUtc)
         {
             var cached = await _supabase.LookupKnowledgeAsync(sb.Url!, sb.AnonKey!, text);
             if (cached is not null && !string.IsNullOrWhiteSpace(cached.Answer))
@@ -699,8 +714,10 @@ public sealed class AssistantController : IActionExecutor, IDisposable
                 _supabaseCacheCooldownUntilUtc = DateTimeOffset.UtcNow.AddSeconds(20);
         }
 
-        // 2. Centralized Online AI Brain via Supabase Edge Function `ai-brain` (zero user API keys!)
-        var cs = await GetCentralSessionAsync();
+        // 2. Centralized Online AI Brain via Supabase Edge Function `ai-brain` (skip redundant auth hop on fast direct/proxy path!)
+        var cs = hasFastPathKeyOrProxy
+            ? (Url: (string?)null, AnonKey: (string?)null, AccessToken: (string?)null, UserId: (string?)null, Ready: false)
+            : await GetCentralSessionAsync();
         if (cs.Ready)
         {
             _overlay.SetState(AssistantState.Thinking, "Thinking");
@@ -763,7 +780,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         var byokList = GetDirectByokCandidates(needsVision: false);
         var gemAuth = GetGeminiAuth();
 #if !NEXPILOT_LOCAL_ONLY
-        if (byokList.Count == 0 && !isEmailRequest && ResourceDownloadManager.FindOllamaExecutable() is not null)
+        if (byokList.Count == 0 && !gemAuth.HasAny && !isEmailRequest && ResourceDownloadManager.FindOllamaExecutable() is not null)
         {
             var localModels = await LocalOllamaClient.ListLocalModelsAsync();
             if (localModels.Count > 0)

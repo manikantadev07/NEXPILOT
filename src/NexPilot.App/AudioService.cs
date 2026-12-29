@@ -1,5 +1,9 @@
 using System.Diagnostics;
+using System.IO;
+using System.Net.Http;
+using System.Threading;
 using NAudio.Wave;
+using NexPilot.Core;
 
 namespace NexPilot.App;
 
@@ -306,6 +310,13 @@ public sealed class OfflineSpeechService : IDisposable
     private Process? _proc;
     private bool _disposed;
     private bool _loggedNoTeluguVoice;
+    private bool _spokenNoOfflineTeluguHint;
+#if !NEXPILOT_LOCAL_ONLY
+    private static readonly HttpClient TtsHttp = new() { Timeout = TimeSpan.FromSeconds(5) };
+    private CancellationTokenSource? _onlineTtsCts;
+    private WaveOutEvent? _onlineWaveOut;
+#endif
+    public bool AllowOnlineTtsFallback { get; set; } = true;
 
     public static bool HasTeluguScript(string? text)
     {
@@ -321,30 +332,144 @@ public sealed class OfflineSpeechService : IDisposable
     {
         if (_disposed || string.IsNullOrWhiteSpace(text)) return;
         var clean = text.Replace("\r", " ").Replace("\n", " ").Trim();
-        if (clean.Length > 320) clean = clean[..320];
+        if (clean.Length > 420) clean = clean[..420];
 
-        if (HasTeluguScript(clean) && !_loggedNoTeluguVoice)
+        bool hasTe = HasTeluguScript(clean);
+        if (hasTe && !_loggedNoTeluguVoice)
         {
             _loggedNoTeluguVoice = true;
-            NexPilot.Core.AppLogger.Info("TTS", "Speaking Telugu reply via Windows SAPI/OneCore (install Windows Telugu voice pack if silent offline).");
+            AppLogger.Info("TTS", "Telugu reply detected — using neural online Telugu TTS when connected, or local Windows Telugu voice when offline.");
         }
 
+#if !NEXPILOT_LOCAL_ONLY
+        if (hasTe && AllowOnlineTtsFallback && OfflinePolicy.HasActiveNetwork())
+        {
+            CancelOnlineTts();
+            StopSapiOnly();
+            var cts = new CancellationTokenSource();
+            lock (_lock)
+            {
+                if (_disposed) { cts.Dispose(); return; }
+                _onlineTtsCts = cts;
+            }
+            _ = Task.Run(() => PlayOnlineTeluguTtsAsync(clean, cts.Token), cts.Token);
+            return;
+        }
+#endif
+
+        if (hasTe)
+        {
+            if (!_spokenNoOfflineTeluguHint)
+            {
+                _spokenNoOfflineTeluguHint = true;
+                SpeakViaSapiLocked("Telugu voice pack is not installed for offline audio.");
+            }
+            return;
+        }
+
+        SpeakViaSapiLocked(clean);
+    }
+
+    private void SpeakViaSapiLocked(string line)
+    {
         lock (_lock)
         {
             if (_disposed) return;
             try
             {
                 EnsureWorkerLocked();
-                _proc?.StandardInput.WriteLine(clean);
+                _proc?.StandardInput.WriteLine(line);
                 _proc?.StandardInput.Flush();
             }
             catch (Exception ex)
             {
-                NexPilot.Core.AppLogger.Warn("TTS", $"Offline TTS write failed: {ex.Message}");
+                AppLogger.Warn("TTS", $"Offline TTS write failed: {ex.Message}");
                 ResetWorkerLocked();
             }
         }
     }
+
+#if !NEXPILOT_LOCAL_ONLY
+    private async Task PlayOnlineTeluguTtsAsync(string text, CancellationToken ct)
+    {
+        var chunks = SplitTtsChunks(text, 180);
+        try
+        {
+            foreach (var chunk in chunks)
+            {
+                ct.ThrowIfCancellationRequested();
+                var url = $"https://translate.googleapis.com/translate_tts?ie=UTF-8&tl=te&client=tw-ob&q={Uri.EscapeDataString(chunk)}";
+                using var req = new HttpRequestMessage(HttpMethod.Get, url);
+                req.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) NexPilot/18.1");
+                using var resp = await TtsHttp.SendAsync(req, ct);
+                if (!resp.IsSuccessStatusCode)
+                {
+                    AppLogger.Warn("TTS", $"Online Telugu TTS returned HTTP {(int)resp.StatusCode}");
+                    return;
+                }
+                var bytes = await resp.Content.ReadAsByteArrayAsync(ct);
+                if (bytes.Length < 100) return;
+
+                using var ms = new MemoryStream(bytes);
+                using var reader = new Mp3FileReader(ms);
+                using var waveOut = new WaveOutEvent();
+                lock (_lock)
+                {
+                    if (_disposed || ct.IsCancellationRequested) return;
+                    _onlineWaveOut = waveOut;
+                }
+                var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                waveOut.PlaybackStopped += (_, _) => tcs.TrySetResult(true);
+                waveOut.Init(reader);
+                waveOut.Play();
+                using (ct.Register(() => { try { waveOut.Stop(); } catch { } tcs.TrySetResult(false); }))
+                {
+                    await tcs.Task;
+                }
+                lock (_lock)
+                {
+                    if (ReferenceEquals(_onlineWaveOut, waveOut)) _onlineWaveOut = null;
+                }
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            AppLogger.Warn("TTS", $"Online Telugu TTS failed: {ex.Message}");
+        }
+    }
+
+    private static List<string> SplitTtsChunks(string text, int maxLen)
+    {
+        var list = new List<string>();
+        var rem = text.Trim();
+        while (rem.Length > maxLen)
+        {
+            int cut = rem.LastIndexOfAny(['.', '!', '?', ',', '।', ' '], maxLen);
+            if (cut < 40) cut = maxLen;
+            list.Add(rem[..cut].Trim());
+            rem = rem[cut..].Trim();
+        }
+        if (rem.Length > 0) list.Add(rem);
+        return list;
+    }
+
+    private void CancelOnlineTts()
+    {
+        CancellationTokenSource? oldCts;
+        WaveOutEvent? oldWave;
+        lock (_lock)
+        {
+            oldCts = _onlineTtsCts;
+            _onlineTtsCts = null;
+            oldWave = _onlineWaveOut;
+            _onlineWaveOut = null;
+        }
+        try { oldCts?.Cancel(); } catch { }
+        try { oldWave?.Stop(); } catch { }
+        try { oldCts?.Dispose(); } catch { }
+    }
+#endif
 
     public void WarmUpAsync()
     {
@@ -359,6 +484,14 @@ public sealed class OfflineSpeechService : IDisposable
     }
 
     public void Stop()
+    {
+#if !NEXPILOT_LOCAL_ONLY
+        CancelOnlineTts();
+#endif
+        StopSapiOnly();
+    }
+
+    private void StopSapiOnly()
     {
         lock (_lock)
         {
@@ -397,7 +530,6 @@ public sealed class OfflineSpeechService : IDisposable
             "$s.SpeakAsyncCancelAll(); " +
             "if ($line -match '[\\u0C00-\\u0C7F]') { " +
             "if ($teVoice) { try { $s.SelectVoice($teVoice.VoiceInfo.Name); [void]$s.SpeakAsync($line) } catch {} } " +
-            "else { if ($enVoice) { try { $s.SelectVoice($enVoice.VoiceInfo.Name) } catch {} }; try { [void]$s.SpeakAsync('Done. Please see the reply on screen.') } catch {} } " +
             "} else { " +
             "if ($enVoice) { try { $s.SelectVoice($enVoice.VoiceInfo.Name) } catch {} }; try { [void]$s.SpeakAsync($line) } catch {} " +
             "} } }";
@@ -426,6 +558,9 @@ public sealed class OfflineSpeechService : IDisposable
     public void Dispose()
     {
         _disposed = true;
+#if !NEXPILOT_LOCAL_ONLY
+        CancelOnlineTts();
+#endif
         lock (_lock) ResetWorkerLocked();
     }
 }
