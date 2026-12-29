@@ -4,15 +4,12 @@ namespace NexPilot.Core;
 
 /// <summary>
 /// Lightweight, privacy-safe rolling diagnostic log written to %APPDATA%\NexPilot\nexpilot.log.
-/// Automatically redacts bearer tokens, Google API keys, Groq keys, and OpenAI keys.
+/// Automatically redacts bearer tokens, API keys, JWTs, passwords/OTPs, cards, and phone numbers.
 /// </summary>
 public static class AppLogger
 {
     private const long MaxLogBytes = 256_000;
     private static readonly object Gate = new();
-    private static readonly Regex SecretPattern = new(
-        @"(AIza[0-9A-Za-z_\-]{20,}|gsk_[0-9A-Za-z_\-]{20,}|sk-[0-9A-Za-z_\-]{20,}|Bearer\s+[0-9A-Za-z._\-]{15,})",
-        RegexOptions.Compiled);
 
     public static string LogPath
     {
@@ -24,7 +21,7 @@ public static class AppLogger
     }
 
     public static string Redact(string? message) =>
-        string.IsNullOrEmpty(message) ? "" : SecretPattern.Replace(message, "[REDACTED]");
+        string.IsNullOrEmpty(message) ? "" : PrivacyRedactor.RedactSensitiveText(message);
 
     public static void Info(string area, string message) => Write("INFO", area, message);
     public static void Warn(string area, string message) => Write("WARN", area, message);

@@ -1,8 +1,9 @@
-// NexPilot V16.5 — Real-time SSE Token Streaming Proxy Endpoint
-// Emits `data: {"delta":"..."}\n\n` chunks immediately as Groq/Gemini/OpenAI-compatible providers stream.
-// Zero user API keys required; silent failover before first token only. Never exposes provider/key info.
+// NexPilot v18.3 — Real-time Hedged SSE Token Streaming Proxy Endpoint
+// Checks in-isolate micro-cache first (<5ms), hedges top-2 free providers in parallel (cancelling loser
+// immediately once winner returns headers), and emits `data: {"delta":"..."}\n\n` chunks in real time.
+// Zero user API keys required; never exposes provider/key info or logs secrets.
 
-import { callSingleProvider, markProviderCooldown, parseRetryAfterMs, selectRoutes, shouldRetryWithoutThinking } from "./_lib/providers.js";
+import { callSingleProvider, getCachedText, markProviderCooldown, parseRetryAfterMs, selectRoutes, setCachedText, shouldRetryWithoutThinking } from "./_lib/providers.js";
 import { redactSensitiveInput, verifyProxyRequest } from "./_lib/security.js";
 
 const SYSTEM_PROMPT = "Reply in 1-2 short natural spoken sentences in the user's single language (Telugu, English, Hindi, Tamil, Kannada, Malayalam, etc.). No filler.";
@@ -117,6 +118,31 @@ export async function POST(request) {
   }
 
   const safePrompt = redactSensitiveInput(prompt);
+  const canCache = !safePrompt.includes("[REDACTED_");
+  const cacheKey = canCache ? safePrompt.trim().toLowerCase() : "";
+  const cachedHit = cacheKey ? getCachedText(cacheKey) : "";
+  const encoder = new TextEncoder();
+
+  if (cachedHit) {
+    const cachedStream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify({ delta: cachedHit })}\n\n`));
+        controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+        controller.close();
+      }
+    });
+    return new Response(cachedStream, {
+      status: 200,
+      headers: {
+        "content-type": "text/event-stream; charset=utf-8",
+        "cache-control": "no-cache, no-transform",
+        connection: "keep-alive",
+        "x-accel-buffering": "no",
+        "x-nexpilot-cache": "HIT"
+      }
+    });
+  }
+
   const routes = selectRoutes({ fastMode: true });
   if (routes.length === 0) {
     return new Response(JSON.stringify({ ok: false, error: "Cloud AI is temporarily busy." }), {
@@ -125,13 +151,87 @@ export async function POST(request) {
     });
   }
 
-  const encoder = new TextEncoder();
+  async function pumpUpstreamStream(openedResp, sendEvent, fullBuf) {
+    const reader = openedResp.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let emitted = false;
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() ?? "";
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line.startsWith("data:")) continue;
+        const payload = line.slice(5).trim();
+        if (!payload || payload === "[DONE]") continue;
+        const delta = extractDeltaFromJsonLine(payload);
+        if (delta) {
+          emitted = true;
+          fullBuf.push(delta);
+          sendEvent(JSON.stringify({ delta }));
+        }
+      }
+    }
+    return emitted;
+  }
+
   const stream = new ReadableStream({
     async start(controller) {
       const sendEvent = (payload) => controller.enqueue(encoder.encode(`data: ${payload}\n\n`));
       let emittedAny = false;
+      const fullBuf = [];
+      const candidates = routes.slice(0, Math.min(routes.length, MAX_STREAM_ATTEMPTS));
+      const streamableHead = candidates.slice(0, 2).filter((p) => p.kind === "openai_compat" || p.kind === "gemini");
 
-      for (const provider of routes.slice(0, Math.min(routes.length, MAX_STREAM_ATTEMPTS))) {
+      // Hedged parallel header race across top-2 streaming providers (eliminates 2.6s sequential stall!)
+      let startIndex = 0;
+      if (streamableHead.length >= 2) {
+        startIndex = 2;
+        const controllers = streamableHead.map(() => new AbortController());
+        const timers = controllers.map((ac) => setTimeout(() => ac.abort(), FIRST_BYTE_TIMEOUT_MS));
+        let winnerIdx = -1;
+        try {
+          const winner = await Promise.any(
+            streamableHead.map(async (provider, idx) => {
+              try {
+                const opened = await openUpstreamStream(provider, safePrompt, 280, controllers[idx].signal);
+                clearTimeout(timers[idx]);
+                if (!opened.ok) {
+                  markProviderCooldown(provider.id, opened.retryMs);
+                  console.warn(`nexpilot-proxy: stream hedge-miss provider=${provider.id} status=${opened.status} cooldownMs=${opened.retryMs}`);
+                  throw new Error(`miss:${provider.id}`);
+                }
+                return { idx, provider, resp: opened.resp };
+              } catch (err) {
+                clearTimeout(timers[idx]);
+                if (!controllers[idx].signal.aborted) markProviderCooldown(provider.id, 15_000);
+                throw err;
+              }
+            })
+          );
+          winnerIdx = winner.idx;
+          controllers.forEach((ac, i) => { if (i !== winnerIdx) { clearTimeout(timers[i]); ac.abort(); } });
+          emittedAny = await pumpUpstreamStream(winner.resp, sendEvent, fullBuf);
+          if (emittedAny) {
+            if (cacheKey) setCachedText(cacheKey, fullBuf.join(""));
+            sendEvent("[DONE]");
+            controller.close();
+            return;
+          }
+        } catch {
+          controllers.forEach((ac, i) => { clearTimeout(timers[i]); ac.abort(); });
+          if (emittedAny) {
+            sendEvent("[DONE]");
+            controller.close();
+            return;
+          }
+        }
+      }
+
+      for (const provider of candidates.slice(startIndex)) {
         if (provider.kind !== "openai_compat" && provider.kind !== "gemini") {
           try {
             const res = await callSingleProvider(provider, {
@@ -142,14 +242,13 @@ export async function POST(request) {
               timeoutMs: FIRST_BYTE_TIMEOUT_MS
             });
             if (res.ok && res.text) {
+              if (cacheKey) setCachedText(cacheKey, res.text);
               sendEvent(JSON.stringify({ delta: res.text }));
               sendEvent("[DONE]");
               controller.close();
               return;
             }
-            if (res.retryMs > 0) {
-              markProviderCooldown(provider.id, res.retryMs);
-            }
+            if (res.retryMs > 0) markProviderCooldown(provider.id, res.retryMs);
             console.warn(`nexpilot-proxy: stream failover provider=${provider.id} status=${res.status} cooldownMs=${res.retryMs}`);
           } catch {
             markProviderCooldown(provider.id, 15_000);
@@ -161,39 +260,16 @@ export async function POST(request) {
         const timer = setTimeout(() => ac.abort(), FIRST_BYTE_TIMEOUT_MS);
         try {
           const opened = await openUpstreamStream(provider, safePrompt, 280, ac.signal);
+          clearTimeout(timer);
           if (!opened.ok) {
-            clearTimeout(timer);
             markProviderCooldown(provider.id, opened.retryMs);
             console.warn(`nexpilot-proxy: stream failover provider=${provider.id} status=${opened.status} cooldownMs=${opened.retryMs}`);
             continue;
           }
 
-          clearTimeout(timer);
-          const reader = opened.resp.body.getReader();
-          const decoder = new TextDecoder();
-          let buffer = "";
-
-          while (true) {
-            const { value, done } = await reader.read();
-            if (done) break;
-            buffer += decoder.decode(value, { stream: true });
-            const lines = buffer.split(/\r?\n/);
-            buffer = lines.pop() ?? "";
-
-            for (const rawLine of lines) {
-              const line = rawLine.trim();
-              if (!line.startsWith("data:")) continue;
-              const payload = line.slice(5).trim();
-              if (!payload || payload === "[DONE]") continue;
-              const delta = extractDeltaFromJsonLine(payload);
-              if (delta) {
-                emittedAny = true;
-                sendEvent(JSON.stringify({ delta }));
-              }
-            }
-          }
-
+          emittedAny = await pumpUpstreamStream(opened.resp, sendEvent, fullBuf);
           if (emittedAny) {
+            if (cacheKey) setCachedText(cacheKey, fullBuf.join(""));
             sendEvent("[DONE]");
             controller.close();
             return;

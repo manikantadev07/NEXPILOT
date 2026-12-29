@@ -256,7 +256,7 @@ public sealed class ResourceDownloadManager : IDisposable
             var manifestPath = Path.Combine(modelsRoot, "nex_tier_manifest.json");
             var manifestObj = new
             {
-                appVersion = "18.2.0",
+                appVersion = "18.3.0",
                 tier = plan.TierId.ToString(),
                 tierLabel = plan.TierLabel,
                 ollamaModel = plan.OllamaModelTag,
@@ -446,8 +446,8 @@ public sealed class ResourceDownloadManager : IDisposable
 /// </summary>
 public static class LocalOllamaClient
 {
-    private static readonly HttpClient ProbeHttp = new() { Timeout = TimeSpan.FromMilliseconds(450) };
-    private static readonly HttpClient ChatHttp = new() { Timeout = TimeSpan.FromSeconds(18) };
+    private static readonly HttpClient ProbeHttp = GeminiClient.CreatePooledHttpClient(TimeSpan.FromMilliseconds(450));
+    private static readonly HttpClient ChatHttp = GeminiClient.CreatePooledHttpClient(TimeSpan.FromSeconds(18));
     private static readonly object CacheLock = new();
     private static List<string> _cachedModels = [];
     private static DateTimeOffset _cacheExpiresUtc = DateTimeOffset.MinValue;

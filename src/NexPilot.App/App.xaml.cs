@@ -87,9 +87,15 @@ public partial class App : System.Windows.Application
         _overlay.SetReducedMotion(_settings.ReducedMotion);
         _cue = new CueWindow();
         _controller = new AssistantController(_settings, _creds, _audio, _speech, _overlay, _cue);
+        _controller.SettingsChanged += updated =>
+        {
+            _settings = updated;
+            _settingsStore.Save(_settings);
+        };
 
         _overlay.CommandSubmitted += async cmd => await _controller.HandleTextCommandAsync(cmd);
         _overlay.MicClicked += async () => await _controller.ToggleVoiceAsync();
+        _overlay.PauseResumeClicked += () => _controller.TogglePauseResume();
         _overlay.StopClicked += () => _controller.StopAll("Stopped");
         _overlay.SettingsRequested += () => OpenSettings(false);
         _overlay.QuitRequested += Shutdown;

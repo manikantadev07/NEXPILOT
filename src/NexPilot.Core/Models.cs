@@ -168,6 +168,7 @@ public sealed class NexPilotSettings
     public int IdleMicTimeoutSeconds { get; set; } = 45;
     public int ConfirmationTimeoutSeconds { get; set; } = 60;
     public bool PrivacyConsentAccepted { get; set; }
+    public bool ScreenControlPermissionGranted { get; set; }
     public string? GmailOAuthClientId { get; set; }
     public string? GmailOAuthClientSecretKeyName { get; set; }
     public string? ProxyUrl { get; set; }

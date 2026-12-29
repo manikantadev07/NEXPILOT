@@ -46,6 +46,8 @@ public sealed class AssistantController : IActionExecutor, IDisposable
     private DateTimeOffset _lastStreamedFrameUtc = DateTimeOffset.MinValue;
 
     public ActionDispatcher Dispatcher { get; }
+    public ComputerUseControlState ControlState { get; } = new();
+    public event Action<NexPilotSettings>? SettingsChanged;
 
     public AssistantController(
         NexPilotSettings settings,
@@ -63,6 +65,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         _cue = cue;
         _gmailApi = new GmailApiClient(creds);
         Dispatcher = new ActionDispatcher(this, settings.ConfirmationTimeoutSeconds);
+        ControlState.PhaseChanged += (phase, detail) => _overlay.SetControlPhase(phase, detail);
         _apps.WarmUpAsync();
         if (OfflinePolicy.AllowsNetwork(_settings))
             _ = RefreshSupabaseWorkflowsAsync();
@@ -140,12 +143,29 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         return OfflinePolicy.AllowsNetwork(_settings) ? _gemini.WarmUpProxyAsync(_settings.ProxyUrl) : Task.CompletedTask;
     }
 
+    public void TogglePauseResume()
+    {
+        if (ControlState.IsPaused)
+        {
+            ControlState.Resume("Resuming task");
+            _overlay.SetState(AssistantState.Thinking, "Resuming...");
+            _speech.Speak("Resuming.");
+        }
+        else if (ControlState.IsRunning)
+        {
+            ControlState.Pause("Paused by user");
+            _overlay.SetState(AssistantState.Interrupted, "Paused — click Resume or press Stop.");
+            _speech.Speak("Paused.");
+        }
+    }
+
     public void StopAll(string reason = "Stopped")
     {
         _userStopped = true;
         _alwaysListening = false;
         _offlineModeActive = false;
         _reconnectAttempts = 0;
+        ControlState.EmergencyStop(reason);
         _offlineVoiceBuf.Reset();
         _offlineSpeech.StopActive();
         _offlinePlanner.StopActive();
@@ -157,6 +177,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         _cue.HideAndDisablePersistent();
         _ = _live.DisposeAsync();
         Dispatcher.StopAll(reason);
+        ControlState.EndRun();
     }
 
     private void StartLiveScreenStream()
@@ -602,11 +623,27 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             return;
         }
 
+        var normGreet = text.Trim().TrimEnd('!', '.', '?', ',', '।').ToLowerInvariant();
+        if (normGreet is "pause" or "ఆగు")
+        {
+            if (ControlState.IsRunning)
+            {
+                TogglePauseResume();
+                return;
+            }
+        }
+        if (normGreet is "resume" or "continue" or "కొనసాగించు")
+        {
+            if (ControlState.IsPaused)
+            {
+                TogglePauseResume();
+                return;
+            }
+        }
         var gen = Dispatcher.BeginNewRequest();
         _speech.AllowOnlineTtsFallback = !OfflinePolicy.IsLocalOnly(_settings);
 
         // Instant <5ms zero-network greeting in Telugu voice (NO slow cloud hop, NO silent screen-only reply!)
-        var normGreet = text.Trim().TrimEnd('!', '.', '?', ',', '।').ToLowerInvariant();
         if (normGreet is "hi" or "hii" or "hiii" or "hello" or "hey" or "hi nexpilot" or "hello nexpilot" or "hey nexpilot"
             or "హాయ్" or "హలో" or "నమస్కారం" or "నమస్తే" or "namaskaram" or "namaste"
             or "good morning" or "good afternoon" or "good evening")
@@ -1154,6 +1191,26 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         if (!_settings.EnableAutonomousGoals)
             return new ActionResult(false, AssistantState.Error, "Autonomous multi-step goals are disabled in Settings.");
 
+        if (!_settings.ScreenControlPermissionGranted)
+        {
+            bool granted = false;
+            System.Windows.Application.Current?.Dispatcher.Invoke(() =>
+            {
+                var answer = System.Windows.MessageBox.Show(
+                    "NexPilot requests permission to observe your active screen (screenshots + UI Automation) and control mouse/keyboard to complete this task.\n\n" +
+                    "Passwords, banking/payment pages, and CAPTCHAs are blocked automatically, and you can Pause or Emergency Stop (Ctrl+Alt+F12) anytime.\n\nAllow screen & input control?",
+                    "NexPilot Screen & Input Permission",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Question,
+                    MessageBoxResult.No);
+                granted = answer == MessageBoxResult.Yes;
+            });
+            if (!granted)
+                return new ActionResult(false, AssistantState.Interrupted, "Screen and input permission declined. Task cancelled.", "permission_denied");
+            _settings.ScreenControlPermissionGranted = true;
+            SettingsChanged?.Invoke(_settings);
+        }
+
         if (!OfflinePolicy.AllowsNetwork(_settings))
             return new ActionResult(false, AssistantState.Error, "Multi-step cloud agent goals are disabled in Offline Local-Only mode.", "offline_blocked");
 
@@ -1175,7 +1232,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             return await _gemini.GenerateTextViaProxyAsync(gemAuth.ProxyUrl!, gemAuth.ProxyToken!, $"{sys}\n\n{prompt}", token);
         }
 
-        var agent = new AgentLoopService(Dispatcher, AskPlanner, (st, msg) => _overlay.SetState(st, msg), _settings.MaxAgentSteps);
+        var agent = new AgentLoopService(Dispatcher, AskPlanner, (st, msg) => _overlay.SetState(st, msg), _settings.MaxAgentSteps, ControlState);
         var run = await agent.RunGoalAsync(goal, Dispatcher.CurrentGeneration, ct);
 
         // Optional private task history sync to Supabase (ONLY when user signed in + opted in)

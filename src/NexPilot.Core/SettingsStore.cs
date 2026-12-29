@@ -83,6 +83,7 @@ public sealed class SettingsStore
             target.IdleMicTimeoutSeconds = loaded.IdleMicTimeoutSeconds;
             target.ConfirmationTimeoutSeconds = loaded.ConfirmationTimeoutSeconds;
             target.PrivacyConsentAccepted = loaded.PrivacyConsentAccepted;
+            target.ScreenControlPermissionGranted = loaded.ScreenControlPermissionGranted;
             target.GmailOAuthClientId = loaded.GmailOAuthClientId;
             if (loaded.ProxyUrl is not null) target.ProxyUrl = loaded.ProxyUrl.Trim();
             if (!string.IsNullOrWhiteSpace(loaded.FirebaseProjectId)) target.FirebaseProjectId = loaded.FirebaseProjectId.Trim();

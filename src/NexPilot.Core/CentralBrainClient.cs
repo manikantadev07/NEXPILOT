@@ -25,7 +25,7 @@ public sealed record CentralQuotaSnapshot(
 /// </summary>
 public sealed class CentralBrainClient : IDisposable
 {
-    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(18) };
+    private readonly HttpClient _http = GeminiClient.CreatePooledHttpClient(TimeSpan.FromSeconds(18));
     private DateTimeOffset _cooldownUntilUtc = DateTimeOffset.MinValue;
 
     public bool IsInCooldown => DateTimeOffset.UtcNow < _cooldownUntilUtc;

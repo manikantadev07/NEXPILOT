@@ -21,10 +21,12 @@ public partial class OverlayWindow : Window
     private IntPtr _previousForegroundWindow;
     private EmailReviewDraft? _currentDraft;
     private AssistantState _state = AssistantState.Ready;
+    private ComputerUsePhase _controlPhase = ComputerUsePhase.Idle;
     private string _lastStatusDetail = "Ready — type or speak a command.";
 
     public event Action<string>? CommandSubmitted;
     public event Action? MicClicked;
+    public event Action? PauseResumeClicked;
     public event Action? StopClicked;
     public event Action? SettingsRequested;
     public event Action? QuitRequested;
@@ -201,6 +203,29 @@ public partial class OverlayWindow : Window
         });
     }
 
+    public void SetControlPhase(ComputerUsePhase phase, string detail)
+    {
+        Dispatcher.Invoke(() =>
+        {
+            _controlPhase = phase;
+            if (phase is ComputerUsePhase.Running or ComputerUsePhase.Paused)
+            {
+                StatusText.Text = string.IsNullOrWhiteSpace(detail)
+                    ? (phase == ComputerUsePhase.Paused ? "Paused" : "Controlling desktop")
+                    : detail;
+                PauseResumeButton.Content = phase == ComputerUsePhase.Paused ? "Resume" : "Pause";
+                ActiveControlDot.Fill = new SolidColorBrush(phase == ComputerUsePhase.Paused
+                    ? Color.FromRgb(148, 163, 184)
+                    : Color.FromRgb(245, 158, 11));
+                StatusPill.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                StatusPill.Visibility = Visibility.Collapsed;
+            }
+        });
+    }
+
     public void SetState(AssistantState state, string message)
     {
         Dispatcher.Invoke(() =>
@@ -208,12 +233,15 @@ public partial class OverlayWindow : Window
             _state = state;
             _autoResetTimer.Stop();
 
-            // Compact Orb + mini input + mic bar (NotePill stays hidden unless streaming reply / pre-click preview is active)
+            // Compact Orb + mini input + mic bar (StatusPill appears only during active computer-use control!)
             ReadyBar.BeginAnimation(OpacityProperty, null);
             ReadyBar.Opacity = 1;
             ReadyBar.Visibility = Visibility.Visible;
             ListeningPill.Visibility = Visibility.Collapsed;
-            StatusPill.Visibility = Visibility.Collapsed;
+            if (_controlPhase is not (ComputerUsePhase.Running or ComputerUsePhase.Paused))
+                StatusPill.Visibility = Visibility.Collapsed;
+            else if (!string.IsNullOrWhiteSpace(message))
+                StatusText.Text = message;
             if (state is AssistantState.Ready or AssistantState.Listening or AssistantState.Interrupted)
             {
                 _noteHideTimer.Stop();
@@ -392,6 +420,7 @@ public partial class OverlayWindow : Window
     {
         ShowAndFocusInput();
     }
+    private void PauseResumeButton_Click(object sender, RoutedEventArgs e) => PauseResumeClicked?.Invoke();
     private void StopButton_Click(object sender, RoutedEventArgs e) => StopClicked?.Invoke();
 
     private void CtxToggleVoice_Click(object sender, RoutedEventArgs e)

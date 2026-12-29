@@ -256,7 +256,7 @@
             <Grid Height="48" VerticalAlignment="Top" Background="Transparent" MouseLeftButtonDown="TopBar_MouseLeftButtonDown" Panel.ZIndex="20">
                 <StackPanel x:Name="TopBrandLogo" Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="18,0,0,0" Visibility="Collapsed">
                     <Grid Width="24" Height="24" Margin="0,0,8,0">
-                        <Image Source="pack://application:,,,/Assets/nexpilot-orb.png" Width="22" Height="22" RenderOptions.BitmapScalingMode="HighQuality"/>
+                        <Image Source="pack://application:,,,/NexPilot;component/Assets/nexpilot-orb.png" Width="22" Height="22" RenderOptions.BitmapScalingMode="HighQuality"/>
                         <Ellipse Width="20" Height="20" Stroke="#CCFFFFFF" StrokeThickness="1"/>
                     </Grid>
                     <TextBlock Text="NexPilot" FontSize="16" FontWeight="SemiBold" Foreground="#F8FAFC" VerticalAlignment="Center"/>
@@ -307,7 +307,7 @@
                                 </RadialGradientBrush>
                             </Ellipse.Fill>
                         </Ellipse>
-                        <Image Source="pack://application:,,,/Assets/nexpilot-orb.png"
+                        <Image Source="pack://application:,,,/NexPilot;component/Assets/nexpilot-orb.png"
                                Width="176" Height="176"
                                RenderOptions.BitmapScalingMode="HighQuality"
                                HorizontalAlignment="Center" VerticalAlignment="Center"/>
@@ -369,7 +369,7 @@
                     <StackPanel>
                         <!-- Crystal orb inside card -->
                         <Grid Width="62" Height="62" HorizontalAlignment="Center">
-                            <Image Source="pack://application:,,,/Assets/nexpilot-orb.png" Width="56" Height="56" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <Image Source="pack://application:,,,/NexPilot;component/Assets/nexpilot-orb.png" Width="56" Height="56" RenderOptions.BitmapScalingMode="HighQuality"/>
                             <Ellipse Width="51" Height="51" Stroke="#E6F6FF" StrokeThickness="1.4">
                                 <Ellipse.Effect>
                                     <DropShadowEffect Color="#0095FF" BlurRadius="14" ShadowDepth="0" Opacity="0.8"/>
@@ -473,7 +473,7 @@
                                 </RadialGradientBrush>
                             </Ellipse.Fill>
                         </Ellipse>
-                        <Image Source="pack://application:,,,/Assets/nexpilot-orb.png"
+                        <Image Source="pack://application:,,,/NexPilot;component/Assets/nexpilot-orb.png"
                                Width="166" Height="166" RenderOptions.BitmapScalingMode="HighQuality"
                                HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         <Ellipse Width="150" Height="150" HorizontalAlignment="Center" VerticalAlignment="Center" StrokeThickness="2">

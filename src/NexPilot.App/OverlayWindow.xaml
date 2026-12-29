@@ -58,7 +58,7 @@
                 <Button.Template>
                     <ControlTemplate TargetType="Button">
                         <Grid Width="68" Height="68" Effect="{StaticResource OrbShadow}">
-                            <Image Source="pack://application:,,,/Assets/nexpilot-orb.png"
+                            <Image Source="pack://application:,,,/NexPilot;component/Assets/nexpilot-orb.png"
                                    RenderOptions.BitmapScalingMode="HighQuality"
                                    Stretch="Uniform"/>
                             <!-- Crisp crystal glass sphere rim hugging orb edge (ratio 0.90) -->
@@ -107,23 +107,21 @@
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
 
-                    <!-- Glowing cyan live status dot (Click for details) -->
-                    <Button x:Name="StatusDotBtn" Grid.Column="0" Width="16" Height="16" Margin="0,0,8,0"
+                    <!-- Live status dot aligned neatly beside compact input & mic controls (Click for details) -->
+                    <Button x:Name="StatusDotBtn" Grid.Column="0" Width="14" Height="14" Margin="0,0,7,0"
+                            VerticalAlignment="Center" HorizontalAlignment="Center"
                             Background="Transparent" BorderThickness="0" Cursor="Hand"
                             Click="StatusDotBtn_Click" ToolTip="Ready (click for status details)">
                         <Button.Template>
                             <ControlTemplate TargetType="Button">
-                                <Grid Background="Transparent">
-                                    <Ellipse x:Name="Dot" Width="9" Height="9" Fill="{TemplateBinding Foreground}" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                        <Ellipse.Effect>
-                                            <DropShadowEffect Color="#38BDF8" BlurRadius="8" ShadowDepth="0" Opacity="0.95"/>
-                                        </Ellipse.Effect>
-                                    </Ellipse>
+                                <Grid Background="Transparent" VerticalAlignment="Center" HorizontalAlignment="Center">
+                                    <Ellipse Width="13" Height="13" Fill="{TemplateBinding Foreground}" Opacity="0.28" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    <Ellipse x:Name="Dot" Width="8" Height="8" Fill="{TemplateBinding Foreground}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                 </Grid>
                             </ControlTemplate>
                         </Button.Template>
                         <Button.Foreground>
-                            <SolidColorBrush Color="#38BDF8"/>
+                            <SolidColorBrush Color="#22C55E"/>
                         </Button.Foreground>
                     </Button>
 
@@ -201,40 +199,63 @@
                 </StackPanel>
             </Border>
 
-            <!-- Active status pill with Stop button + red square -->
-            <Border x:Name="StatusPill" Width="448" Height="56" Margin="0,0,0,0"
-                    CornerRadius="28"
+            <!-- Active status pill (active-control indicator) with Pause/Resume + Emergency Stop -->
+            <Border x:Name="StatusPill" Width="468" Height="50" Margin="0,6,0,0"
+                    CornerRadius="25"
                     Background="#DC081C44"
                     BorderBrush="#AA7BD8FF" BorderThickness="1.2"
                     Effect="{StaticResource CapsuleShadow}"
                     Visibility="Collapsed">
-                <Grid Margin="22,0,12,0">
+                <Grid Margin="16,0,10,0">
                     <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
 
-                    <TextBlock Grid.Column="0" Text="NexPilot"
-                               FontSize="17" FontWeight="SemiBold" Foreground="#FFFFFF"
+                    <Ellipse x:Name="ActiveControlDot" Grid.Column="0" Width="8" Height="8" Fill="#F59E0B"
+                             Margin="0,0,8,0" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="1" Text="NexPilot"
+                               FontSize="13.5" FontWeight="SemiBold" Foreground="#FFFFFF"
                                VerticalAlignment="Center"/>
-                    <TextBlock Grid.Column="1" Text="•" FontSize="17" Foreground="#7DD3FC"
-                               Margin="10,0,10,0" VerticalAlignment="Center"/>
-                    <TextBlock x:Name="StatusText" Grid.Column="2" Text="Typing"
-                               FontSize="17" FontWeight="Normal" Foreground="#D4E8FF"
+                    <TextBlock Grid.Column="2" Text="•" FontSize="13.5" Foreground="#7DD3FC"
+                               Margin="7,0,7,0" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="StatusText" Grid.Column="3" Text="Working"
+                               FontSize="13" FontWeight="Normal" Foreground="#D4E8FF"
                                TextTrimming="CharacterEllipsis"
                                VerticalAlignment="Center"/>
 
-                    <Button x:Name="StopButton" Grid.Column="3" Height="36" Padding="14,0" Margin="8,0,0,0"
-                            Cursor="Hand" Click="StopButton_Click" ToolTip="Stop all actions (Ctrl+Alt+F12)">
+                    <Button x:Name="PauseResumeButton" Grid.Column="4" Height="32" Padding="11,0" Margin="8,0,0,0"
+                            Cursor="Hand" Click="PauseResumeButton_Click" ToolTip="Pause or resume active task">
+                        <Button.Template>
+                            <ControlTemplate TargetType="Button">
+                                <Border x:Name="Bg" Background="#16305E" BorderBrush="#667DD3FC" BorderThickness="1"
+                                        CornerRadius="16" Padding="{TemplateBinding Padding}">
+                                    <TextBlock x:Name="PauseResumeLabel" Text="{TemplateBinding Content}"
+                                               FontSize="12.5" FontWeight="SemiBold" Foreground="#F8FAFC" VerticalAlignment="Center"/>
+                                </Border>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="Bg" Property="Background" Value="#1E417C"/>
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </Button.Template>
+                        <Button.Content>Pause</Button.Content>
+                    </Button>
+
+                    <Button x:Name="StopButton" Grid.Column="5" Height="32" Padding="12,0" Margin="6,0,0,0"
+                            Cursor="Hand" Click="StopButton_Click" ToolTip="Emergency stop all actions (Ctrl+Alt+F12)">
                         <Button.Template>
                             <ControlTemplate TargetType="Button">
                                 <Border x:Name="Bg" Background="#FFFFFF" BorderBrush="#BAE6FD" BorderThickness="1"
-                                        CornerRadius="18" Padding="{TemplateBinding Padding}">
+                                        CornerRadius="16" Padding="{TemplateBinding Padding}">
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                        <Rectangle Width="12" Height="12" RadiusX="2.5" RadiusY="2.5" Fill="#EF4444" Margin="0,0,8,0"/>
-                                        <TextBlock Text="Stop" FontSize="15" FontWeight="SemiBold" Foreground="#0B1933" VerticalAlignment="Center"/>
+                                        <Rectangle Width="10" Height="10" RadiusX="2" RadiusY="2" Fill="#EF4444" Margin="0,0,6,0"/>
+                                        <TextBlock Text="Stop" FontSize="12.5" FontWeight="SemiBold" Foreground="#0B1933" VerticalAlignment="Center"/>
                                     </StackPanel>
                                 </Border>
                                 <ControlTemplate.Triggers>

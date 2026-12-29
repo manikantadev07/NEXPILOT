@@ -388,8 +388,7 @@ public static class Win32Interop
         int vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
         int vw = Math.Max(1, GetSystemMetrics(SM_CXVIRTUALSCREEN));
         int vh = Math.Max(1, GetSystemMetrics(SM_CYVIRTUALSCREEN));
-        int dx = (int)Math.Clamp(Math.Round((screenX - vx) * 65535.0 / Math.Max(1, vw - 1)), 0, 65535);
-        int dy = (int)Math.Clamp(Math.Round((screenY - vy) * 65535.0 / Math.Max(1, vh - 1)), 0, 65535);
+        var (dx, dy) = NexPilot.Core.DisplayGeometryHelper.PhysicalToVirtualAbsolute(screenX, screenY, vx, vy, vw, vh);
         var inp = new INPUT
         {
             type = INPUT_MOUSE,

@@ -247,7 +247,7 @@ export function selectRoutes({ needsVision = false, fastMode = false, preferGemi
     });
 }
 
-function getCachedText(key) {
+export function getCachedText(key) {
   const hit = fastTextCache.get(key);
   if (!hit) return "";
   if (Date.now() >= hit.expiresAt) {
@@ -257,7 +257,7 @@ function getCachedText(key) {
   return hit.text;
 }
 
-function setCachedText(key, text) {
+export function setCachedText(key, text) {
   if (!key || !text || text.length > 1500) return;
   if (fastTextCache.size >= MAX_CACHE_ENTRIES) {
     const oldest = fastTextCache.keys().next().value;

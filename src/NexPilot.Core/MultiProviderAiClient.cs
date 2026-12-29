@@ -223,7 +223,7 @@ public static class AiProviderCatalog
 /// </summary>
 public sealed class MultiProviderAiClient : IDisposable
 {
-    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(12) };
+    private readonly HttpClient _http = GeminiClient.CreatePooledHttpClient(TimeSpan.FromSeconds(12));
 
     public void Dispose() => _http.Dispose();
 
