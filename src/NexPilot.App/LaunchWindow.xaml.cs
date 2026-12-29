@@ -159,6 +159,7 @@ public partial class LaunchWindow : Window
         PongGame.SetActive(false);
         MoreMenuBtn.Visibility = Visibility.Collapsed;
         MoreMenuDivider.Visibility = Visibility.Collapsed;
+        TopBrandLogo.Visibility = Visibility.Collapsed;
 
         switch (screenName.Trim().ToLowerInvariant())
         {
@@ -170,29 +171,34 @@ public partial class LaunchWindow : Window
                 SplashScreen.Visibility = Visibility.Visible;
                 break;
             case "login":
+                TopBrandLogo.Visibility = Visibility.Visible;
                 LoginScreen.Visibility = Visibility.Visible;
                 break;
             case "onboarding":
+                TopBrandLogo.Visibility = Visibility.Visible;
                 StartScreen.Visibility = Visibility.Visible;
                 OnboardingVideoScreen.Visibility = Visibility.Visible;
                 LoadAndPlayOnboardingVideo();
                 break;
             case "downloads":
                 InitializeDownloadScreenUi();
-                StartScreen.Visibility = Visibility.Visible;
+                TopBrandLogo.Visibility = Visibility.Visible;
                 DownloadingResourcesScreen.Visibility = Visibility.Visible;
-                PongGame.SetActive(true);
+                PongDrawer.Visibility = Visibility.Collapsed;
+                PongGame.SetActive(false);
                 MoreMenuBtn.Visibility = Visibility.Visible;
                 MoreMenuDivider.Visibility = Visibility.Visible;
                 break;
             case "settings":
                 LoadInternalSettingsUi();
+                TopBrandLogo.Visibility = Visibility.Visible;
                 StartScreen.Visibility = Visibility.Visible;
                 InternalSettingsScreen.Visibility = Visibility.Visible;
                 MoreMenuBtn.Visibility = Visibility.Visible;
                 MoreMenuDivider.Visibility = Visibility.Visible;
                 break;
             default:
+                TopBrandLogo.Visibility = Visibility.Visible;
                 StartScreen.Visibility = Visibility.Visible;
                 MoreMenuBtn.Visibility = Visibility.Visible;
                 MoreMenuDivider.Visibility = Visibility.Visible;
@@ -215,11 +221,12 @@ public partial class LaunchWindow : Window
         DlDiskNeedText.Text = "Needs 3 GB free";
         DlItemNameText.Text = "Qwen3-4B (Offline Pack)";
         DlStatusDetailText.Text = "Good at offline commands and local editing. Optional cloud AI helps with longer web tasks.";
-        DlSpeedEtaText.Text = "1.7 of 2.8 GB";
-        UpdateDlProgressVisual(62.0);
-        DlLiquidRing.PoseForPreview(62.0);
+        DlSpeedEtaText.Text = "2.04 GB of 3.00 GB";
+        UpdateDlProgressVisual(68.0);
+        DlLiquidRing.PoseForPreview(68.0);
         DlStartBtn.Content = "Continue while it downloads";
-        PongGame.PoseForPreview();
+        PongDrawer.Visibility = Visibility.Collapsed;
+        PongGame.SetActive(false);
     }
 
     // Kept for verify-launch-ui screenshot compatibility
@@ -1194,8 +1201,37 @@ public partial class LaunchWindow : Window
         ShowScreen("settings");
     }
 
+    private void AuthEmailBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        EmailPlaceholder.Visibility = string.IsNullOrEmpty(EmailBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void AuthPasswordBox_PasswordChanged(object sender, RoutedEventArgs e)
+    {
+        bool empty = _passwordVisible
+            ? string.IsNullOrEmpty(PasswordVisibleBox.Text)
+            : string.IsNullOrEmpty(PasswordBox.Password);
+        PasswordPlaceholder.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void ContinueOffline_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.LocalOnly = true;
+        SettingsUpdated?.Invoke(_settings);
+        StartStatusSubtitle.Text = "Ready in offline mode";
+        ShowScreen("start");
+    }
+
+    private void DlTogglePong_Click(object sender, RoutedEventArgs e)
+    {
+        bool open = PongDrawer.Visibility != Visibility.Visible;
+        PongDrawer.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        PongGame.SetActive(open);
+    }
+
     private void DlClose_Click(object sender, RoutedEventArgs e)
     {
+        PongDrawer.Visibility = Visibility.Collapsed;
         PongGame.SetActive(false);
         ShowScreen("settings");
     }

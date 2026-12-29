@@ -16,7 +16,7 @@
             <Setter Property="Width" Value="36"/>
             <Setter Property="Height" Value="32"/>
             <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="Foreground" Value="#CBD5E1"/>
+            <Setter Property="Foreground" Value="#D8E6FF"/>
             <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="FontSize" Value="13"/>
             <Setter Property="Cursor" Value="Hand"/>
@@ -28,7 +28,7 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bg" Property="Background" Value="#223045"/>
+                                <Setter TargetName="Bg" Property="Background" Value="#26407A"/>
                                 <Setter Property="Foreground" Value="#FFFFFF"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
@@ -37,26 +37,72 @@
             </Setter>
         </Style>
 
+        <!-- Glowing liquid-glass primary blue pill button -->
         <Style x:Key="PrimaryBlueBtn" TargetType="Button">
-            <Setter Property="Background" Value="#0E90FF"/>
             <Setter Property="Foreground" Value="#FFFFFF"/>
-            <Setter Property="BorderThickness" Value="0"/>
-            <Setter Property="Padding" Value="14,8"/>
+            <Setter Property="BorderThickness" Value="1.2"/>
+            <Setter Property="Padding" Value="18,8"/>
             <Setter Property="FontSize" Value="14"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="Bg" Background="{TemplateBinding Background}" CornerRadius="8" Padding="{TemplateBinding Padding}">
+                        <Border x:Name="Bg" CornerRadius="19" Padding="{TemplateBinding Padding}" BorderThickness="{TemplateBinding BorderThickness}">
+                            <Border.Background>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                    <GradientStop Color="#FF18A6FF" Offset="0.0"/>
+                                    <GradientStop Color="#FF0077FF" Offset="0.52"/>
+                                    <GradientStop Color="#FF0055EE" Offset="1.0"/>
+                                </LinearGradientBrush>
+                            </Border.Background>
+                            <Border.BorderBrush>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                    <GradientStop Color="#F0FFFFFF" Offset="0.0"/>
+                                    <GradientStop Color="#AA6CD4FF" Offset="0.5"/>
+                                    <GradientStop Color="#CC9CE0FF" Offset="1.0"/>
+                                </LinearGradientBrush>
+                            </Border.BorderBrush>
+                            <Border.Effect>
+                                <DropShadowEffect Color="#0080FF" BlurRadius="16" ShadowDepth="0" Opacity="0.65"/>
+                            </Border.Effect>
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bg" Property="Background" Value="#229DFF"/>
+                                <Setter TargetName="Bg" Property="Opacity" Value="0.94"/>
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="Bg" Property="Background" Value="#0878DB"/>
+                                <Setter TargetName="Bg" Property="Opacity" Value="0.82"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Translucent frosted liquid-glass outline pill button -->
+        <Style x:Key="GlassPillBtn" TargetType="Button">
+            <Setter Property="Foreground" Value="#F1F6FF"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bg" CornerRadius="18" Background="#360E2758" BorderThickness="1.1">
+                            <Border.BorderBrush>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                    <GradientStop Color="#99FFFFFF" Offset="0.0"/>
+                                    <GradientStop Color="#667CC8FF" Offset="0.5"/>
+                                    <GradientStop Color="#88B8E4FF" Offset="1.0"/>
+                                </LinearGradientBrush>
+                            </Border.BorderBrush>
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bg" Property="Background" Value="#55173B80"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -65,17 +111,17 @@
         </Style>
 
         <Style x:Key="DarkInputBox" TargetType="TextBox">
-            <Setter Property="Background" Value="#0A1019"/>
-            <Setter Property="Foreground" Value="#F1F5F9"/>
-            <Setter Property="CaretBrush" Value="#38BDF8"/>
-            <Setter Property="BorderBrush" Value="#263345"/>
+            <Setter Property="Background" Value="#480C224E"/>
+            <Setter Property="Foreground" Value="#F5F9FF"/>
+            <Setter Property="CaretBrush" Value="#7DD3FC"/>
+            <Setter Property="BorderBrush" Value="#559AD0FF"/>
             <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="Padding" Value="11,9"/>
+            <Setter Property="Padding" Value="11,8"/>
             <Setter Property="FontSize" Value="13"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="TextBox">
-                        <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8">
+                        <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="12">
                             <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" VerticalAlignment="Center"/>
                         </Border>
                     </ControlTemplate>
@@ -84,17 +130,17 @@
         </Style>
 
         <Style x:Key="DarkPasswordBox" TargetType="PasswordBox">
-            <Setter Property="Background" Value="#0A1019"/>
-            <Setter Property="Foreground" Value="#F1F5F9"/>
-            <Setter Property="CaretBrush" Value="#38BDF8"/>
-            <Setter Property="BorderBrush" Value="#263345"/>
+            <Setter Property="Background" Value="#480C224E"/>
+            <Setter Property="Foreground" Value="#F5F9FF"/>
+            <Setter Property="CaretBrush" Value="#7DD3FC"/>
+            <Setter Property="BorderBrush" Value="#559AD0FF"/>
             <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="Padding" Value="11,9,38,9"/>
+            <Setter Property="Padding" Value="11,8,36,8"/>
             <Setter Property="FontSize" Value="13"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="PasswordBox">
-                        <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8">
+                        <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="12">
                             <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" VerticalAlignment="Center"/>
                         </Border>
                     </ControlTemplate>
@@ -103,25 +149,122 @@
         </Style>
     </Window.Resources>
 
-    <!-- Main Obsidian Frame matching the exact 3 reference screenshots -->
-    <Border CornerRadius="14" Background="#070A10" BorderBrush="#1A2433" BorderThickness="1" ClipToBounds="True">
+    <!-- Main Midnight-Navy Liquid-Glass Shell matching all 7 NexPilot UI references -->
+    <Border CornerRadius="16" BorderBrush="#336BA8FF" BorderThickness="1" ClipToBounds="True">
+        <Border.Background>
+            <LinearGradientBrush StartPoint="0.5,0" EndPoint="0.5,1">
+                <GradientStop Color="#FF00061B" Offset="0.0"/>
+                <GradientStop Color="#FF010B2B" Offset="0.48"/>
+                <GradientStop Color="#FF031952" Offset="0.82"/>
+                <GradientStop Color="#FF042268" Offset="1.0"/>
+            </LinearGradientBrush>
+        </Border.Background>
+
         <Grid>
-            <!-- Soft centered blue ambient radial halo -->
-            <Ellipse Width="520" Height="520" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
+            <!-- Ambient center sapphire bloom -->
+            <Ellipse Width="780" Height="460" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-20,0,0" IsHitTestVisible="False">
                 <Ellipse.Fill>
                     <RadialGradientBrush>
-                        <GradientStop Color="#440E66D0" Offset="0.0"/>
-                        <GradientStop Color="#1A0C4A9E" Offset="0.52"/>
-                        <GradientStop Color="#00070A10" Offset="1.0"/>
+                        <GradientStop Color="#440066FF" Offset="0.0"/>
+                        <GradientStop Color="#1F003D99" Offset="0.55"/>
+                        <GradientStop Color="#0000081F" Offset="1.0"/>
                     </RadialGradientBrush>
                 </Ellipse.Fill>
             </Ellipse>
 
-            <!-- Draggable top bar with minimal caption buttons + '...' menu on Start screen -->
-            <Grid Height="44" VerticalAlignment="Top" Background="Transparent" MouseLeftButtonDown="TopBar_MouseLeftButtonDown" Panel.ZIndex="20">
+            <!-- Flowing Glowing Liquid-Blue Silk Light Waves along the bottom (shared across Splash, Login, Ready & Downloads!) -->
+            <Canvas IsHitTestVisible="False" VerticalAlignment="Bottom" Height="235" Width="980" HorizontalAlignment="Center" ClipToBounds="True" Panel.ZIndex="1">
+                <!-- Deep bottom ocean glow -->
+                <Ellipse Canvas.Left="120" Canvas.Top="115" Width="740" Height="200" Opacity="0.65">
+                    <Ellipse.Fill>
+                        <RadialGradientBrush>
+                            <GradientStop Color="#AA0084FF" Offset="0.0"/>
+                            <GradientStop Color="#440044CC" Offset="0.6"/>
+                            <GradientStop Color="#00001033" Offset="1.0"/>
+                        </RadialGradientBrush>
+                    </Ellipse.Fill>
+                </Ellipse>
+
+                <!-- Soft blurred translucent ribbon 1 (left-to-right broad sweep) -->
+                <Path Data="M -30,28 C 165,68 335,165 560,152 C 745,142 875,65 1010,20 L 1010,245 L -30,245 Z" Opacity="0.46">
+                    <Path.Fill>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,0.3">
+                            <GradientStop Color="#9900B8FF" Offset="0.0"/>
+                            <GradientStop Color="#880055FF" Offset="0.42"/>
+                            <GradientStop Color="#AA00A8FF" Offset="0.78"/>
+                            <GradientStop Color="#8800D0FF" Offset="1.0"/>
+                        </LinearGradientBrush>
+                    </Path.Fill>
+                    <Path.Effect>
+                        <BlurEffect Radius="18"/>
+                    </Path.Effect>
+                </Path>
+
+                <!-- Ribbon 2 (interwoven opposing silk curve) -->
+                <Path Data="M -30,130 C 190,45 365,120 580,175 C 760,220 885,95 1010,68 L 1010,245 L -30,245 Z" Opacity="0.52">
+                    <Path.Fill>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,0.4">
+                            <GradientStop Color="#AA0070FF" Offset="0.0"/>
+                            <GradientStop Color="#BB00A2FF" Offset="0.48"/>
+                            <GradientStop Color="#AA0052EE" Offset="1.0"/>
+                        </LinearGradientBrush>
+                    </Path.Fill>
+                    <Path.Effect>
+                        <BlurEffect Radius="12"/>
+                    </Path.Effect>
+                </Path>
+
+                <!-- Crisp bright glowing silk wave crest line A -->
+                <Path Data="M -20,38 C 160,72 345,172 565,152 C 750,135 880,68 1005,22" StrokeThickness="2.4" Fill="Transparent" Opacity="0.92">
+                    <Path.Stroke>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                            <GradientStop Color="#EEB8F4FF" Offset="0.0"/>
+                            <GradientStop Color="#FF38BDF8" Offset="0.34"/>
+                            <GradientStop Color="#FF80D8FF" Offset="0.68"/>
+                            <GradientStop Color="#FFF0FAFF" Offset="1.0"/>
+                        </LinearGradientBrush>
+                    </Path.Stroke>
+                    <Path.Effect>
+                        <DropShadowEffect Color="#00A6FF" BlurRadius="14" ShadowDepth="0" Opacity="0.95"/>
+                    </Path.Effect>
+                </Path>
+
+                <!-- Crisp bright glowing silk wave crest line B (interwoven lower highlight) -->
+                <Path Data="M -20,124 C 190,46 375,118 595,168 C 770,208 890,94 1005,66" StrokeThickness="2.0" Fill="Transparent" Opacity="0.86">
+                    <Path.Stroke>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                            <GradientStop Color="#8800C4FF" Offset="0.0"/>
+                            <GradientStop Color="#FFDDF4FF" Offset="0.32"/>
+                            <GradientStop Color="#BB38BDF8" Offset="0.64"/>
+                            <GradientStop Color="#FFF0FAFF" Offset="0.92"/>
+                        </LinearGradientBrush>
+                    </Path.Stroke>
+                    <Path.Effect>
+                        <DropShadowEffect Color="#00C4FF" BlurRadius="12" ShadowDepth="0" Opacity="0.9"/>
+                    </Path.Effect>
+                </Path>
+
+                <!-- Delicate secondary ribbon line C -->
+                <Path Data="M -20,178 C 210,128 430,202 680,140 C 830,104 920,110 1005,134" StrokeThickness="1.3" Stroke="#99B0ECFF" Fill="Transparent" Opacity="0.72">
+                    <Path.Effect>
+                        <BlurEffect Radius="1.2"/>
+                    </Path.Effect>
+                </Path>
+            </Canvas>
+
+            <!-- Draggable top bar with brand logo (left) + minimal caption buttons + '...' menu (right) -->
+            <Grid Height="48" VerticalAlignment="Top" Background="Transparent" MouseLeftButtonDown="TopBar_MouseLeftButtonDown" Panel.ZIndex="20">
+                <StackPanel x:Name="TopBrandLogo" Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="18,0,0,0" Visibility="Collapsed">
+                    <Grid Width="24" Height="24" Margin="0,0,8,0">
+                        <Image Source="pack://application:,,,/Assets/nexpilot-orb.png" Width="22" Height="22" RenderOptions.BitmapScalingMode="HighQuality"/>
+                        <Ellipse Width="20" Height="20" Stroke="#CCFFFFFF" StrokeThickness="1"/>
+                    </Grid>
+                    <TextBlock Text="NexPilot" FontSize="16" FontWeight="SemiBold" Foreground="#F8FAFC" VerticalAlignment="Center"/>
+                </StackPanel>
+
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0">
                     <Button x:Name="MoreMenuBtn" Visibility="Collapsed" Width="34" Height="30" Margin="0,0,6,0"
-                            Background="#1B2330" BorderBrush="#2E3B4E" BorderThickness="1" Foreground="#E2E8F0"
+                            Background="#380E2758" BorderBrush="#667CC8FF" BorderThickness="1" Foreground="#E2E8F0"
                             Cursor="Hand" ToolTip="Custom API Key &amp; Settings" Click="MoreMenuBtn_Click">
                         <Button.Template>
                             <ControlTemplate TargetType="Button">
@@ -130,207 +273,259 @@
                                 </Border>
                                 <ControlTemplate.Triggers>
                                     <Trigger Property="IsMouseOver" Value="True">
-                                        <Setter TargetName="MBg" Property="Background" Value="#253245"/>
+                                        <Setter TargetName="MBg" Property="Background" Value="#551E448A"/>
                                     </Trigger>
                                 </ControlTemplate.Triggers>
                             </ControlTemplate>
                         </Button.Template>
                     </Button>
-                    <Rectangle x:Name="MoreMenuDivider" Visibility="Collapsed" Width="1" Height="16" Fill="#2A3648" Margin="2,0,8,0"/>
+                    <Rectangle x:Name="MoreMenuDivider" Visibility="Collapsed" Width="1" Height="16" Fill="#447CC8FF" Margin="2,0,8,0"/>
                     <Button Style="{StaticResource CaptionBtn}" Content="—" Click="Minimize_Click"/>
                     <Button Style="{StaticResource CaptionBtn}" Content="□" Click="Maximize_Click"/>
                     <Button Style="{StaticResource CaptionBtn}" Content="✕" Click="Close_Click"/>
                 </StackPanel>
             </Grid>
 
-            <!-- ═══ SCREEN 1: SPLASH (Bouncing Orb + Letter-by-letter reveal + sound!) ═══ -->
-            <Grid x:Name="SplashScreen" Visibility="Visible">
-                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+            <!-- Bottom studio wordmark matching all 5 desktop references -->
+            <TextBlock x:Name="BottomBrandFooter" Text="N E X   A I   S T U D I O" FontSize="10.5" FontWeight="SemiBold"
+                       Foreground="#E8F3FF" Opacity="0.88" HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                       Margin="0,0,0,15" Panel.ZIndex="10" IsHitTestVisible="False"/>
+
+            <!-- ═══ SCREEN 1: SPLASH (Exact match to nexpilot_liquid_glass_splash_screen.png) ═══ -->
+            <Grid x:Name="SplashScreen" Visibility="Visible" Panel.ZIndex="5">
+                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-24,0,0">
                     <Grid Width="210" Height="210" HorizontalAlignment="Center">
                         <Grid.RenderTransform>
                             <TranslateTransform x:Name="SplashOrbTranslate" Y="0"/>
                         </Grid.RenderTransform>
-                        <Ellipse Width="250" Height="250" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="-20">
+                        <Ellipse Width="252" Height="252" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="-21">
                             <Ellipse.Fill>
                                 <RadialGradientBrush>
-                                    <GradientStop Color="#661E90FF" Offset="0.0"/>
-                                    <GradientStop Color="#220A66D6" Offset="0.62"/>
-                                    <GradientStop Color="#00070A10" Offset="1.0"/>
+                                    <GradientStop Color="#660095FF" Offset="0.0"/>
+                                    <GradientStop Color="#220055CC" Offset="0.62"/>
+                                    <GradientStop Color="#00000A24" Offset="1.0"/>
                                 </RadialGradientBrush>
                             </Ellipse.Fill>
                         </Ellipse>
                         <Image Source="pack://application:,,,/Assets/nexpilot-orb.png"
-                               Width="178" Height="178"
+                               Width="176" Height="176"
                                RenderOptions.BitmapScalingMode="HighQuality"
                                HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        <!-- Crisp crystal glass sphere rim hugging the exact orb edge (ratio 0.90) -->
+                        <Ellipse Width="159" Height="159" HorizontalAlignment="Center" VerticalAlignment="Center" StrokeThickness="2">
+                            <Ellipse.Stroke>
+                                <LinearGradientBrush StartPoint="0.1,0.05" EndPoint="0.9,0.95">
+                                    <GradientStop Color="#F2FFFFFF" Offset="0.0"/>
+                                    <GradientStop Color="#BB7BD8FF" Offset="0.4"/>
+                                    <GradientStop Color="#88007BFF" Offset="0.78"/>
+                                    <GradientStop Color="#CCF0FAFF" Offset="1.0"/>
+                                </LinearGradientBrush>
+                            </Ellipse.Stroke>
+                            <Ellipse.Effect>
+                                <DropShadowEffect Color="#008CFF" BlurRadius="24" ShadowDepth="0" Opacity="0.75"/>
+                            </Ellipse.Effect>
+                        </Ellipse>
+                        <Path Data="M 48,100 A 56,56 0 0 1 98,46 A 48,48 0 0 0 60,96 Z" Fill="#58FFFFFF" IsHitTestVisible="False"/>
                     </Grid>
-                    <TextBlock x:Name="SplashTitleText" Text="NexPilot" FontSize="44" FontWeight="Bold" Foreground="#F8FAFC"
-                               HorizontalAlignment="Center" Margin="0,20,0,2" MinHeight="58"/>
-                    <TextBlock x:Name="SplashSubtitleText" Text="D E S K T O P" FontSize="15" FontWeight="Medium" Foreground="#4A9CFF"
-                               HorizontalAlignment="Center" MinHeight="22"/>
+                    <TextBlock x:Name="SplashTitleText" Text="NexPilot" FontSize="48" FontWeight="Bold" Foreground="#FFFFFF"
+                               HorizontalAlignment="Center" Margin="0,12,0,10" MinHeight="60"/>
+                    <!-- Keep element for timer compatibility; hidden in favor of exact 3 glowing dots -->
+                    <TextBlock x:Name="SplashSubtitleText" Text="" Visibility="Collapsed"/>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,2,0,0">
+                        <Ellipse Width="6" Height="6" Fill="#778ECBFF" Margin="5,0"/>
+                        <Ellipse Width="8" Height="8" Fill="#FFFFFF" Margin="5,0">
+                            <Ellipse.Effect>
+                                <DropShadowEffect Color="#38BDF8" BlurRadius="10" ShadowDepth="0" Opacity="1"/>
+                            </Ellipse.Effect>
+                        </Ellipse>
+                        <Ellipse Width="6" Height="6" Fill="#778ECBFF" Margin="5,0"/>
+                    </StackPanel>
                 </StackPanel>
             </Grid>
 
-            <!-- ═══ SCREEN 2: SIGN IN (Exact match to Image 2) ═══ -->
-            <Grid x:Name="LoginScreen" Visibility="Collapsed">
-                <Border Width="346" HorizontalAlignment="Center" VerticalAlignment="Center"
-                        CornerRadius="16" Background="#CC0D141F" BorderBrush="#243246" BorderThickness="1"
-                        Padding="26,26,26,22">
+            <!-- ═══ SCREEN 2: SIGN IN (Exact liquid-glass card combining Login + Google + Apple + Offline!) ═══ -->
+            <Grid x:Name="LoginScreen" Visibility="Collapsed" Panel.ZIndex="6">
+                <Border Width="344" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,10,0,22"
+                        CornerRadius="28" BorderThickness="1.35" Padding="24,18,24,15">
+                    <Border.Background>
+                        <LinearGradientBrush StartPoint="0.1,0" EndPoint="0.9,1">
+                            <GradientStop Color="#7A0B245A" Offset="0.0"/>
+                            <GradientStop Color="#8805153A" Offset="0.5"/>
+                            <GradientStop Color="#9604102E" Offset="1.0"/>
+                        </LinearGradientBrush>
+                    </Border.Background>
+                    <Border.BorderBrush>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                            <GradientStop Color="#F0FFFFFF" Offset="0.0"/>
+                            <GradientStop Color="#AA62C4FF" Offset="0.28"/>
+                            <GradientStop Color="#66388BFF" Offset="0.62"/>
+                            <GradientStop Color="#E8B8ECFF" Offset="1.0"/>
+                        </LinearGradientBrush>
+                    </Border.BorderBrush>
+                    <Border.Effect>
+                        <DropShadowEffect Color="#007BFF" BlurRadius="28" ShadowDepth="0" Opacity="0.45"/>
+                    </Border.Effect>
+
                     <StackPanel>
-                        <Grid Width="84" Height="84" HorizontalAlignment="Center">
-                            <Ellipse Width="108" Height="108" Margin="-12">
-                                <Ellipse.Fill>
-                                    <RadialGradientBrush>
-                                        <GradientStop Color="#661E90FF" Offset="0.0"/>
-                                        <GradientStop Color="#000D141F" Offset="1.0"/>
-                                    </RadialGradientBrush>
-                                </Ellipse.Fill>
+                        <!-- Crystal orb inside card -->
+                        <Grid Width="62" Height="62" HorizontalAlignment="Center">
+                            <Image Source="pack://application:,,,/Assets/nexpilot-orb.png" Width="56" Height="56" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <Ellipse Width="51" Height="51" Stroke="#E6F6FF" StrokeThickness="1.4">
+                                <Ellipse.Effect>
+                                    <DropShadowEffect Color="#0095FF" BlurRadius="14" ShadowDepth="0" Opacity="0.8"/>
+                                </Ellipse.Effect>
                             </Ellipse>
-                            <Image Source="pack://application:,,,/Assets/nexpilot-orb.png"
-                                   Width="74" Height="74" RenderOptions.BitmapScalingMode="HighQuality"/>
                         </Grid>
 
-                        <TextBlock x:Name="AuthHeading" Text="Sign in to NexPilot" FontSize="20" FontWeight="Bold"
-                                   Foreground="#F8FAFC" HorizontalAlignment="Center" Margin="0,12,0,3"/>
-                        <TextBlock Text="Control your PC with AI" FontSize="12" Foreground="#8FA1B8"
-                                   HorizontalAlignment="Center" Margin="0,0,0,18"/>
+                        <TextBlock x:Name="AuthHeading" Text="Welcome back" FontSize="22" FontWeight="Bold"
+                                   Foreground="#FFFFFF" HorizontalAlignment="Center" Margin="0,7,0,11"/>
 
-                        <!-- Continue with Google -->
-                        <Button Height="38" Margin="0,0,0,9" Background="#FFFFFF" BorderThickness="0"
-                                Cursor="Hand" Click="GoogleSignIn_Click">
-                            <Button.Template>
-                                <ControlTemplate TargetType="Button">
-                                    <Border Background="#FFFFFF" CornerRadius="7">
-                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                            <TextBlock Text="G" FontSize="14" FontWeight="Bold" Foreground="#2563EB" Margin="0,0,8,0"/>
-                                            <TextBlock Text="Continue with Google" FontSize="12.5" FontWeight="SemiBold" Foreground="#111827"/>
-                                        </StackPanel>
-                                    </Border>
-                                </ControlTemplate>
-                            </Button.Template>
-                        </Button>
-
-                        <!-- Continue with Apple -->
-                        <Button Height="38" Margin="0,0,0,12" Background="#0F1722" BorderBrush="#263345" BorderThickness="1"
-                                Cursor="Hand" Click="AppleSignIn_Click">
-                            <Button.Template>
-                                <ControlTemplate TargetType="Button">
-                                    <Border Background="#0F1722" BorderBrush="#2A394D" BorderThickness="1" CornerRadius="7">
-                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                            <Path Data="M15.1,12.2 C15.1,9.7 17.1,8.5 17.2,8.4 C16.0,6.7 14.2,6.5 13.6,6.4 C12.1,6.3 10.6,7.3 9.8,7.3 C9.0,7.3 7.8,6.4 6.5,6.5 C4.8,6.5 3.3,7.5 2.4,9.0 C0.6,12.1 1.9,16.7 3.7,19.2 C4.5,20.5 5.6,21.9 6.9,21.8 C8.2,21.8 8.7,21.0 10.2,21.0 C11.8,21.0 12.2,21.8 13.6,21.8 C15.0,21.8 15.9,20.5 16.7,19.3 C17.7,17.9 18.1,16.5 18.1,16.4 C18.1,16.4 15.1,15.2 15.1,12.2 Z M12.6,4.7 C13.3,3.8 13.8,2.6 13.6,1.4 C12.6,1.4 11.3,2.1 10.6,3.0 C9.9,3.7 9.3,5.0 9.5,6.2 C10.7,6.3 11.9,5.6 12.6,4.7 Z"
-                                                  Fill="#F8FAFC" Width="13" Height="15" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,8,1"/>
-                                            <TextBlock Text="Continue with Apple" FontSize="12.5" FontWeight="Medium" Foreground="#E2E8F0"/>
-                                        </StackPanel>
-                                    </Border>
-                                </ControlTemplate>
-                            </Button.Template>
-                        </Button>
-
-                        <!-- Divider -->
-                        <Grid Margin="0,2,0,12">
-                            <Rectangle Height="1" Fill="#1F2C3D" VerticalAlignment="Center"/>
-                            <Border Background="#0D141F" Padding="10,0" HorizontalAlignment="Center">
-                                <TextBlock Text="or" FontSize="11.5" Foreground="#64748B"/>
-                            </Border>
+                        <!-- Email pill with envelope icon & inline placeholder -->
+                        <Grid Height="37" Margin="0,0,0,8">
+                            <TextBox x:Name="EmailBox" Style="{StaticResource DarkInputBox}" Padding="36,0,12,0" FontSize="12.5"
+                                     ToolTip="Email address" TextChanged="AuthEmailBox_TextChanged"/>
+                            <TextBlock x:Name="EmailPlaceholder" Text="Email address" FontSize="12.5" Foreground="#B4CCF5"
+                                       VerticalAlignment="Center" Margin="38,0,0,0" IsHitTestVisible="False"/>
+                            <Path Data="M 2,4 L 16,4 L 16,14 L 2,14 Z M 2,4 L 9,10 L 16,4" Stroke="#D0E4FF" StrokeThickness="1.4"
+                                  Fill="Transparent" Width="16" Height="13" Stretch="Uniform"
+                                  HorizontalAlignment="Left" VerticalAlignment="Center" Margin="12,0,0,0" IsHitTestVisible="False"/>
                         </Grid>
 
-                        <!-- Email -->
-                        <TextBlock Text="Email" FontSize="11.5" Foreground="#94A3B8" Margin="0,0,0,5"/>
-                        <TextBox x:Name="EmailBox" Style="{StaticResource DarkInputBox}" Height="36" Margin="0,0,0,11"/>
-
-                        <!-- Password -->
-                        <Grid Margin="0,0,0,5">
-                            <TextBlock Text="Password" FontSize="11.5" Foreground="#94A3B8"/>
-                            <Button HorizontalAlignment="Right" Background="Transparent" BorderThickness="0"
-                                    Content="Forgot password?" FontSize="11" Foreground="#7C8EA6" Cursor="Hand" Click="ForgotPassword_Click"/>
-                        </Grid>
-                        <Grid Height="36" Margin="0,0,0,14">
-                            <PasswordBox x:Name="PasswordBox" Style="{StaticResource DarkPasswordBox}"/>
-                            <TextBox x:Name="PasswordVisibleBox" Style="{StaticResource DarkInputBox}" Padding="11,9,38,9" Visibility="Collapsed"/>
-                            <Button Width="32" Height="32" HorizontalAlignment="Right" Margin="0,0,3,0"
-                                    Background="Transparent" BorderThickness="0" Foreground="#7C8EA6"
+                        <!-- Password pill with lock + eye icon & inline placeholder -->
+                        <Grid Height="37" Margin="0,0,0,4">
+                            <PasswordBox x:Name="PasswordBox" Style="{StaticResource DarkPasswordBox}" Padding="36,0,36,0" FontSize="12.5"
+                                         ToolTip="Password" PasswordChanged="AuthPasswordBox_PasswordChanged"/>
+                            <TextBox x:Name="PasswordVisibleBox" Style="{StaticResource DarkInputBox}" Padding="36,0,36,0" FontSize="12.5" Visibility="Collapsed"
+                                     TextChanged="AuthPasswordBox_PasswordChanged"/>
+                            <TextBlock x:Name="PasswordPlaceholder" Text="Password" FontSize="12.5" Foreground="#B4CCF5"
+                                       VerticalAlignment="Center" Margin="38,0,0,0" IsHitTestVisible="False"/>
+                            <Path Data="M 4,8 L 14,8 L 14,16 L 4,16 Z M 6,8 L 6,5 A 3,3 0 0 1 12,5 L 12,8" Stroke="#D0E4FF" StrokeThickness="1.4"
+                                  Fill="Transparent" Width="14" Height="15" Stretch="Uniform"
+                                  HorizontalAlignment="Left" VerticalAlignment="Center" Margin="13,0,0,0" IsHitTestVisible="False"/>
+                            <Button Width="30" Height="30" HorizontalAlignment="Right" Margin="0,0,4,0"
+                                    Background="Transparent" BorderThickness="0" Foreground="#C4DBFF"
                                     Content="👁" FontSize="12" Cursor="Hand" Click="TogglePassword_Click"/>
                         </Grid>
 
-                        <!-- Primary Sign In -->
-                        <Button x:Name="AuthSubmitBtn" Style="{StaticResource PrimaryBlueBtn}" Height="38"
-                                Content="Sign In" Click="SignIn_Click"/>
+                        <!-- Forgot password? -->
+                        <Button HorizontalAlignment="Right" Background="Transparent" BorderThickness="0" Margin="0,0,2,8"
+                                Content="Forgot password?" FontSize="11" Foreground="#5EC8FF" Cursor="Hand" Click="ForgotPassword_Click"/>
 
-                        <TextBlock x:Name="AuthMessageText" FontSize="11" Foreground="#7DD3FC" TextWrapping="Wrap"
-                                   TextAlignment="Center" Margin="0,8,0,0" Visibility="Collapsed"/>
+                        <!-- Primary Sign in → -->
+                        <Button x:Name="AuthSubmitBtn" Style="{StaticResource PrimaryBlueBtn}" Height="37" Margin="0,0,0,8"
+                                Content="Sign in  →" Click="SignIn_Click"/>
 
-                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,12,0,0">
-                            <TextBlock x:Name="AuthSwitchLabel" Text="Don't have an account? " FontSize="11.5" Foreground="#8FA1B8"/>
+                        <!-- Continue with Google -->
+                        <Button Style="{StaticResource GlassPillBtn}" Height="34" Margin="0,0,0,7" Click="GoogleSignIn_Click">
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <TextBlock Text="G" FontSize="14" FontWeight="Bold" Foreground="#4FA8FF" Margin="0,0,9,0"/>
+                                <TextBlock Text="Continue with Google" FontSize="12.5" FontWeight="SemiBold" Foreground="#FFFFFF"/>
+                            </StackPanel>
+                        </Button>
+
+                        <!-- Continue with Apple + Continue offline cleanly side by side so card fits with zero clipping! -->
+                        <Grid Height="33" Margin="0,0,0,7">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="8"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Button Grid.Column="0" Style="{StaticResource GlassPillBtn}" Click="AppleSignIn_Click">
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <Path Data="M15.1,12.2 C15.1,9.7 17.1,8.5 17.2,8.4 C16.0,6.7 14.2,6.5 13.6,6.4 C12.1,6.3 10.6,7.3 9.8,7.3 C9.0,7.3 7.8,6.4 6.5,6.5 C4.8,6.5 3.3,7.5 2.4,9.0 C0.6,12.1 1.9,16.7 3.7,19.2 C4.5,20.5 5.6,21.9 6.9,21.8 C8.2,21.8 8.7,21.0 10.2,21.0 C11.8,21.0 12.2,21.8 13.6,21.8 C15.0,21.8 15.9,20.5 16.7,19.3 C17.7,17.9 18.1,16.5 18.1,16.4 C18.1,16.4 15.1,15.2 15.1,12.2 Z M12.6,4.7 C13.3,3.8 13.8,2.6 13.6,1.4 C12.6,1.4 11.3,2.1 10.6,3.0 C9.9,3.7 9.3,5.0 9.5,6.2 C10.7,6.3 11.9,5.6 12.6,4.7 Z"
+                                          Fill="#FFFFFF" Width="11" Height="13" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,6,1"/>
+                                    <TextBlock Text="Apple" FontSize="12" FontWeight="SemiBold" Foreground="#FFFFFF"/>
+                                </StackPanel>
+                            </Button>
+                            <Button Grid.Column="2" Style="{StaticResource GlassPillBtn}" Click="ContinueOffline_Click">
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <Path Data="M 2,3 L 16,3 L 16,12 L 2,12 Z M 7,12 L 7,15 M 11,12 L 11,15 M 5,15 L 13,15"
+                                          Stroke="#E2F0FF" StrokeThickness="1.35" Fill="Transparent" Width="13" Height="12" Stretch="Uniform" Margin="0,0,6,0"/>
+                                    <TextBlock Text="Offline" FontSize="12" FontWeight="SemiBold" Foreground="#FFFFFF"/>
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+
+                        <TextBlock x:Name="AuthMessageText" FontSize="10.5" Foreground="#7DD3FC" TextWrapping="Wrap"
+                                   TextAlignment="Center" Margin="0,0,0,4" Visibility="Collapsed"/>
+
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,2,0,0">
+                            <TextBlock x:Name="AuthSwitchLabel" Text="New here? " FontSize="11.5" Foreground="#C8DCFF"/>
                             <Button x:Name="AuthSwitchBtn" Background="Transparent" BorderThickness="0"
-                                    Content="Sign up" FontSize="11.5" FontWeight="SemiBold" Foreground="#F8FAFC"
+                                    Content="Create account" FontSize="11.5" FontWeight="SemiBold" Foreground="#38BDF8"
                                     Cursor="Hand" Click="ToggleAuthMode_Click"/>
                         </StackPanel>
                     </StackPanel>
                 </Border>
             </Grid>
 
-            <!-- ═══ SCREEN 3: GLOWING START RING (Clean, Unlocked, Instant!) ═══ -->
-            <Grid x:Name="StartScreen" Visibility="Collapsed">
-                <Button x:Name="StartRingBtn" Width="326" Height="326" Background="Transparent" BorderThickness="0"
-                        Cursor="Hand" Click="StartNexPilot_Click" HorizontalAlignment="Center" VerticalAlignment="Center">
-                    <Button.Template>
-                        <ControlTemplate TargetType="Button">
-                            <Grid Width="326" Height="326">
-                                <!-- Outer ambient neon glow -->
-                                <Ellipse Width="326" Height="326" Stroke="#441E90FF" StrokeThickness="18" Opacity="0.55">
-                                    <Ellipse.Effect>
-                                        <BlurEffect Radius="22"/>
-                                    </Ellipse.Effect>
-                                </Ellipse>
+            <!-- ═══ SCREEN 3: READY / START (Exact match to nexpilot_ready_start_screen.png) ═══ -->
+            <Grid x:Name="StartScreen" Visibility="Collapsed" Panel.ZIndex="6">
+                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-24,0,0">
+                    <!-- Large crystal orb with bottom-right glowing blue ✓ badge -->
+                    <Grid Width="196" Height="186" HorizontalAlignment="Center">
+                        <Ellipse Width="220" Height="220" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="-17">
+                            <Ellipse.Fill>
+                                <RadialGradientBrush>
+                                    <GradientStop Color="#660095FF" Offset="0.0"/>
+                                    <GradientStop Color="#220055CC" Offset="0.62"/>
+                                    <GradientStop Color="#00000A24" Offset="1.0"/>
+                                </RadialGradientBrush>
+                            </Ellipse.Fill>
+                        </Ellipse>
+                        <Image Source="pack://application:,,,/Assets/nexpilot-orb.png"
+                               Width="166" Height="166" RenderOptions.BitmapScalingMode="HighQuality"
+                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        <Ellipse Width="150" Height="150" HorizontalAlignment="Center" VerticalAlignment="Center" StrokeThickness="2">
+                            <Ellipse.Stroke>
+                                <LinearGradientBrush StartPoint="0.1,0.05" EndPoint="0.9,0.95">
+                                    <GradientStop Color="#F2FFFFFF" Offset="0.0"/>
+                                    <GradientStop Color="#BB7BD8FF" Offset="0.4"/>
+                                    <GradientStop Color="#88007BFF" Offset="0.78"/>
+                                    <GradientStop Color="#CCF0FAFF" Offset="1.0"/>
+                                </LinearGradientBrush>
+                            </Ellipse.Stroke>
+                            <Ellipse.Effect>
+                                <DropShadowEffect Color="#008CFF" BlurRadius="22" ShadowDepth="0" Opacity="0.72"/>
+                            </Ellipse.Effect>
+                        </Ellipse>
+                        <!-- Bottom-right glowing circular checkmark badge -->
+                        <Border Width="54" Height="54" CornerRadius="27" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                Margin="0,0,12,8" BorderThickness="2" BorderBrush="#E0F6FF">
+                            <Border.Background>
+                                <RadialGradientBrush GradientOrigin="0.35,0.25" Center="0.5,0.5" RadiusX="0.75" RadiusY="0.75">
+                                    <GradientStop Color="#FF38BDF8" Offset="0.0"/>
+                                    <GradientStop Color="#FF0077FF" Offset="0.6"/>
+                                    <GradientStop Color="#FF0048C8" Offset="1.0"/>
+                                </RadialGradientBrush>
+                            </Border.Background>
+                            <Border.Effect>
+                                <DropShadowEffect Color="#0095FF" BlurRadius="16" ShadowDepth="0" Opacity="0.9"/>
+                            </Border.Effect>
+                            <Path Data="M 14,27 L 23,36 L 40,18" Stroke="#FFFFFF" StrokeThickness="4.6"
+                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                        </Border>
+                    </Grid>
 
-                                <!-- Sharp double cyan-blue glowing ring -->
-                                <Ellipse x:Name="OuterRing" Width="304" Height="304" Stroke="#7AD0FF" StrokeThickness="4.5">
-                                    <Ellipse.Effect>
-                                        <DropShadowEffect Color="#1E90FF" BlurRadius="26" ShadowDepth="0" Opacity="0.95"/>
-                                    </Ellipse.Effect>
-                                </Ellipse>
+                    <TextBlock Text="NexPilot is ready" FontSize="38" FontWeight="Bold" Foreground="#FFFFFF"
+                               HorizontalAlignment="Center" Margin="0,12,0,4"/>
+                    <TextBlock x:Name="StartStatusSubtitle" Text="All resources downloaded" FontSize="15" Foreground="#C8DCFF"
+                               HorizontalAlignment="Center" Margin="0,0,0,22"/>
 
-                                <!-- Inner dark frosted disc -->
-                                <Ellipse x:Name="InnerDisc" Width="256" Height="256" Stroke="#475569" StrokeThickness="1.2">
-                                    <Ellipse.Fill>
-                                        <RadialGradientBrush GradientOrigin="0.5,0.28" Center="0.5,0.45" RadiusX="0.72" RadiusY="0.72">
-                                            <GradientStop Color="#CC262F3B" Offset="0.0"/>
-                                            <GradientStop Color="#E6141B25" Offset="0.58"/>
-                                            <GradientStop Color="#F20D1219" Offset="1.0"/>
-                                        </RadialGradientBrush>
-                                    </Ellipse.Fill>
-                                </Ellipse>
-
-                                <!-- Exact original Orb + NexPilot Start label -->
-                                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,4,0,0">
-                                    <Image Source="pack://application:,,,/Assets/nexpilot-orb.png"
-                                           Width="98" Height="98" RenderOptions.BitmapScalingMode="HighQuality"
-                                           HorizontalAlignment="Center" Margin="0,0,0,14"/>
-                                    <TextBlock Text="NexPilot" FontSize="19" FontWeight="Normal" Foreground="#9AA7B8"
-                                               HorizontalAlignment="Center" Margin="0,0,0,1"/>
-                                    <TextBlock Text="Start" FontSize="31" FontWeight="Bold" Foreground="#F8FAFC"
-                                               HorizontalAlignment="Center"/>
-                                </StackPanel>
-                            </Grid>
-                            <ControlTemplate.Triggers>
-                                <Trigger Property="IsMouseOver" Value="True">
-                                    <Setter TargetName="OuterRing" Property="Stroke" Value="#B4E4FF"/>
-                                    <Setter TargetName="OuterRing" Property="StrokeThickness" Value="5.5"/>
-                                </Trigger>
-                                <Trigger Property="IsPressed" Value="True">
-                                    <Setter TargetName="InnerDisc" Property="Opacity" Value="0.88"/>
-                                </Trigger>
-                            </ControlTemplate.Triggers>
-                        </ControlTemplate>
-                    </Button.Template>
-                </Button>
+                    <Button x:Name="StartRingBtn" Style="{StaticResource PrimaryBlueBtn}" Width="216" Height="50"
+                            FontSize="20" FontWeight="Bold" Click="StartNexPilot_Click">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="Start  →" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
             </Grid>
 
-            <!-- ═══ SCREEN 4: UNIFIED INTERNAL SETTINGS (Opens right inside the app via '•••' or Tray!) ═══ -->
-            <Grid x:Name="InternalSettingsScreen" Visibility="Collapsed" Background="#E6070A10" Panel.ZIndex="25">
-                <Border Width="820" MaxHeight="568" HorizontalAlignment="Center" VerticalAlignment="Center"
-                        CornerRadius="16" Background="#0D141F" BorderBrush="#243246" BorderThickness="1"
-                        Padding="26,14">
+            <!-- ═══ SCREEN 4: UNIFIED INTERNAL SETTINGS (Restyled in matching Midnight Liquid-Glass!) ═══ -->
+            <Grid x:Name="InternalSettingsScreen" Visibility="Collapsed" Background="#D8020B26" Panel.ZIndex="25">
+                <Border Width="820" MaxHeight="546" HorizontalAlignment="Center" VerticalAlignment="Center"
+                        CornerRadius="20" Background="#CC061638" BorderBrush="#667CC8FF" BorderThickness="1.2"
+                        Padding="24,14">
                     <Grid>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
@@ -338,18 +533,16 @@
                             <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
 
-                        <!-- Header -->
-                        <Grid Grid.Row="0" Margin="0,0,0,12">
+                        <Grid Grid.Row="0" Margin="0,0,0,10">
                             <StackPanel>
-                                <TextBlock Text="NexPilot Settings" FontSize="20" FontWeight="Bold" Foreground="#F8FAFC"/>
-                                <TextBlock Text="All controls, custom API key, mic, browser &amp; account in one place" FontSize="11.5" Foreground="#8FA1B8"/>
+                                <TextBlock Text="NexPilot Settings" FontSize="20" FontWeight="Bold" Foreground="#FFFFFF"/>
+                                <TextBlock Text="All controls, custom API key, mic, browser &amp; account in one place" FontSize="11.5" Foreground="#B4CCF5"/>
                             </StackPanel>
                             <Button HorizontalAlignment="Right" VerticalAlignment="Top" Width="32" Height="32"
                                     Style="{StaticResource CaptionBtn}" Content="✕" FontSize="14"
                                     ToolTip="Close settings" Click="CloseInternalSettings_Click"/>
                         </Grid>
 
-                        <!-- Scrollable Dark Settings Body (fits cleanly without scrollbar on default 980x600!) -->
                         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="0,0,6,0">
                             <Grid>
                                 <Grid.ColumnDefinitions>
@@ -358,7 +551,7 @@
                                     <ColumnDefinition Width="*"/>
                                 </Grid.ColumnDefinitions>
 
-                                <!-- Left Column: Startup, Controls & Account -->
+                                <!-- Left Column -->
                                 <StackPanel Grid.Column="0">
                                     <TextBlock Text="STARTUP &amp; CONTROLS" FontSize="11" FontWeight="Bold" Foreground="#38BDF8" Margin="0,0,0,5"/>
                                     <CheckBox x:Name="SetStartWithWindows" Content="Start with Windows" Foreground="#E2E8F0" FontSize="12" Margin="0,0,0,4"/>
@@ -368,10 +561,10 @@
                                     <CheckBox x:Name="SetAlwaysShowCursor" Content="Virtual AI cursor (off = system mouse only)" Foreground="#7DD3FC" FontSize="12" Margin="0,0,0,4"/>
                                     <CheckBox x:Name="SetReducedMotion" Content="Reduce motion" Foreground="#E2E8F0" FontSize="12" Margin="0,0,0,6"/>
 
-                                    <TextBlock Text="Voice shortcut" FontSize="10.5" Foreground="#94A3B8" Margin="0,0,0,2"/>
+                                    <TextBlock Text="Voice shortcut" FontSize="10.5" Foreground="#B4CCF5" Margin="0,0,0,2"/>
                                     <TextBox x:Name="SetVoiceShortcutBox" Style="{StaticResource DarkInputBox}" Height="29" Padding="9,0" FontSize="12" Margin="0,0,0,5"/>
 
-                                    <TextBlock Text="Stop shortcut" FontSize="10.5" Foreground="#94A3B8" Margin="0,0,0,2"/>
+                                    <TextBlock Text="Stop shortcut" FontSize="10.5" Foreground="#B4CCF5" Margin="0,0,0,2"/>
                                     <TextBox x:Name="SetStopShortcutBox" Style="{StaticResource DarkInputBox}" Height="29" Padding="9,0" FontSize="12" Margin="0,0,0,8"/>
 
                                     <TextBlock Text="BROWSER &amp; GMAIL" FontSize="10.5" FontWeight="Bold" Foreground="#38BDF8" Margin="0,0,0,4"/>
@@ -387,8 +580,8 @@
                                     <TextBlock Text="ACCOUNT" FontSize="10.5" FontWeight="Bold" Foreground="#38BDF8" Margin="0,0,0,4"/>
                                     <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                                         <TextBlock x:Name="InternalAccountText" Text="Signed out" FontSize="11" Foreground="#CBD5E1" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                                        <Button Content="Sign Out" Padding="9,3" Background="#1E293B" Foreground="#F8FAFC" BorderBrush="#334155" BorderThickness="1" FontSize="10.5" Cursor="Hand" Click="InternalSignOut_Click" Margin="0,0,7,0"/>
-                                        <Button Content="Open Log" Padding="9,3" Background="#0E1A2A" Foreground="#7DD3FC" BorderBrush="#2D405C" BorderThickness="1" FontSize="10.5" Cursor="Hand" Click="OpenLog_Click"/>
+                                        <Button Content="Sign Out" Padding="9,3" Background="#1D3566" Foreground="#F8FAFC" BorderBrush="#557CC8FF" BorderThickness="1" FontSize="10.5" Cursor="Hand" Click="InternalSignOut_Click" Margin="0,0,7,0"/>
+                                        <Button Content="Open Log" Padding="9,3" Background="#0E2552" Foreground="#7DD3FC" BorderBrush="#557CC8FF" BorderThickness="1" FontSize="10.5" Cursor="Hand" Click="OpenLog_Click"/>
                                     </StackPanel>
 
                                     <TextBlock Text="CLOUD PROXY (9 FREE AI)" FontSize="10.5" FontWeight="Bold" Foreground="#38BDF8" Margin="0,0,0,3"/>
@@ -401,12 +594,12 @@
                                             <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
                                         <PasswordBox Grid.Column="0" x:Name="ProxyTokenBox" Style="{StaticResource DarkPasswordBox}" Height="28" Padding="9,0" ToolTip="Optional override — built-in token already active"/>
-                                        <Button Grid.Column="2" Content="Save" Height="28" Padding="10,2" Background="#1E293B" Foreground="#F8FAFC" BorderBrush="#334155" BorderThickness="1" FontSize="10.5" Cursor="Hand" Click="SaveProxyToken_Click"/>
-                                        <Button Grid.Column="4" x:Name="TestProxyBtn" Content="Test" Height="28" Padding="10,2" Background="#0E1A2A" Foreground="#7DD3FC" BorderBrush="#2D405C" BorderThickness="1" FontSize="10.5" Cursor="Hand" Click="TestProxy_Click"/>
+                                        <Button Grid.Column="2" Content="Save" Height="28" Padding="10,2" Background="#1D3566" Foreground="#F8FAFC" BorderBrush="#557CC8FF" BorderThickness="1" FontSize="10.5" Cursor="Hand" Click="SaveProxyToken_Click"/>
+                                        <Button Grid.Column="4" x:Name="TestProxyBtn" Content="Test" Height="28" Padding="10,2" Background="#0E2552" Foreground="#7DD3FC" BorderBrush="#557CC8FF" BorderThickness="1" FontSize="10.5" Cursor="Hand" Click="TestProxy_Click"/>
                                     </Grid>
                                     <TextBlock x:Name="ProxyStatusText" Text="Built-in proxy active" FontSize="10" Foreground="#4ADE80" TextWrapping="Wrap" Margin="0,0,0,8"/>
 
-                                    <Border Background="#07131E" BorderBrush="#1E3A5F" BorderThickness="1" CornerRadius="8" Padding="9,8" Margin="0,0,0,4">
+                                    <Border Background="#66071A42" BorderBrush="#555CB4FF" BorderThickness="1" CornerRadius="10" Padding="9,8" Margin="0,0,0,4">
                                         <StackPanel>
                                             <Grid Margin="0,0,0,4">
                                                 <TextBlock Text="OFFLINE LOCAL-ONLY SETUP" FontSize="10.5" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center"/>
@@ -415,7 +608,7 @@
                                                 </Border>
                                             </Grid>
                                             <CheckBox x:Name="SetLocalOnlyCheck" Content="Local-Only mode (zero cloud / zero server / zero key)" Foreground="#E2E8F0" FontSize="10.8" Margin="0,0,0,4"/>
-                                            <TextBlock Text="Offline models folder (ggml-small.bin + Qwen3-4B-Q4_K_M.gguf)" FontSize="9.5" Foreground="#94A3B8" Margin="0,0,0,2"/>
+                                            <TextBlock Text="Offline models folder (ggml-small.bin + Qwen3-4B-Q4_K_M.gguf)" FontSize="9.5" Foreground="#B4CCF5" Margin="0,0,0,2"/>
                                             <Grid Margin="0,0,0,4">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*"/>
@@ -423,11 +616,11 @@
                                                     <ColumnDefinition Width="Auto"/>
                                                 </Grid.ColumnDefinitions>
                                                 <TextBox Grid.Column="0" x:Name="OfflineModelsDirBox" Style="{StaticResource DarkInputBox}" Height="25" Padding="6,0" FontSize="10"/>
-                                                <Button Grid.Column="2" Content="Browse" Height="25" Padding="8,1" Background="#1E293B" Foreground="#F8FAFC" BorderBrush="#334155" BorderThickness="1" FontSize="10" Cursor="Hand" Click="BrowseOfflineModels_Click"/>
+                                                <Button Grid.Column="2" Content="Browse" Height="25" Padding="8,1" Background="#1D3566" Foreground="#F8FAFC" BorderBrush="#557CC8FF" BorderThickness="1" FontSize="10" Cursor="Hand" Click="BrowseOfflineModels_Click"/>
                                             </Grid>
                                             <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
-                                                <Button x:Name="OfflineProbeBtn" Content="Verify SHA-256 &amp; Probe (6)" Height="24" Padding="8,1" Background="#0E2A3F" Foreground="#7DD3FC" BorderBrush="#2B6CB0" BorderThickness="1" FontSize="9.8" Cursor="Hand" Click="OfflineProbe_Click" Margin="0,0,5,0"/>
-                                                <Button Content="Test Voice" Height="24" Padding="7,1" Background="#1E293B" Foreground="#E2E8F0" BorderBrush="#334155" BorderThickness="1" FontSize="9.8" Cursor="Hand" Click="OfflineTestVoice_Click" Margin="0,0,5,0"/>
+                                                <Button x:Name="OfflineProbeBtn" Content="Verify SHA-256 &amp; Probe (6)" Height="24" Padding="8,1" Background="#0E2A5C" Foreground="#7DD3FC" BorderBrush="#555CB4FF" BorderThickness="1" FontSize="9.8" Cursor="Hand" Click="OfflineProbe_Click" Margin="0,0,5,0"/>
+                                                <Button Content="Test Voice" Height="24" Padding="7,1" Background="#1D3566" Foreground="#E2E8F0" BorderBrush="#557CC8FF" BorderThickness="1" FontSize="9.8" Cursor="Hand" Click="OfflineTestVoice_Click" Margin="0,0,5,0"/>
                                                 <Button Content="Download AI" Height="24" Padding="8,1" Background="#0D3B2E" Foreground="#4ADE80" BorderBrush="#15803D" BorderThickness="1" FontSize="9.8" FontWeight="SemiBold" Cursor="Hand" Click="OpenDownloadResources_Click"/>
                                             </StackPanel>
                                             <TextBlock x:Name="OfflineReadinessText" Text="Click Probe to verify Text, Speech, Voice, Image, Video &amp; Blender." FontSize="9.5" Foreground="#CBD5E1" TextWrapping="Wrap" Margin="0,0,0,5"/>
@@ -441,20 +634,20 @@
                                                     <ColumnDefinition Width="Auto"/>
                                                 </Grid.ColumnDefinitions>
                                                 <TextBox Grid.Column="0" x:Name="TutUrlBox" Style="{StaticResource DarkInputBox}" Height="24" Padding="6,0" FontSize="9.8" ToolTip="Paste YouTube tutorial link (captions only)"/>
-                                                <Button Grid.Column="2" x:Name="TutImportLinkBtn" Content="Link" Height="24" Padding="7,1" Background="#0E2A3F" Foreground="#7DD3FC" BorderBrush="#2B6CB0" BorderThickness="1" FontSize="9.5" Cursor="Hand" Click="TutImportLink_Click"/>
-                                                <Button Grid.Column="4" Content="File" Height="24" Padding="7,1" Background="#1E293B" Foreground="#E2E8F0" BorderBrush="#334155" BorderThickness="1" FontSize="9.5" Cursor="Hand" Click="TutImportFile_Click" ToolTip="Import local .srt, .vtt, .txt, .md, or .mp4"/>
+                                                <Button Grid.Column="2" x:Name="TutImportLinkBtn" Content="Link" Height="24" Padding="7,1" Background="#0E2A5C" Foreground="#7DD3FC" BorderBrush="#555CB4FF" BorderThickness="1" FontSize="9.5" Cursor="Hand" Click="TutImportLink_Click"/>
+                                                <Button Grid.Column="4" Content="File" Height="24" Padding="7,1" Background="#1D3566" Foreground="#E2E8F0" BorderBrush="#557CC8FF" BorderThickness="1" FontSize="9.5" Cursor="Hand" Click="TutImportFile_Click" ToolTip="Import local .srt, .vtt, .txt, .md, or .mp4"/>
                                             </Grid>
-                                            <TextBlock x:Name="TutStatusText" Text="0 tutorials · 0 searchable steps" FontSize="9.2" Foreground="#94A3B8" TextWrapping="Wrap"/>
+                                            <TextBlock x:Name="TutStatusText" Text="0 tutorials · 0 searchable steps" FontSize="9.2" Foreground="#B4CCF5" TextWrapping="Wrap"/>
                                         </StackPanel>
                                     </Border>
                                 </StackPanel>
 
-                                <!-- Right Column: Multi-Key Custom API Vault (AI Studio Secrets style), Mic & Address Book -->
+                                <!-- Right Column -->
                                 <StackPanel Grid.Column="2">
                                     <Grid Margin="0,0,0,4">
                                         <TextBlock Text="CUSTOM API KEYS (VAULT)" FontSize="11" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center"/>
                                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                            <Border CornerRadius="10" Background="#132238" BorderBrush="#2B4263" BorderThickness="1" Padding="7,2" Margin="0,0,5,0">
+                                            <Border CornerRadius="10" Background="#132D60" BorderBrush="#557CC8FF" BorderThickness="1" Padding="7,2" Margin="0,0,5,0">
                                                 <TextBlock x:Name="VaultCountBadge" Text="0 keys" FontSize="10" Foreground="#7DD3FC"/>
                                             </Border>
                                             <Border CornerRadius="10" Background="#0D281E" BorderBrush="#15803D" BorderThickness="1" Padding="8,2">
@@ -462,7 +655,7 @@
                                             </Border>
                                         </StackPanel>
                                     </Grid>
-                                    <TextBlock Text="Add unlimited keys — stored encrypted as dots with View &amp; Delete." FontSize="10.2" Foreground="#8FA1B8" TextWrapping="Wrap" Margin="0,0,0,5"/>
+                                    <TextBlock Text="Add unlimited keys — stored encrypted as dots with View &amp; Delete." FontSize="10.2" Foreground="#B4CCF5" TextWrapping="Wrap" Margin="0,0,0,5"/>
 
                                     <Grid Margin="0,0,0,5">
                                         <Grid.ColumnDefinitions>
@@ -471,17 +664,17 @@
                                             <ColumnDefinition Width="*"/>
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Grid.Column="0">
-                                            <TextBlock Text="Provider" FontSize="10.5" Foreground="#94A3B8" Margin="0,0,0,2"/>
+                                            <TextBlock Text="Provider" FontSize="10.5" Foreground="#B4CCF5" Margin="0,0,0,2"/>
                                             <ComboBox x:Name="QuickProviderCombo" Height="28" SelectionChanged="QuickProviderCombo_SelectionChanged"/>
                                         </StackPanel>
                                         <StackPanel Grid.Column="2">
-                                            <TextBlock Text="Name / Label (optional)" FontSize="10.5" Foreground="#94A3B8" Margin="0,0,0,2"/>
-                                            <TextBox x:Name="QuickKeyLabelBox" Style="{StaticResource DarkInputBox}" Height="28" Padding="8,0" FontSize="11.5" ToolTip="Example: Work Key, Free Backup 2"/>
+                                            <TextBlock Text="Name / Label (optional)" FontSize="10.5" Foreground="#B4CCF5" Margin="0,0,0,2"/>
+                                            <TextBox x:Name="QuickKeyLabelBox" Style="{StaticResource DarkInputBox}" Height="28" Padding="8,0" FontSize="11.5"/>
                                         </StackPanel>
                                     </Grid>
 
                                     <StackPanel x:Name="QuickBaseUrlPanel" Visibility="Collapsed" Margin="0,0,0,5">
-                                        <TextBlock Text="Base URL (for Custom / Ollama)" FontSize="10.2" Foreground="#94A3B8" Margin="0,0,0,2"/>
+                                        <TextBlock Text="Base URL (for Custom / Ollama)" FontSize="10.2" Foreground="#B4CCF5" Margin="0,0,0,2"/>
                                         <TextBox x:Name="QuickBaseUrlBox" Style="{StaticResource DarkInputBox}" Height="28" Padding="8,0" FontSize="11"/>
                                     </StackPanel>
 
@@ -493,14 +686,13 @@
                                             <ColumnDefinition Width="5"/>
                                             <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
-                                        <PasswordBox Grid.Column="0" x:Name="QuickApiKeyBox" Style="{StaticResource DarkPasswordBox}" Height="32" Padding="10,0,10,0" PasswordChanged="QuickApiKeyBox_PasswordChanged" ToolTip="Paste API key"/>
-                                        <Button Grid.Column="2" Style="{StaticResource PrimaryBlueBtn}" Content="+ Add Key" Height="32" Padding="11,4" FontSize="11.5" Click="QuickSaveKey_Click"/>
-                                        <Button Grid.Column="4" x:Name="QuickTestKeyBtn" Content="Test" Height="32" Padding="10,4" FontSize="11.5" Background="#162235" Foreground="#7DD3FC" BorderBrush="#2D405C" BorderThickness="1" Cursor="Hand" Click="QuickTestKey_Click"/>
+                                        <PasswordBox Grid.Column="0" x:Name="QuickApiKeyBox" Style="{StaticResource DarkPasswordBox}" Height="32" Padding="10,0,10,0" PasswordChanged="QuickApiKeyBox_PasswordChanged"/>
+                                        <Button Grid.Column="2" Style="{StaticResource PrimaryBlueBtn}" Content="+ Add Key" Height="32" Padding="12,4" FontSize="11.5" Click="QuickSaveKey_Click"/>
+                                        <Button Grid.Column="4" x:Name="QuickTestKeyBtn" Content="Test" Height="32" Padding="10,4" FontSize="11.5" Background="#162E60" Foreground="#7DD3FC" BorderBrush="#557CC8FF" BorderThickness="1" Cursor="Hand" Click="QuickTestKey_Click"/>
                                     </Grid>
                                     <TextBlock x:Name="QuickApiStatus" FontSize="10.2" Foreground="#7DD3FC" TextWrapping="Wrap" Margin="0,0,0,5"/>
 
-                                    <!-- Saved Secrets Vault List (dots mask + Eye view/hide + Delete) -->
-                                    <Border Background="#070C14" BorderBrush="#1F2D40" BorderThickness="1" CornerRadius="8" Padding="6" Margin="0,0,0,9">
+                                    <Border Background="#66071A42" BorderBrush="#445CB4FF" BorderThickness="1" CornerRadius="10" Padding="6" Margin="0,0,0,9">
                                         <ScrollViewer MaxHeight="116" VerticalScrollBarVisibility="Auto">
                                             <StackPanel x:Name="VaultKeysPanel"/>
                                         </ScrollViewer>
@@ -519,8 +711,7 @@
                             </Grid>
                         </ScrollViewer>
 
-                        <!-- Footer Save Bar -->
-                        <Grid Grid.Row="2" Margin="0,12,0,0">
+                        <Grid Grid.Row="2" Margin="0,10,0,0">
                             <TextBlock x:Name="InternalSettingsStatus" FontSize="11.5" Foreground="#4ADE80" VerticalAlignment="Center"/>
                             <Button Style="{StaticResource PrimaryBlueBtn}" Content="Save &amp; Done" Width="140" Height="36" Padding="14,6" HorizontalAlignment="Right" Click="SaveInternalSettings_Click"/>
                         </Grid>
@@ -528,10 +719,10 @@
                 </Border>
             </Grid>
 
-            <!-- ═══ SCREEN 5: FIRST-TIME 1-MIN SETUP VIDEO (Plays user's onboarding.mp4 on first Start click!) ═══ -->
-            <Grid x:Name="OnboardingVideoScreen" Visibility="Collapsed" Background="#EB070A10" Panel.ZIndex="30">
+            <!-- ═══ SCREEN 5: ONBOARDING VIDEO ═══ -->
+            <Grid x:Name="OnboardingVideoScreen" Visibility="Collapsed" Background="#D8020B26" Panel.ZIndex="30">
                 <Border Width="760" MaxHeight="524" HorizontalAlignment="Center" VerticalAlignment="Center"
-                        CornerRadius="16" Background="#0D141F" BorderBrush="#243246" BorderThickness="1"
+                        CornerRadius="22" Background="#CC061638" BorderBrush="#667CC8FF" BorderThickness="1.2"
                         Padding="26,20">
                     <Grid>
                         <Grid.RowDefinitions>
@@ -539,34 +730,28 @@
                             <RowDefinition Height="*"/>
                             <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
-
-                        <!-- Header -->
                         <Grid Grid.Row="0" Margin="0,0,0,14">
                             <StackPanel>
-                                <TextBlock Text="Quick 1-Minute Setup" FontSize="20" FontWeight="Bold" Foreground="#F8FAFC"/>
-                                <TextBlock Text="Add your own free API key (Gemini or Groq) for instant Skydive-fast speed" FontSize="12" Foreground="#8FA1B8"/>
+                                <TextBlock Text="Quick 1-Minute Setup" FontSize="20" FontWeight="Bold" Foreground="#FFFFFF"/>
+                                <TextBlock Text="Add your own free API key (Gemini or Groq) for instant Skydive-fast speed" FontSize="12" Foreground="#B4CCF5"/>
                             </StackPanel>
                             <Button HorizontalAlignment="Right" VerticalAlignment="Top" Width="32" Height="32"
                                     Style="{StaticResource CaptionBtn}" Content="✕" FontSize="14"
                                     ToolTip="Close and start" Click="OnboardingSkipStart_Click"/>
                         </Grid>
-
-                        <!-- Video Player Slot (auto-plays Assets\onboarding.mp4 or %APPDATA%\NexPilot\onboarding.mp4) -->
-                        <Border Grid.Row="1" Height="320" CornerRadius="12" Background="#070C14" BorderBrush="#1E2C40" BorderThickness="1" ClipToBounds="True">
+                        <Border Grid.Row="1" Height="320" CornerRadius="14" Background="#6604102E" BorderBrush="#445CB4FF" BorderThickness="1" ClipToBounds="True">
                             <Grid>
                                 <MediaElement x:Name="OnboardingMedia" LoadedBehavior="Manual" UnloadedBehavior="Stop"
                                               Stretch="Uniform" Visibility="Collapsed"
                                               MediaEnded="OnboardingMedia_MediaEnded" MediaFailed="OnboardingMedia_MediaFailed"/>
-
-                                <!-- Fallback clean 3-step setup guide until user drops onboarding.mp4 -->
                                 <StackPanel x:Name="OnboardingPlaceholder" VerticalAlignment="Center" HorizontalAlignment="Center" Width="560">
-                                    <Border Width="54" Height="54" CornerRadius="27" Background="#10253D" BorderBrush="#2B6CB0" BorderThickness="1.2"
+                                    <Border Width="54" Height="54" CornerRadius="27" Background="#102C60" BorderBrush="#55A8FF" BorderThickness="1.2"
                                             HorizontalAlignment="Center" Margin="0,0,0,14">
                                         <TextBlock Text="▶" FontSize="20" Foreground="#7DD3FC" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="3,0,0,0"/>
                                     </Border>
-                                    <TextBlock Text="1-Minute Setup Video Slot Ready" FontSize="16" FontWeight="SemiBold" Foreground="#F8FAFC" HorizontalAlignment="Center" Margin="0,0,0,6"/>
+                                    <TextBlock Text="1-Minute Setup Video Slot Ready" FontSize="16" FontWeight="SemiBold" Foreground="#FFFFFF" HorizontalAlignment="Center" Margin="0,0,0,6"/>
                                     <TextBlock Text="Drop your 1-min video as onboarding.mp4 inside Assets\ or %APPDATA%\NexPilot\ and it auto-plays here for first-time users."
-                                               FontSize="11.5" Foreground="#8FA1B8" TextWrapping="Wrap" TextAlignment="Center" Margin="0,0,0,18"/>
+                                               FontSize="11.5" Foreground="#B4CCF5" TextWrapping="Wrap" TextAlignment="Center" Margin="0,0,0,18"/>
                                     <Grid>
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*"/>
@@ -575,271 +760,140 @@
                                             <ColumnDefinition Width="12"/>
                                             <ColumnDefinition Width="*"/>
                                         </Grid.ColumnDefinitions>
-                                        <Border Grid.Column="0" Background="#0E1A2A" BorderBrush="#23344A" BorderThickness="1" CornerRadius="10" Padding="12,12">
+                                        <Border Grid.Column="0" Background="#440E2758" BorderBrush="#447CC8FF" BorderThickness="1" CornerRadius="12" Padding="12,12">
                                             <StackPanel>
                                                 <TextBlock Text="1. Get Free Key" FontSize="12" FontWeight="SemiBold" Foreground="#38BDF8" Margin="0,0,0,4"/>
-                                                <TextBlock Text="Copy a free Gemini or Groq API key." FontSize="10.5" Foreground="#CBD5E1" TextWrapping="Wrap"/>
+                                                <TextBlock Text="Copy a free Gemini or Groq API key." FontSize="10.5" Foreground="#E2EEFF" TextWrapping="Wrap"/>
                                             </StackPanel>
                                         </Border>
-                                        <Border Grid.Column="2" Background="#0E1A2A" BorderBrush="#23344A" BorderThickness="1" CornerRadius="10" Padding="12,12">
+                                        <Border Grid.Column="2" Background="#440E2758" BorderBrush="#447CC8FF" BorderThickness="1" CornerRadius="12" Padding="12,12">
                                             <StackPanel>
                                                 <TextBlock Text="2. Paste in App" FontSize="12" FontWeight="SemiBold" Foreground="#38BDF8" Margin="0,0,0,4"/>
-                                                <TextBlock Text="Click Paste API Key below. Model auto-selects." FontSize="10.5" Foreground="#CBD5E1" TextWrapping="Wrap"/>
+                                                <TextBlock Text="Click Paste API Key below. Model auto-selects." FontSize="10.5" Foreground="#E2EEFF" TextWrapping="Wrap"/>
                                             </StackPanel>
                                         </Border>
-                                        <Border Grid.Column="4" Background="#0E1A2A" BorderBrush="#23344A" BorderThickness="1" CornerRadius="10" Padding="12,12">
+                                        <Border Grid.Column="4" Background="#440E2758" BorderBrush="#447CC8FF" BorderThickness="1" CornerRadius="12" Padding="12,12">
                                             <StackPanel>
                                                 <TextBlock Text="3. Fast Control" FontSize="12" FontWeight="SemiBold" Foreground="#38BDF8" Margin="0,0,0,4"/>
-                                                <TextBlock Text="Direct connection with zero proxy delay." FontSize="10.5" Foreground="#CBD5E1" TextWrapping="Wrap"/>
+                                                <TextBlock Text="Direct connection with zero proxy delay." FontSize="10.5" Foreground="#E2EEFF" TextWrapping="Wrap"/>
                                             </StackPanel>
                                         </Border>
                                     </Grid>
                                 </StackPanel>
-
-                                <!-- Overlay playback controls when video is loaded -->
                                 <Border x:Name="OnboardingControlsBar" Visibility="Collapsed" VerticalAlignment="Bottom" HorizontalAlignment="Center"
-                                        Margin="0,0,0,10" CornerRadius="18" Background="#CC0D141F" BorderBrush="#334155" BorderThickness="1" Padding="10,4">
+                                        Margin="0,0,0,10" CornerRadius="18" Background="#CC061638" BorderBrush="#557CC8FF" BorderThickness="1" Padding="10,4">
                                     <StackPanel Orientation="Horizontal">
-                                        <Button x:Name="OnboardingPlayPauseBtn" Content="Pause" Width="62" Height="26" Background="Transparent" Foreground="#F8FAFC" BorderThickness="0" FontSize="11.5" Cursor="Hand" Click="OnboardingPlayPause_Click"/>
+                                        <Button x:Name="OnboardingPlayPauseBtn" Content="Pause" Width="62" Height="26" Background="Transparent" Foreground="#FFFFFF" BorderThickness="0" FontSize="11.5" Cursor="Hand" Click="OnboardingPlayPause_Click"/>
                                         <Button Content="Replay" Width="60" Height="26" Background="Transparent" Foreground="#7DD3FC" BorderThickness="0" FontSize="11.5" Cursor="Hand" Click="OnboardingReplay_Click"/>
                                         <Button x:Name="OnboardingMuteBtn" Content="Mute" Width="56" Height="26" Background="Transparent" Foreground="#CBD5E1" BorderThickness="0" FontSize="11.5" Cursor="Hand" Click="OnboardingMute_Click"/>
                                     </StackPanel>
                                 </Border>
                             </Grid>
                         </Border>
-
-                        <!-- Action Footer -->
                         <Grid Grid.Row="2" Margin="0,16,0,0">
-                            <TextBlock x:Name="OnboardingStatusText" Text="Shown only once for first-time setup" FontSize="11" Foreground="#7C8EA6" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="OnboardingStatusText" Text="Shown only once for first-time setup" FontSize="11" Foreground="#B4CCF5" VerticalAlignment="Center"/>
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                <Button Content="Skip &amp; Start" Height="38" Padding="16,6" Margin="0,0,10,0"
-                                        Background="#162235" Foreground="#E2E8F0" BorderBrush="#2D405C" BorderThickness="1"
-                                        FontSize="12.5" Cursor="Hand" Click="OnboardingSkipStart_Click"/>
-                                <Button Style="{StaticResource PrimaryBlueBtn}" Content="Paste API Key" Height="38" Padding="18,6"
-                                        FontSize="13" Click="OnboardingPasteKey_Click"/>
+                                <Button Content="Skip &amp; Start" Height="38" Padding="16,6" Margin="0,0,10,0" Style="{StaticResource GlassPillBtn}" Click="OnboardingSkipStart_Click"/>
+                                <Button Style="{StaticResource PrimaryBlueBtn}" Content="Paste API Key" Height="38" Padding="18,6" FontSize="13" Click="OnboardingPasteKey_Click"/>
                             </StackPanel>
                         </Grid>
                     </Grid>
                 </Border>
             </Grid>
 
-            <!-- ═══ SCREEN 6: PRIVATE ON THIS PC (Starry Alpine Backdrop + Frosted Checklist + Neon Pong) ═══ -->
-            <Grid x:Name="DownloadingResourcesScreen" Visibility="Collapsed" Panel.ZIndex="35" ClipToBounds="True">
-                <!-- Deep midnight starry alpine gradient backdrop -->
-                <Grid.Background>
-                    <LinearGradientBrush StartPoint="0.1,0" EndPoint="0.9,1">
-                        <GradientStop Color="#0D1F3F" Offset="0.0"/>
-                        <GradientStop Color="#16305A" Offset="0.45"/>
-                        <GradientStop Color="#0B1933" Offset="1.0"/>
-                    </LinearGradientBrush>
-                </Grid.Background>
+            <!-- ═══ SCREEN 6: DOWNLOADING RESOURCES (Exact match to liquid_glass_resource_download.png + Play Pong toggle!) ═══ -->
+            <Grid x:Name="DownloadingResourcesScreen" Visibility="Collapsed" Panel.ZIndex="8" ClipToBounds="True">
+                <!-- Discreet top-right engine / tier picker (compact, non-intrusive) -->
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,56,22,0" Opacity="0.88" Panel.ZIndex="12">
+                    <RadioButton x:Name="DlEngineGguf" Content="Private GGUF" GroupName="dleng" IsChecked="True" Foreground="#D8E8FF" FontSize="10.2" Margin="0,0,10,0" VerticalAlignment="Center" Checked="DlEngineOrTierChanged"/>
+                    <RadioButton x:Name="DlEngineOllama" Content="Ollama" GroupName="dleng" Foreground="#93C5FD" FontSize="10.2" Margin="0,0,10,0" VerticalAlignment="Center" Checked="DlEngineOrTierChanged"/>
+                    <ComboBox x:Name="DlTierCombo" Width="108" Height="22" FontSize="10" SelectionChanged="DlEngineOrTierChanged"/>
+                </StackPanel>
 
-                <!-- Faint atmospheric glow -->
-                <Ellipse Width="640" Height="420" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,-120,0,0" IsHitTestVisible="False">
-                    <Ellipse.Fill>
-                        <RadialGradientBrush>
-                            <GradientStop Color="#443B82F6" Offset="0.0"/>
-                            <GradientStop Color="#000D1F3F" Offset="1.0"/>
-                        </RadialGradientBrush>
-                    </Ellipse.Fill>
-                </Ellipse>
+                <!-- Centered hero stack matching liquid_glass_resource_download.png pixel-faithfully -->
+                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-24,0,0">
+                    <TextBlock Text="Downloading resources" FontSize="31" FontWeight="Bold" Foreground="#FFFFFF"
+                               HorizontalAlignment="Center" Margin="0,0,0,16"/>
 
-                <!-- Layered Alpine Mountain Silhouettes & Subtle Starfield -->
-                <Canvas IsHitTestVisible="False" ClipToBounds="True">
-                    <!-- Subtle starfield -->
-                    <Ellipse Canvas.Left="110" Canvas.Top="42" Width="2.5" Height="2.5" Fill="#66FFFFFF"/>
-                    <Ellipse Canvas.Left="248" Canvas.Top="78" Width="2" Height="2" Fill="#55FFFFFF"/>
-                    <Ellipse Canvas.Left="410" Canvas.Top="36" Width="2.2" Height="2.2" Fill="#55DBEAFE"/>
-                    <Ellipse Canvas.Left="580" Canvas.Top="64" Width="2.5" Height="2.5" Fill="#66FFFFFF"/>
-                    <Ellipse Canvas.Left="725" Canvas.Top="48" Width="2" Height="2" Fill="#55FFFFFF"/>
-                    <Ellipse Canvas.Left="860" Canvas.Top="92" Width="2.5" Height="2.5" Fill="#66BFDBFE"/>
-                    <Ellipse Canvas.Left="905" Canvas.Top="38" Width="1.8" Height="1.8" Fill="#44FFFFFF"/>
-                    <Ellipse Canvas.Left="170" Canvas.Top="118" Width="1.8" Height="1.8" Fill="#44FFFFFF"/>
-                    <Ellipse Canvas.Left="655" Canvas.Top="110" Width="2" Height="2" Fill="#44FFFFFF"/>
+                    <!-- Giant 196×196 animated liquid-wave crystal sphere with bold centered % -->
+                    <local:LiquidDownloadRingControl x:Name="DlLiquidRing" Width="196" Height="196" HorizontalAlignment="Center"/>
 
-                    <!-- Far misty mountain range -->
-                    <Path Data="M 0,430 L 95,335 L 185,375 L 290,285 L 395,348 L 510,275 L 620,338 L 735,290 L 845,352 L 980,295 L 980,600 L 0,600 Z"
-                          Fill="#26FFFFFF" Opacity="0.22"/>
-                    <!-- Mid sharp mountain ridge -->
-                    <Path Data="M 0,470 L 130,360 L 235,418 L 350,338 L 460,406 L 560,352 L 690,418 L 800,328 L 910,398 L 980,360 L 980,600 L 0,600 Z"
-                          Fill="#FF102442" Opacity="0.72"/>
-                    <!-- Foreground dark peaks -->
-                    <Path Data="M 0,515 L 110,432 L 210,492 L 320,442 L 450,515 L 595,436 L 740,505 L 885,425 L 980,478 L 980,600 L 0,600 Z"
-                          Fill="#FF0A162C" Opacity="0.90"/>
-
-                    <!-- Left vertical ruler tick gauge matching reference screenshot -->
-                    <Line X1="26" Y1="108" X2="44" Y2="108" Stroke="#B3FFFFFF" StrokeThickness="1.8"/>
-                    <Line X1="26" Y1="128" X2="34" Y2="128" Stroke="#55FFFFFF" StrokeThickness="1"/>
-                    <Line X1="26" Y1="148" X2="38" Y2="148" Stroke="#66FFFFFF" StrokeThickness="1.1"/>
-                    <Line X1="26" Y1="168" X2="34" Y2="168" Stroke="#55FFFFFF" StrokeThickness="1"/>
-                    <Line X1="26" Y1="188" X2="44" Y2="188" Stroke="#88FFFFFF" StrokeThickness="1.4"/>
-                    <Line X1="26" Y1="208" X2="34" Y2="208" Stroke="#55FFFFFF" StrokeThickness="1"/>
-                    <Line X1="26" Y1="228" X2="38" Y2="228" Stroke="#66FFFFFF" StrokeThickness="1.1"/>
-                    <Line X1="26" Y1="248" X2="34" Y2="248" Stroke="#55FFFFFF" StrokeThickness="1"/>
-                    <Line X1="26" Y1="268" X2="44" Y2="268" Stroke="#88FFFFFF" StrokeThickness="1.4"/>
-                    <Line X1="26" Y1="288" X2="34" Y2="288" Stroke="#55FFFFFF" StrokeThickness="1"/>
-                    <Line X1="26" Y1="308" X2="38" Y2="308" Stroke="#66FFFFFF" StrokeThickness="1.1"/>
-                    <Line X1="26" Y1="328" X2="34" Y2="328" Stroke="#55FFFFFF" StrokeThickness="1"/>
-                    <Line X1="26" Y1="348" X2="50" Y2="348" Stroke="#E6FFFFFF" StrokeThickness="2.4"/>
-                    <Line X1="26" Y1="368" X2="34" Y2="368" Stroke="#55FFFFFF" StrokeThickness="1"/>
-                    <Line X1="26" Y1="388" X2="38" Y2="388" Stroke="#66FFFFFF" StrokeThickness="1.1"/>
-                    <Line X1="26" Y1="408" X2="34" Y2="408" Stroke="#55FFFFFF" StrokeThickness="1"/>
-                    <Line X1="26" Y1="428" X2="44" Y2="428" Stroke="#88FFFFFF" StrokeThickness="1.4"/>
-                    <Line X1="26" Y1="448" X2="34" Y2="448" Stroke="#55FFFFFF" StrokeThickness="1"/>
-                    <Line X1="26" Y1="468" X2="38" Y2="468" Stroke="#66FFFFFF" StrokeThickness="1.1"/>
-                    <Line X1="26" Y1="488" X2="34" Y2="488" Stroke="#55FFFFFF" StrokeThickness="1"/>
-                    <Line X1="26" Y1="508" X2="44" Y2="508" Stroke="#B3FFFFFF" StrokeThickness="1.6"/>
-                </Canvas>
-
-                <!-- Top-right subtle close icon -->
-                <Button HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,12,14,0" Width="32" Height="30"
-                        Style="{StaticResource CaptionBtn}" Content="✕" FontSize="13" Panel.ZIndex="40"
-                        ToolTip="Close" Click="DlClose_Click"/>
-
-                <!-- Main Centered Column (fits cleanly inside 980x600 with zero clipping!) -->
-                <Grid Margin="78,24,78,16">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="*"/>
-                        <RowDefinition Height="Auto"/>
-                    </Grid.RowDefinitions>
-
-                    <!-- Hero Heading & Subtitle + Discreet Engine Toggle -->
-                    <Grid Grid.Row="0" Margin="0,0,0,12">
-                        <StackPanel>
-                            <TextBlock Text="Private on this PC" FontSize="31" FontWeight="Bold" Foreground="#F8FAFC"/>
-                            <TextBlock x:Name="DlSubtitleText" Text="Your screen and voice stay here. Works offline once downloaded." FontSize="13.5" Foreground="#C8D7EC" Margin="0,3,0,0"/>
-                        </StackPanel>
-                        <!-- Discreet engine / tier picker aligned right -->
-                        <StackPanel HorizontalAlignment="Right" VerticalAlignment="Bottom" Orientation="Horizontal">
-                            <RadioButton x:Name="DlEngineGguf" Content="Private GGUF" GroupName="dleng" IsChecked="True" Foreground="#DCE7F7" FontSize="10.8" Margin="0,0,12,0" VerticalAlignment="Center" Checked="DlEngineOrTierChanged"/>
-                            <RadioButton x:Name="DlEngineOllama" Content="Ollama" GroupName="dleng" Foreground="#93C5FD" FontSize="10.8" Margin="0,0,12,0" VerticalAlignment="Center" Checked="DlEngineOrTierChanged"/>
-                            <ComboBox x:Name="DlTierCombo" Width="118" Height="25" FontSize="10.5" SelectionChanged="DlEngineOrTierChanged"/>
-                        </StackPanel>
-                    </Grid>
-
-                    <!-- Translucent Frosted Glass Checklist Card (exact reference match!) -->
-                    <Border Grid.Row="1" CornerRadius="16" Background="#591C3254" BorderBrush="#2EFFFFFF" BorderThickness="1" Padding="24,13,24,14">
-                        <StackPanel>
-                            <!-- Row 1: Enough memory -->
-                            <Grid Margin="0,0,0,10">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <Border x:Name="DlRamBadge" Width="30" Height="30" CornerRadius="15" Background="#34D399" Margin="0,0,14,0" VerticalAlignment="Center">
-                                    <TextBlock x:Name="DlRamCheck" Text="✓" FontSize="15" FontWeight="Bold" Foreground="#063326" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-1,0,0"/>
-                                </Border>
-                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                    <TextBlock Text="Enough memory" FontSize="14.8" FontWeight="SemiBold" Foreground="#F8FAFC"/>
-                                    <TextBlock x:Name="DlRamNeedText" Text="Needs 8 GB" FontSize="11.5" Foreground="#B4C6DE" Margin="0,1,0,0"/>
-                                </StackPanel>
-                                <TextBlock Grid.Column="2" x:Name="DlRamChip" Text="16 GB" FontSize="13" FontWeight="Medium" Foreground="#E2E8F0" VerticalAlignment="Center"/>
-                            </Grid>
-
-                            <Rectangle Height="1" Fill="#24FFFFFF" Margin="0,0,0,10"/>
-
-                            <!-- Row 2: Enough storage -->
-                            <Grid Margin="0,0,0,10">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <Border x:Name="DlDiskBadge" Width="30" Height="30" CornerRadius="15" Background="#34D399" Margin="0,0,14,0" VerticalAlignment="Center">
-                                    <TextBlock x:Name="DlDiskCheck" Text="✓" FontSize="15" FontWeight="Bold" Foreground="#063326" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-1,0,0"/>
-                                </Border>
-                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                    <TextBlock Text="Enough storage" FontSize="14.8" FontWeight="SemiBold" Foreground="#F8FAFC"/>
-                                    <TextBlock x:Name="DlDiskNeedText" Text="Needs 3 GB free" FontSize="11.5" Foreground="#B4C6DE" Margin="0,1,0,0"/>
-                                </StackPanel>
-                                <TextBlock Grid.Column="2" x:Name="DlDiskChip" Text="151.7 GB free" FontSize="13" FontWeight="Medium" Foreground="#E2E8F0" VerticalAlignment="Center"/>
-                            </Grid>
-
-                            <Rectangle Height="1" Fill="#24FFFFFF" Margin="0,0,0,10"/>
-
-                            <!-- Row 3: Model download + Liquid-Wave Orb -->
-                            <Grid Margin="0,0,0,10">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <!-- Animated Liquid-Wave Download Ring (↓ -> rising waves + arc -> ✓) -->
-                                <local:LiquidDownloadRingControl x:Name="DlLiquidRing" Width="42" Height="42" Margin="-5,0,11,0" VerticalAlignment="Center"/>
-                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                    <TextBlock x:Name="DlItemNameText" Text="Qwen3-4B (Offline Pack)" FontSize="15.5" FontWeight="SemiBold" Foreground="#F8FAFC"/>
-                                    <TextBlock x:Name="DlStatusDetailText" Text="Good at offline commands and local editing. Optional cloud AI helps with longer web tasks." FontSize="11.8" Foreground="#B4C6DE" Margin="0,1,0,0" TextTrimming="CharacterEllipsis"/>
-                                </StackPanel>
-                                <TextBlock Grid.Column="2" x:Name="DlSpeedEtaText" Text="0.0 of 2.8 GB" FontSize="13.5" FontWeight="Medium" Foreground="#E2E8F0" VerticalAlignment="Center"/>
-                            </Grid>
-
-                            <!-- Sleek thin horizontal progress bar with glowing white dot head -->
-                            <Grid x:Name="DlTrackGrid" Height="10">
-                                <Border Height="3" CornerRadius="1.5" Background="#38FFFFFF" VerticalAlignment="Center"/>
-                                <Border x:Name="DlProgressFill" Height="3" CornerRadius="1.5" Background="#F8FAFC" HorizontalAlignment="Left" VerticalAlignment="Center" Width="6"/>
-                                <Ellipse x:Name="DlProgressDot" Width="8" Height="8" Fill="#FFFFFF" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="2,0,0,0">
-                                    <Ellipse.Effect>
-                                        <DropShadowEffect Color="#93C5FD" BlurRadius="8" ShadowDepth="0" Opacity="0.95"/>
-                                    </Ellipse.Effect>
-                                </Ellipse>
-                            </Grid>
-                        </StackPanel>
-                    </Border>
-
-                    <!-- Embedded Playable Offline Mini-Game cleanly beneath the checklist card -->
-                    <local:NeonPongControl Grid.Row="2" x:Name="PongGame" Margin="0,10,0,0"/>
-
-                    <!-- Flexible spacer -->
-                    <Border Grid.Row="3"/>
-
-                    <!-- Bottom Action Bar matching reference: '<' back button | Cancel | Solid white pill CTA -->
-                    <Grid Grid.Row="4" Margin="0,8,0,2">
-                        <Button Width="42" Height="38" HorizontalAlignment="Left" Background="#401D3252" BorderBrush="#2EFFFFFF" BorderThickness="1"
-                                Foreground="#F1F5F9" FontSize="18" Cursor="Hand" ToolTip="Back to Settings" Click="DlClose_Click">
+                    <!-- Size readout + glowing circular Pause/Cancel button -->
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,12,0,16">
+                        <TextBlock x:Name="DlSpeedEtaText" Text="2.04 GB of 3.00 GB" FontSize="16" FontWeight="SemiBold"
+                                   Foreground="#8CD4FF" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                        <Button x:Name="DlPauseBtn" Width="34" Height="34" Cursor="Hand" ToolTip="Pause / Cancel download" Click="DlCancel_Click">
                             <Button.Template>
                                 <ControlTemplate TargetType="Button">
-                                    <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="10">
-                                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-2,1,0"/>
+                                    <Border CornerRadius="17" Background="#400E2C66" BorderBrush="#AA8FD8FF" BorderThickness="1.2">
+                                        <Border.Effect>
+                                            <DropShadowEffect Color="#0088FF" BlurRadius="10" ShadowDepth="0" Opacity="0.7"/>
+                                        </Border.Effect>
+                                        <TextBlock x:Name="DlPauseIcon" Text="❚❚" FontSize="10.5" Foreground="#FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-1,0,0"/>
                                     </Border>
                                 </ControlTemplate>
                             </Button.Template>
-                            ‹
                         </Button>
+                    </StackPanel>
 
-                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                            <Button x:Name="DlCancelBtn" Content="Cancel" Background="Transparent" BorderThickness="0"
-                                    Foreground="#E2E8F0" FontSize="13.5" FontWeight="Medium" Cursor="Hand" Padding="10,6" Margin="0,0,14,0" Click="DlCancel_Click">
-                                <Button.Template>
-                                    <ControlTemplate TargetType="Button">
-                                        <Border Background="Transparent" Padding="{TemplateBinding Padding}">
-                                            <TextBlock Text="{TemplateBinding Content}" TextDecorations="Underline" Foreground="{TemplateBinding Foreground}"/>
-                                        </Border>
-                                    </ControlTemplate>
-                                </Button.Template>
-                            </Button>
-                            <Button x:Name="DlStartBtn" Content="Continue while it downloads" Height="42" Padding="24,0"
-                                    Background="#FFFFFF" Foreground="#0B1933" BorderThickness="0"
-                                    FontSize="14" FontWeight="Bold" Cursor="Hand" Click="DlPrimaryCta_Click">
-                                <Button.Template>
-                                    <ControlTemplate TargetType="Button">
-                                        <Border x:Name="Pill" Background="{TemplateBinding Background}" CornerRadius="11" Padding="{TemplateBinding Padding}">
-                                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                        </Border>
-                                        <ControlTemplate.Triggers>
-                                            <Trigger Property="IsMouseOver" Value="True">
-                                                <Setter TargetName="Pill" Property="Background" Value="#EAF2FF"/>
-                                            </Trigger>
-                                        </ControlTemplate.Triggers>
-                                    </ControlTemplate>
-                                </Button.Template>
-                            </Button>
+                    <!-- Primary glowing glass pill: Play while you wait > (opens embedded Neon Pong!) -->
+                    <Button x:Name="DlPlayWaitBtn" Style="{StaticResource GlassPillBtn}" Width="292" Height="46" Click="DlTogglePong_Click">
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <Path Data="M 4,6 L 20,6 A 4,4 0 0 1 24,10 L 24,14 A 4,4 0 0 1 20,18 L 16,18 L 14,15 L 10,15 L 8,18 L 4,18 A 4,4 0 0 1 0,14 L 0,10 A 4,4 0 0 1 4,6 Z M 6,9.5 L 6,14.5 M 3.5,12 L 8.5,12"
+                                  Stroke="#FFFFFF" StrokeThickness="1.6" Fill="Transparent" Width="22" Height="16" Stretch="Uniform" Margin="0,0,11,0"/>
+                            <TextBlock Text="Play while you wait" FontSize="16" FontWeight="SemiBold" Foreground="#FFFFFF" VerticalAlignment="Center"/>
+                            <TextBlock Text="  ›" FontSize="19" FontWeight="Bold" Foreground="#E2EEFF" VerticalAlignment="Center" Margin="6,-2,0,0"/>
                         </StackPanel>
-                    </Grid>
-                </Grid>
+                    </Button>
+
+                    <!-- Thin progress track & metadata kept alive cleanly for code-behind binding (collapsed on default hero view) -->
+                    <StackPanel Margin="0,12,0,0" HorizontalAlignment="Center" Opacity="0.9">
+                        <Grid x:Name="DlTrackGrid" Width="292" Height="6" Visibility="Collapsed">
+                            <Border Height="3" CornerRadius="1.5" Background="#38FFFFFF" VerticalAlignment="Center"/>
+                            <Border x:Name="DlProgressFill" Height="3" CornerRadius="1.5" Background="#38BDF8" HorizontalAlignment="Left" VerticalAlignment="Center" Width="6"/>
+                            <Ellipse x:Name="DlProgressDot" Width="8" Height="8" Fill="#FFFFFF" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="2,0,0,0"/>
+                        </Grid>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,2,0,0">
+                            <Border x:Name="DlRamBadge" Width="18" Height="18" CornerRadius="9" Background="#34D399" Margin="0,0,5,0">
+                                <TextBlock x:Name="DlRamCheck" Text="✓" FontSize="10" FontWeight="Bold" Foreground="#063326" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <TextBlock x:Name="DlRamChip" Text="16 GB" FontSize="10.5" Foreground="#C8DCFF" VerticalAlignment="Center" Margin="0,0,14,0"/>
+                            <Border x:Name="DlDiskBadge" Width="18" Height="18" CornerRadius="9" Background="#34D399" Margin="0,0,5,0">
+                                <TextBlock x:Name="DlDiskCheck" Text="✓" FontSize="10" FontWeight="Bold" Foreground="#063326" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <TextBlock x:Name="DlDiskChip" Text="151.7 GB free" FontSize="10.5" Foreground="#C8DCFF" VerticalAlignment="Center" Margin="0,0,14,0"/>
+                            <TextBlock x:Name="DlItemNameText" Text="Qwen3-4B + Speech" FontSize="10.5" Foreground="#8CC8FF" VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <TextBlock x:Name="DlSubtitleText" Visibility="Collapsed"/>
+                        <TextBlock x:Name="DlRamNeedText" Visibility="Collapsed"/>
+                        <TextBlock x:Name="DlDiskNeedText" Visibility="Collapsed"/>
+                        <TextBlock x:Name="DlStatusDetailText" Visibility="Collapsed"/>
+                    </StackPanel>
+                </StackPanel>
+
+                <!-- Subtle bottom left/right controls for Back + Continue in background -->
+                <Button Width="36" Height="34" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="20,0,0,16"
+                        Style="{StaticResource GlassPillBtn}" FontSize="18" ToolTip="Back to Settings" Click="DlClose_Click" Content="‹" Panel.ZIndex="12"/>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,20,16" Panel.ZIndex="12">
+                    <Button x:Name="DlCancelBtn" Content="Cancel" Background="Transparent" BorderThickness="0" Foreground="#C8DCFF"
+                            FontSize="11.5" Cursor="Hand" Margin="0,0,12,0" Click="DlCancel_Click"/>
+                    <Button x:Name="DlStartBtn" Style="{StaticResource PrimaryBlueBtn}" Height="32" Padding="14,0" FontSize="11.5"
+                            Content="Continue while it downloads" Click="DlPrimaryCta_Click"/>
+                </StackPanel>
+
+                <!-- Toggleable Neon Pong Overlay Drawer (opens when user clicks 'Play while you wait >') -->
+                <Border x:Name="PongDrawer" Visibility="Collapsed" Background="#D8020B26" Panel.ZIndex="30">
+                    <Border Width="760" HorizontalAlignment="Center" VerticalAlignment="Center"
+                            CornerRadius="20" Background="#CC061638" BorderBrush="#667CC8FF" BorderThickness="1.2" Padding="20,14">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,10">
+                                <TextBlock Text="Neon Pong — Play while NexPilot downloads" FontSize="16" FontWeight="Bold" Foreground="#FFFFFF" VerticalAlignment="Center"/>
+                                <Button HorizontalAlignment="Right" Width="32" Height="30" Style="{StaticResource CaptionBtn}" Content="✕" Click="DlTogglePong_Click"/>
+                            </Grid>
+                            <local:NeonPongControl x:Name="PongGame"/>
+                        </StackPanel>
+                    </Border>
+                </Border>
             </Grid>
         </Grid>
     </Border>
