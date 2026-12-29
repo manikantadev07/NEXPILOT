@@ -200,6 +200,28 @@ public sealed class BlenderKnowledgeStore
         return sb.ToString().TrimEnd();
     }
 
+    public int ExportTrainingDatasetJsonl(string outputPath)
+    {
+        var idx = Load();
+        var dir = Path.GetDirectoryName(outputPath);
+        if (!string.IsNullOrWhiteSpace(dir)) Directory.CreateDirectory(dir);
+        int count = 0;
+        using var sw = new StreamWriter(outputPath, append: false, new UTF8Encoding(false));
+        foreach (var c in idx.Chunks)
+        {
+            var tagHint = c.Tags.Count > 0 ? $" using {string.Join(", ", c.Tags.Take(4))}" : "";
+            var row = new
+            {
+                instruction = $"Explain and execute the Blender 5.x workflow step from '{c.SourceTitle}'{tagHint}.",
+                input = string.IsNullOrWhiteSpace(c.TimestampRange) ? "Blender 5.x" : $"Timestamp: {c.TimestampRange}",
+                output = c.Text
+            };
+            sw.WriteLine(JsonSerializer.Serialize(row));
+            count++;
+        }
+        return count;
+    }
+
     public static string? ExtractYouTubeVideoId(string? url)
     {
         if (string.IsNullOrWhiteSpace(url)) return null;

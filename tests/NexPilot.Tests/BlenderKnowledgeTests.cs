@@ -78,6 +78,13 @@ public sealed class BlenderKnowledgeTests
                 "Add Subdivision Surface modifier level 2 on wooden chair legs.", isSrtOrVtt: false);
             Assert.Equal(2, store.GetCounts().Sources);
 
+            var jsonlPath = Path.Combine(tmp, "blender_training.jsonl");
+            int exported = store.ExportTrainingDatasetJsonl(jsonlPath);
+            Assert.True(exported >= 2);
+            var lines = File.ReadAllLines(jsonlPath);
+            Assert.Equal(exported, lines.Length);
+            Assert.Contains("\"instruction\"", lines[0]);
+
             Assert.True(store.RemoveSource(s2.Id));
             Assert.Single(store.ListSources());
         }

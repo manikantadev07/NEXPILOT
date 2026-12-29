@@ -53,6 +53,21 @@ public sealed record SupabaseTaskHistoryItem(
     [property: JsonPropertyName("duration_ms")] long DurationMs
 );
 
+public sealed record SupabaseBlenderKnowledgeRow(
+    [property: JsonPropertyName("slug")] string Slug,
+    [property: JsonPropertyName("source_title")] string SourceTitle,
+    [property: JsonPropertyName("source_url")] string? SourceUrl,
+    [property: JsonPropertyName("source_kind")] string SourceKind,
+    [property: JsonPropertyName("timestamp_range")] string? TimestampRange,
+    [property: JsonPropertyName("instruction")] string Instruction,
+    [property: JsonPropertyName("input_context")] string InputContext,
+    [property: JsonPropertyName("recipe_text")] string RecipeText,
+    [property: JsonPropertyName("tags")] string[] Tags,
+    [property: JsonPropertyName("language")] string Language,
+    [property: JsonPropertyName("is_public")] bool IsPublic,
+    [property: JsonPropertyName("owner_id")] string? OwnerId = null
+);
+
 /// <summary>
 /// Lightweight Supabase PostgREST client for shared zero-AI workflows and opt-in public Q&A caching.
 /// Never stores or sends private browser history, passwords, cookies, or personal emails.
@@ -204,6 +219,73 @@ public sealed class SupabaseClient : IDisposable
             var json = JsonSerializer.Serialize(entry);
             using var req = BuildRequest(HttpMethod.Post, supabaseUrl, "/rest/v1/knowledge_cache", anonKey, json);
             req.Headers.Add("Prefer", "resolution=ignore-duplicates,return=minimal");
+            using var resp = await _http.SendAsync(req, ct);
+            return resp.IsSuccessStatusCode;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public async Task<IReadOnlyList<SupabaseBlenderKnowledgeRow>> SearchBlenderKnowledgeAsync(
+        string supabaseUrl,
+        string anonKey,
+        string query,
+        string? accessToken = null,
+        int limit = 3,
+        CancellationToken ct = default)
+    {
+        if (!IsValidSupabaseUrl(supabaseUrl) || string.IsNullOrWhiteSpace(anonKey) || string.IsNullOrWhiteSpace(query))
+            return Array.Empty<SupabaseBlenderKnowledgeRow>();
+
+        var keywords = Regex.Matches(query.ToLowerInvariant(), @"[a-z0-9]{3,}")
+            .Select(m => m.Value)
+            .Distinct()
+            .Take(5)
+            .ToArray();
+        if (keywords.Length == 0) return Array.Empty<SupabaseBlenderKnowledgeRow>();
+
+        try
+        {
+            var tsQuery = Uri.EscapeDataString(string.Join(" | ", keywords));
+            var path = $"/rest/v1/blender_knowledge?tsv=fts(simple).{tsQuery}&select=slug,source_title,source_url,source_kind,timestamp_range,instruction,input_context,recipe_text,tags,language,is_public&limit={Math.Clamp(limit, 1, 8)}";
+            using var req = BuildRequest(HttpMethod.Get, supabaseUrl, path, anonKey);
+            if (!string.IsNullOrWhiteSpace(accessToken))
+            {
+                req.Headers.Remove("Authorization");
+                req.Headers.Add("Authorization", $"Bearer {accessToken.Trim()}");
+            }
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(1500);
+            using var resp = await _http.SendAsync(req, timeoutCts.Token);
+            if (!resp.IsSuccessStatusCode) return Array.Empty<SupabaseBlenderKnowledgeRow>();
+            var body = await resp.Content.ReadAsStringAsync(timeoutCts.Token);
+            return JsonSerializer.Deserialize<List<SupabaseBlenderKnowledgeRow>>(body) ?? [];
+        }
+        catch
+        {
+            return Array.Empty<SupabaseBlenderKnowledgeRow>();
+        }
+    }
+
+    public async Task<bool> UpsertPrivateBlenderKnowledgeAsync(
+        string supabaseUrl,
+        string anonKey,
+        string accessToken,
+        SupabaseBlenderKnowledgeRow row,
+        CancellationToken ct = default)
+    {
+        if (!IsValidSupabaseUrl(supabaseUrl) || string.IsNullOrWhiteSpace(anonKey) || string.IsNullOrWhiteSpace(accessToken))
+            return false;
+        try
+        {
+            var safeRow = row with { IsPublic = false };
+            var json = JsonSerializer.Serialize(safeRow);
+            using var req = BuildRequest(HttpMethod.Post, supabaseUrl, "/rest/v1/blender_knowledge?on_conflict=slug", anonKey, json);
+            req.Headers.Remove("Authorization");
+            req.Headers.Add("Authorization", $"Bearer {accessToken.Trim()}");
+            req.Headers.Add("Prefer", "resolution=merge-duplicates,return=minimal");
             using var resp = await _http.SendAsync(req, ct);
             return resp.IsSuccessStatusCode;
         }

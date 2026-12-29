@@ -1261,6 +1261,21 @@ public sealed class AssistantController : IActionExecutor, IDisposable
 
         var tutChunks = _blenderKb.SearchRelevantChunks(prompt, maxResults: 3);
         var tutContext = BlenderKnowledgeStore.FormatPromptContext(tutChunks);
+        if (OfflinePolicy.AllowsNetwork(_settings))
+        {
+            var sbKb = GetSupabaseAuth();
+            if (sbKb.Ready)
+            {
+                var cloudRows = await _supabase.SearchBlenderKnowledgeAsync(sbKb.Url!, sbKb.AnonKey!, prompt, limit: 3, ct: ct);
+                if (cloudRows.Count > 0)
+                {
+                    var cloudCtx = string.Join("\n", cloudRows.Select(r => $"- [{r.SourceTitle}]: {r.RecipeText}"));
+                    tutContext = string.IsNullOrWhiteSpace(tutContext)
+                        ? "Relevant steps from Supabase cloud Blender knowledge base:\n" + cloudCtx
+                        : tutContext + "\n\nCloud Blender knowledge base:\n" + cloudCtx;
+                }
+            }
+        }
         var blenderSysPrompt =
             "Write a clean, safe Blender 3.x/4.x/5.x Python script using ONLY `bpy` and `math` (optionally `mathutils`). " +
             "Use detailed geometry, PBR Principled BSDF materials, smooth shading, sun + area studio lighting, and a framed camera. " +
