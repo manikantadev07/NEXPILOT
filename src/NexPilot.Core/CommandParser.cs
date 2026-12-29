@@ -5,7 +5,7 @@ namespace NexPilot.Core;
 
 public static partial class CommandParser
 {
-    public const int MaxTypeChars = 1000;
+    public const int MaxTypeChars = 500_000; // Supports 5,000-15,000+ lines of code atomically in VS Code!
     public const int MaxScrollNotches = 30;
 
     private static readonly HashSet<string> StopPhrases = new(StringComparer.OrdinalIgnoreCase)

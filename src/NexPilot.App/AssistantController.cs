@@ -2082,12 +2082,28 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         if (caretBounds is not null) _cue.ShowPointerAt(caretBounds);
         try
         {
+            var shortTitle = title.Length > 36 ? title[..36] + "..." : title;
+            int lineCount = text.Split('\n').Length;
+            bool useAtomicPaste = text.Length > 250 || lineCount > 4 ||
+                                  (isDirectEditor && text.Contains('\n'));
+
+            if (useAtomicPaste)
+            {
+                bool pasted = await Win32Interop.PasteTextAtomicallyAsync(text, ct, clearExisting, pressEnter);
+                if (pasted)
+                    return new ActionResult(true, AssistantState.Done,
+                        $"Inserted {lineCount:N0} line(s) ({text.Length:N0} chars) into {shortTitle} via atomic paste.");
+                // Fall back to Unicode typing only for modest strings so we never hang 10 minutes on 5k lines!
+                if (text.Length > 4000)
+                    return new ActionResult(false, AssistantState.Error,
+                        $"Clipboard paste failed for large {lineCount:N0}-line block in {shortTitle}. Please retry or paste manually.", "paste_failed");
+            }
+
             await Win32Interop.TypeUnicodeByGraphemeAsync(text, _ => { }, ct, clearExisting, pressEnter);
             await Task.Delay(60, ct);
             var readback = pressEnter ? null : UiAutomationHelper.TryReadFocusedTextValue();
             var snippet = text.Length > 24 ? text[..24] : text;
             bool confirmed = readback is not null && readback.Contains(snippet, StringComparison.OrdinalIgnoreCase);
-            var shortTitle = title.Length > 36 ? title[..36] + "..." : title;
             if (pressEnter)
                 return new ActionResult(true, AssistantState.Done, $"Typed and submitted in {shortTitle}.");
             if (confirmed)
