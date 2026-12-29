@@ -97,9 +97,9 @@ public partial class OverlayWindow : Window
             wa = new Rect(screen.WorkingArea.Left * sx, screen.WorkingArea.Top * sy, screen.WorkingArea.Width * sx, screen.WorkingArea.Height * sy);
         }
 
-        double maxW = Math.Max(300, wa.Width - 24);
+        double maxW = Math.Max(260, wa.Width - 24);
         Width = Math.Min(520, maxW);
-        ReadyBar.Width = Math.Min(288, maxW - 32);
+        ReadyBar.Width = Math.Min(220, maxW - 32);
         StatusPill.Width = Math.Min(448, maxW - 32);
         ReviewCard.Width = Math.Min(480, maxW - 32);
 
@@ -371,7 +371,47 @@ public partial class OverlayWindow : Window
         Win32Interop.SetNonActivating(this, false);
     }
 
-    private void CommandBox_LostFocus(object sender, RoutedEventArgs e) { }
+    private void CommandBox_LostFocus(object sender, RoutedEventArgs e)
+    {
+        // Restore non-activating mode once user finishes typing so clicking other apps never steals focus back.
+        Win32Interop.SetNonActivating(this, true);
+    }
+
+    private void ReadyBar_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        // Ignore clicks on status dot or mic button so their own handlers fire cleanly.
+        var src = e.OriginalSource as DependencyObject;
+        if (IsDescendantOf(src, StatusDotBtn) || IsDescendantOf(src, MicButton)) return;
+        ActivateForTyping();
+    }
+
+    private void CommandBox_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        ActivateForTyping();
+    }
+
+    private void ActivateForTyping()
+    {
+        var fg = Win32Interop.GetForegroundWindow();
+        var myHwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+        if (fg != IntPtr.Zero && fg != myHwnd)
+            _previousForegroundWindow = fg;
+        Win32Interop.SetNonActivating(this, false);
+        Activate();
+        Win32Interop.ForceForegroundWindow(myHwnd);
+        CommandBox.Focus();
+        Keyboard.Focus(CommandBox);
+    }
+
+    private static bool IsDescendantOf(DependencyObject? node, DependencyObject ancestor)
+    {
+        while (node is not null)
+        {
+            if (ReferenceEquals(node, ancestor)) return true;
+            node = VisualTreeHelper.GetParent(node);
+        }
+        return false;
+    }
 
     private void CommandBox_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {

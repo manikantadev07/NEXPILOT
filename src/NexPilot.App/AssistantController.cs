@@ -918,8 +918,8 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         {
             streamed.Clear();
             reply = cand.Profile.Kind == AiProviderKind.Gemini
-                ? await _gemini.StreamTextAsync(cand.ApiKey!, cand.Model, text, OnStreamDelta, "Be brief and helpful. Respond in the user's single language (Telugu or English) in plain spoken sentences.")
-                : await _multiAi.StreamTextAsync(cand.Profile, cand.ApiKey, cand.BaseUrl, cand.Model, text, OnStreamDelta, "Be brief and helpful. Respond in the user's single language (Telugu or English) in plain spoken sentences.");
+                ? await _gemini.StreamTextAsync(cand.ApiKey!, cand.Model, text, OnStreamDelta, "You are NexPilot, a Windows desktop AI assistant that CAN control the screen, click buttons, open apps, and edit media. Never claim you cannot click or control the screen. Be brief and helpful in the user's single language (Telugu or English) in plain spoken sentences.")
+                : await _multiAi.StreamTextAsync(cand.Profile, cand.ApiKey, cand.BaseUrl, cand.Model, text, OnStreamDelta, "You are NexPilot, a Windows desktop AI assistant that CAN control the screen, click buttons, open apps, and edit media. Never claim you cannot click or control the screen. Be brief and helpful in the user's single language (Telugu or English) in plain spoken sentences.");
             if (reply.Ok)
             {
                 winnerLabel = cand.Label;
@@ -1954,13 +1954,32 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         return GetGeminiAuth().HasAny;
     }
 
-    public async Task<ActionResult> ExecuteClickScreenTargetAsync(string targetDescription, ExecutionContextSnapshot ctx, CancellationToken ct, string button = "left")
+    public Task<ActionResult> ExecuteClickScreenTargetAsync(string targetDescription, ExecutionContextSnapshot ctx, CancellationToken ct, string button = "left") =>
+        ExecuteClickScreenTargetInAppAsync(targetDescription, null, ctx, ct, button);
+
+    public async Task<ActionResult> ExecuteClickScreenTargetInAppAsync(string targetDescription, string? appHint, ExecutionContextSnapshot ctx, CancellationToken ct, string button = "left")
     {
         ct.ThrowIfCancellationRequested();
+        var activeHwnd = ctx.ActiveWindowHandle;
+        if (!string.IsNullOrWhiteSpace(appHint))
+        {
+            var curTitle = Win32Interop.GetWindowTitle(activeHwnd);
+            var curProc = Win32Interop.GetWindowProcessName(activeHwnd) ?? "";
+            if (!curTitle.Contains(appHint, StringComparison.OrdinalIgnoreCase) &&
+                !curProc.Contains(appHint, StringComparison.OrdinalIgnoreCase))
+            {
+                if (_apps.TryFocusExistingWindow(appHint))
+                {
+                    await Task.Delay(200, ct);
+                    activeHwnd = Win32Interop.GetForegroundWindow();
+                }
+            }
+        }
+
         // 1. Ranked UI Automation lookup -> glide the real mouse arrow smoothly, hover, and click physically!
         if (button == "left")
         {
-            var uia = UiAutomationHelper.FindNamedControlBounds(ctx.ActiveWindowHandle, targetDescription);
+            var uia = UiAutomationHelper.FindNamedControlBounds(activeHwnd, targetDescription);
             if (uia.Ok && uia.Bounds is not null)
             {
                 var r = uia.Bounds.Value;
@@ -1972,31 +1991,34 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             }
         }
 
-        if (!OfflinePolicy.AllowsNetwork(_settings))
+        // 2. Fast local Windows.Media.Ocr bounding-box match (ALWAYS runs BEFORE cloud vision!
+        //    Handles Qt/GPU-rendered apps like VN Editor, CapCut, DaVinci, Blender, dark tiles with ZERO API quota/503!).
+        var ocrShot = ScreenHelper.CaptureActiveScreen();
+        if (ocrShot is not null)
         {
-            var localShot = ScreenHelper.CaptureActiveScreen();
-            if (localShot is null)
-                return new ActionResult(false, AssistantState.Error, "Could not capture the screen for local OCR.");
-            var localCapRect = new Rect(localShot.ScreenBounds.Left, localShot.ScreenBounds.Top, localShot.ScreenBounds.Width, localShot.ScreenBounds.Height);
-            var localHit = await ScreenHelper.FindTextBoundsWithWindowsOcrAsync(localShot.JpegBytes, targetDescription, localCapRect, ct);
-            if (localHit.Found && localHit.ScreenRect is not null)
+            var ocrCapRect = new Rect(ocrShot.ScreenBounds.Left, ocrShot.ScreenBounds.Top, ocrShot.ScreenBounds.Width, ocrShot.ScreenBounds.Height);
+            var ocrHit = await ScreenHelper.FindTextBoundsWithWindowsOcrAsync(ocrShot.JpegBytes, targetDescription, ocrCapRect, ct);
+            if (ocrHit.Found && ocrHit.ScreenRect is not null)
             {
-                var or = localHit.ScreenRect.Value;
+                var or = ocrHit.ScreenRect.Value;
                 int ox = (int)Math.Round(or.Left + or.Width / 2.0);
                 int oy = (int)Math.Round(or.Top + or.Height / 2.0);
-                if (!await MoveHoverAndClickAsync(ox, oy, or, button, ct, label: localHit.MatchedText))
+                if (!await MoveHoverAndClickAsync(ox, oy, or, button, ct, label: ocrHit.MatchedText))
                     return new ActionResult(false, AssistantState.Interrupted, "Click cancelled because you moved the mouse.");
                 var verbOcr = button switch { "double" => "Double-clicked", "right" => "Right-clicked", _ => "Clicked" };
-                return new ActionResult(true, AssistantState.Done, $"{verbOcr} {localHit.MatchedText} (local OCR).");
+                AppLogger.Info("Click", $"Local OCR clicked '{ocrHit.MatchedText}' ({ox},{oy}) target='{targetDescription}'");
+                return new ActionResult(true, AssistantState.Done, $"{verbOcr} {ocrHit.MatchedText}.");
             }
-            return new ActionResult(false, AssistantState.Error, $"Control '{targetDescription}' not found offline via UI Automation or Windows OCR.");
         }
 
+        if (!OfflinePolicy.AllowsNetwork(_settings))
+            return new ActionResult(false, AssistantState.Error, $"Control '{targetDescription}' not found offline via UI Automation or Windows OCR.");
+
         if (!HasAnyVisionAuth())
-            return new ActionResult(false, AssistantState.Error, $"Control '{targetDescription}' not found. Add an AI API key, Ollama, or Proxy token in Settings.");
+            return new ActionResult(false, AssistantState.Error, $"Could not find '{targetDescription}' on screen via UI Automation or OCR. Make sure it is visible or configure a Vision AI key in Settings.");
 
         var enriched = EnrichVisionTargetDescription(targetDescription);
-        var title = Win32Interop.GetWindowTitle(ctx.ActiveWindowHandle);
+        var title = Win32Interop.GetWindowTitle(activeHwnd);
         bool isYouTubeAction = title.Contains("YouTube", StringComparison.OrdinalIgnoreCase) &&
             (targetDescription.Contains("like", StringComparison.OrdinalIgnoreCase) ||
              targetDescription.Contains("subscribe", StringComparison.OrdinalIgnoreCase) ||

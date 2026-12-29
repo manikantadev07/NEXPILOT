@@ -37,7 +37,7 @@ export async function GET(request) {
   return jsonResponse({
     ok: true,
     service: "nexpilot-proxy",
-    version: "18.3.0",
+    version: "18.4.0",
     configuredCount,
     proxyAuthToken: Boolean(process.env.NEXPILOT_PROXY_TOKEN?.trim()),
     failoverOrder,

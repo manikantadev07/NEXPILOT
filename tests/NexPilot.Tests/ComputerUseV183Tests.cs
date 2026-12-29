@@ -168,4 +168,38 @@ public sealed class ComputerUseV183Tests
         Assert.Equal(new Version(2, 0), client.DefaultRequestVersion);
         Assert.Equal(HttpVersionPolicy.RequestVersionOrLower, client.DefaultVersionPolicy);
     }
+
+    [Theory]
+    [InlineData("Click New Project", ActionType.ClickScreenTarget, "New Project", null)]
+    [InlineData("click on New Project button", ActionType.ClickScreenTarget, "New Project", null)]
+    [InlineData("New Project button click cheyi", ActionType.ClickScreenTarget, "New Project", null)]
+    [InlineData("New Project click chey", ActionType.ClickScreenTarget, "New Project", null)]
+    [InlineData("న్యూ ప్రాజెక్ట్ బటన్ క్లిక్ చెయ్", ActionType.ClickScreenTarget, "New Project", null)]
+    [InlineData("New Project మీద క్లిక్ చేయి", ActionType.ClickScreenTarget, "New Project", null)]
+    [InlineData("VN లో New Project క్లిక్ చెయ్", ActionType.ClickScreenTarget, "New Project", "VN")]
+    [InlineData("VN lo New Project click cheyi", ActionType.ClickScreenTarget, "New Project", "VN")]
+    [InlineData("click New Project in VN", ActionType.ClickScreenTarget, "New Project", "VN")]
+    [InlineData("VN editor lo Export button click cheyi", ActionType.ClickScreenTarget, "Export", "VN")]
+    [InlineData("double click timeline clip", ActionType.DoubleClickScreenTarget, "timeline clip", null)]
+    [InlineData("right click Save", ActionType.RightClickScreenTarget, "Save", null)]
+    [InlineData("New Project నొక్కు", ActionType.ClickScreenTarget, "New Project", null)]
+    public void CommandParser_HandlesNaturalClickPhrasingsAcrossEditors(
+        string command,
+        ActionType expectedType,
+        string expectedTarget,
+        string? expectedAppHint)
+    {
+        var prop = CommandParser.TryParseLocal(command, generation: 1);
+        Assert.NotNull(prop);
+        Assert.Equal(expectedType, prop!.Type);
+        Assert.Equal(expectedTarget, prop.Target);
+        Assert.Equal(expectedAppHint, prop.Reason);
+    }
+
+    [Fact]
+    public void CommandParser_ClickQuestionsDoNotTriggerClicks()
+    {
+        Assert.Null(CommandParser.TryParseLocal("how to click New Project", generation: 1));
+        Assert.Null(CommandParser.TryParseLocal("New Project ఎలా క్లిక్ చేయాలి", generation: 1));
+    }
 }

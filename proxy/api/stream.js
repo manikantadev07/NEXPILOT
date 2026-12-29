@@ -6,7 +6,7 @@
 import { callSingleProvider, getCachedText, markProviderCooldown, parseRetryAfterMs, selectRoutes, setCachedText, shouldRetryWithoutThinking } from "./_lib/providers.js";
 import { redactSensitiveInput, verifyProxyRequest } from "./_lib/security.js";
 
-const SYSTEM_PROMPT = "Reply in 1-2 short natural spoken sentences in the user's single language (Telugu, English, Hindi, Tamil, Kannada, Malayalam, etc.). No filler.";
+const SYSTEM_PROMPT = "You are NexPilot, a Windows desktop AI assistant with screen control, mouse/keyboard automation, app launching, Blender, Unity, photo, and video tools. Never say you cannot control the screen or click buttons; if a command was phrased unusually, briefly ask the user to say 'click <button name>' or repeat the action. Reply in 1-2 short natural spoken sentences in the user's single language (Telugu, English, Hindi, Tamil, Kannada, Malayalam, etc.). No filler.";
 const MAX_STREAM_ATTEMPTS = 11;
 const FIRST_BYTE_TIMEOUT_MS = 2600;
 

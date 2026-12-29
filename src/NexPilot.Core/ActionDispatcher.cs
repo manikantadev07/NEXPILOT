@@ -10,6 +10,8 @@ public interface IActionExecutor
     Task<ActionResult> ExecuteSwitchTabAsync(string direction, string? tabName, int index, ExecutionContextSnapshot ctx, CancellationToken ct);
     Task<ActionResult> ExecuteClickNamedControlAsync(string controlName, ExecutionContextSnapshot ctx, CancellationToken ct);
     Task<ActionResult> ExecuteClickScreenTargetAsync(string targetDescription, ExecutionContextSnapshot ctx, CancellationToken ct, string button = "left");
+    Task<ActionResult> ExecuteClickScreenTargetInAppAsync(string targetDescription, string? appHint, ExecutionContextSnapshot ctx, CancellationToken ct, string button = "left") =>
+        ExecuteClickScreenTargetAsync(targetDescription, ctx, ct, button);
     Task<ActionResult> ExecuteMoveMouseToTargetAsync(string targetDescription, ExecutionContextSnapshot ctx, CancellationToken ct);
     Task<ActionResult> ExecuteDragMouseBetweenTargetsAsync(string fromDescription, string toDescription, ExecutionContextSnapshot ctx, CancellationToken ct);
     Task<ActionResult> ExecuteSystemVolumeAsync(string action, int amount, CancellationToken ct);
@@ -511,19 +513,19 @@ public sealed class ActionDispatcher
 
                 case ActionType.ClickScreenTarget:
                     StateChanged?.Invoke(AssistantState.Opening, $"Finding {proposal.Target}");
-                    var scRes = await _executor.ExecuteClickScreenTargetAsync(proposal.Target!, ctx, ct, "left");
+                    var scRes = await _executor.ExecuteClickScreenTargetInAppAsync(proposal.Target!, proposal.Reason, ctx, ct, "left");
                     StateChanged?.Invoke(scRes.State, scRes.Message);
                     return scRes;
 
                 case ActionType.DoubleClickScreenTarget:
                     StateChanged?.Invoke(AssistantState.Opening, $"Double-clicking {proposal.Target}");
-                    var dcRes = await _executor.ExecuteClickScreenTargetAsync(proposal.Target!, ctx, ct, "double");
+                    var dcRes = await _executor.ExecuteClickScreenTargetInAppAsync(proposal.Target!, proposal.Reason, ctx, ct, "double");
                     StateChanged?.Invoke(dcRes.State, dcRes.Message);
                     return dcRes;
 
                 case ActionType.RightClickScreenTarget:
                     StateChanged?.Invoke(AssistantState.Opening, $"Right-clicking {proposal.Target}");
-                    var rcRes = await _executor.ExecuteClickScreenTargetAsync(proposal.Target!, ctx, ct, "right");
+                    var rcRes = await _executor.ExecuteClickScreenTargetInAppAsync(proposal.Target!, proposal.Reason, ctx, ct, "right");
                     StateChanged?.Invoke(rcRes.State, rcRes.Message);
                     return rcRes;
 

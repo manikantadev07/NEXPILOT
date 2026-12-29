@@ -256,7 +256,7 @@ public sealed class ResourceDownloadManager : IDisposable
             var manifestPath = Path.Combine(modelsRoot, "nex_tier_manifest.json");
             var manifestObj = new
             {
-                appVersion = "18.3.0",
+                appVersion = "18.4.0",
                 tier = plan.TierId.ToString(),
                 tierLabel = plan.TierLabel,
                 ollamaModel = plan.OllamaModelTag,

@@ -296,22 +296,10 @@ public static partial class CommandParser
             return new ActionProposal(id, ActionType.TypeText, generation, Text: text);
         }
 
-        // Click target on screen (vision-assisted when UIA cannot find it)
-        var screenClickMatch = Regex.Match(lower, @"^(?:click|tap)\s+(.+?)\s+on\s+(?:the\s+)?screen$", RegexOptions.IgnoreCase);
-        if (screenClickMatch.Success)
-            return new ActionProposal(id, ActionType.ClickScreenTarget, generation, Target: screenClickMatch.Groups[1].Value.Trim().Trim('"'));
-
-        var teScreenClick = Regex.Match(lower, @"^స్క్రీన్\s*మీద\s+(.+?)\s+(?:క్లిక్\s*చేయి|క్లిక్|నొక్కు)$", RegexOptions.IgnoreCase);
-        if (teScreenClick.Success)
-            return new ActionProposal(id, ActionType.ClickScreenTarget, generation, Target: teScreenClick.Groups[1].Value.Trim().Trim('"'));
-
-        // Click named button/control
-        var clickMatch = Regex.Match(lower, @"^(?:click|press|క్లిక్\s*చేయి|క్లిక్)\s+(?:the\s+)?(.+?)(?:\s+button)?$", RegexOptions.IgnoreCase);
-        if (clickMatch.Success)
-        {
-            var target = clickMatch.Groups[1].Value.Trim().Trim('"');
-            return new ActionProposal(id, ActionType.ClickNamedControl, generation, Target: target);
-        }
+        // Click / double-click / right-click / tap / move mouse (English, Telugu, Romanized Telugu — prefix & suffix!)
+        // Runs BEFORE VideoIntentParser so "VN లో New Project క్లిక్ చెయ్" clicks the button instead of routing to EditVideo!
+        var clickAction = TryParseClickCommand(id, raw, lower, generation);
+        if (clickAction is not null) return clickAction;
 
         // Rich compound voice-controlled video editing studio requests (before bare OpenApp & YouTube shortcuts!)
         if (VideoIntentParser.IsCompoundOrStudioCommand(raw))
@@ -356,6 +344,120 @@ public static partial class CommandParser
                 return new ActionProposal(id, ActionType.OpenSite, generation, Target: "Google", Url: $"https://www.google.com/search?q={Uri.EscapeDataString(q)}");
         }
 
+        return null;
+    }
+
+    private static string NormalizeClickTargetLabel(string raw)
+    {
+        var s = raw.Trim().Trim('"', '\'', '“', '”', '‘', '’', '.', '!', '?');
+        s = Regex.Replace(s, @"^(?:the|a|an|on|at|button|option|icon|tab|item|మీద|పై|బటన్|ఆప్షన్)\s+", "", RegexOptions.IgnoreCase);
+        s = Regex.Replace(s, @"\s+(?:on\s+(?:the\s+)?screen|button|btn|option|icon|tile|card|menu\s*item|item|అనే\s*బటన్|బటన్|ఆప్షన్|ఐకాన్|మీద|పై|ని|ను|కి|నుంచి)$", "", RegexOptions.IgnoreCase).Trim();
+        s = Regex.Replace(s, @"^(?:the|a|an)\s+", "", RegexOptions.IgnoreCase).Trim();
+        return s.ToLowerInvariant() switch
+        {
+            "న్యూ ప్రాజెక్ట్" or "కొత్త ప్రాజెక్ట్" or "new project" => "New Project",
+            "ఎక్స్‌పోర్ట్" or "ఎక్స్పోర్ట్" or "export" => "Export",
+            "ఇంపోర్ట్" or "import" => "Import",
+            "సేవ్" or "save" => "Save",
+            "ఓపెన్" or "open" => "Open",
+            "క్రియేట్" or "create" => "Create",
+            "నెక్స్ట్" or "next" => "Next",
+            "బ్యాక్" or "back" => "Back",
+            "ఓకే" or "ok" => "OK",
+            "క్యాన్సిల్" or "cancel" => "Cancel",
+            "డన్" or "done" => "Done",
+            "సెట్టింగ్స్" or "settings" => "Settings",
+            "ఫైల్" or "file" => "File",
+            "ప్లే" or "play" => "Play",
+            "పాజ్" or "pause" => "Pause",
+            "యాడ్" or "add" => "Add",
+            "సెలెక్ట్" or "select" => "Select",
+            _ => s
+        };
+    }
+
+    private static ActionProposal? TryParseClickCommand(string id, string raw, string lower, long generation)
+    {
+        // Never intercept questions ("how to click X" / "New Project ఎలా క్లిక్ చేయాలి")
+        if (lower.Contains("how to ") || lower.Contains("how do i ") || lower.Contains("ఎలా చేయాలి") || lower.Contains("ఎలా క్లిక్"))
+            return null;
+
+        ActionType mode = ActionType.ClickScreenTarget;
+        string? appHint = null;
+        string body = lower;
+
+        // Detect optional double/right click or hover intent
+        bool isDouble = lower.Contains("double click") || lower.Contains("double-click") || lower.Contains("డబుల్ క్లిక్") || lower.Contains("డబుల్ ట్యాప్");
+        bool isRight = lower.Contains("right click") || lower.Contains("right-click") || lower.Contains("రైట్ క్లిక్");
+        bool isMove = Regex.IsMatch(lower, @"^(?:move\s+(?:the\s+)?mouse\s+to|hover(?:\s+over|\s+on)?)\s+", RegexOptions.IgnoreCase);
+        if (isDouble) mode = ActionType.DoubleClickScreenTarget;
+        else if (isRight) mode = ActionType.RightClickScreenTarget;
+        else if (isMove) mode = ActionType.MoveMouseToTarget;
+
+        // Optional leading app context: "VN లో ...", "VN lo ...", "in VN ...", "Blender లో ..."
+        var leadAppTe = Regex.Match(raw, @"^(?<app>vn(?:\s+editor)?|capcut|premiere(?:\s+pro)?|davinci(?:\s+resolve)?|resolve|blender|unity|photoshop|chrome|edge|notepad|settings|explorer)\s*(?:లో|లొ|lo|inside|in)\s+(?<rest>.+)$", RegexOptions.IgnoreCase);
+        if (leadAppTe.Success)
+        {
+            appHint = NormalizeAppAlias(leadAppTe.Groups["app"].Value.Trim());
+            body = leadAppTe.Groups["rest"].Value.TrimEnd('.', '!', '?').Trim();
+        }
+        else
+        {
+            var trailApp = Regex.Match(raw, @"^(?<rest>.+?)\s+(?:in|inside|on)\s+(?<app>vn(?:\s+editor)?|capcut|premiere(?:\s+pro)?|davinci(?:\s+resolve)?|resolve|blender|unity|photoshop|chrome|edge|notepad|settings)$", RegexOptions.IgnoreCase);
+            if (trailApp.Success && (lower.Contains("click") || lower.Contains("tap") || lower.Contains("press") || lower.Contains("select")))
+            {
+                appHint = NormalizeAppAlias(trailApp.Groups["app"].Value.Trim());
+                body = trailApp.Groups["rest"].Value.TrimEnd('.', '!', '?').Trim();
+            }
+        }
+
+        var bLow = body.ToLowerInvariant();
+        if (isMove)
+        {
+            var mv = Regex.Match(body, @"^(?:move\s+(?:the\s+)?mouse\s+to|hover(?:\s+over|\s+on)?)\s+(?:the\s+)?(.+)$", RegexOptions.IgnoreCase);
+            if (mv.Success)
+            {
+                var target = NormalizeClickTargetLabel(mv.Groups[1].Value);
+                if (!string.IsNullOrWhiteSpace(target))
+                    return new ActionProposal(id, mode, generation, Target: target, Reason: appHint);
+            }
+        }
+
+        // Prefix: "click (on) X", "tap X", "press X button", "double click X", "right click X", "select X button/option", "క్లిక్ చెయ్ X"
+        var screenClickMatch = Regex.Match(body, @"^(?:please\s+)?(?:(?:double|right)[\s-]+)?(?:click|tap|press|hit|select)(?:\s+(?:on|the))*\s+(.+?)(?:\s+on\s+(?:the\s+)?screen)?$", RegexOptions.IgnoreCase);
+        if (screenClickMatch.Success)
+        {
+            var rawT = screenClickMatch.Groups[1].Value.Trim();
+            // Don't hijack "click next tab" or "press enter" (handled earlier!) or bare "press ctrl+s"
+            if (Regex.IsMatch(rawT, @"^(?:ctrl|alt|shift)\+", RegexOptions.IgnoreCase))
+                return null;
+            var target = NormalizeClickTargetLabel(rawT);
+            if (!string.IsNullOrWhiteSpace(target) && target.Length <= 120)
+                return new ActionProposal(id, mode, generation, Target: target, Reason: appHint);
+        }
+
+        var tePrefix = Regex.Match(body, @"^(?:స్క్రీన్\s*మీద\s+)?(?:డబుల్\s+|రైట్\s+)?(?:క్లిక్\s*చేయి|క్లిక్\s*చెయ్|క్లిక్\s*చేయండి|క్లిక్|నొక్కు|ప్రెస్\s*చేయి|ప్రెస్\s*చెయ్)\s+(.+)$", RegexOptions.IgnoreCase);
+        if (tePrefix.Success)
+        {
+            var target = NormalizeClickTargetLabel(tePrefix.Groups[1].Value);
+            if (!string.IsNullOrWhiteSpace(target))
+                return new ActionProposal(id, mode, generation, Target: target, Reason: appHint);
+        }
+
+        // Suffix (natural Telugu & Romanized Telugu!):
+        // "New Project button click cheyi", "New Project click", "న్యూ ప్రాజెక్ట్ బటన్ క్లిక్ చెయ్", "New Project మీద క్లిక్ చేయి", "New Project నొక్కు"
+        var suffixTe = Regex.Match(body, @"^(?:స్క్రీన్\s*మీద\s+)?(.+?)\s*(?:మీద|పై|ని|ను)?\s*(?:డబుల్\s+|రైట్\s+)?(?:క్లిక్\s*చేయి|క్లిక్\s*చెయ్|క్లిక్\s*చేయండి|క్లిక్|నొక్కు|నొక్కండి|ప్రెస్\s*చేయి|ప్రెస్\s*చెయ్|ట్యాప్\s*చేయి|ట్యాప్\s*చెయ్|click\s*chey[iy]?|click\s*cheyandi|double[\s-]*click\s*chey[iy]?|right[\s-]*click\s*chey[iy]?|tap\s*chey[iy]?|press\s*chey[iy]?|click)$", RegexOptions.IgnoreCase);
+        if (suffixTe.Success && !bLow.StartsWith("how "))
+        {
+            var rawT = suffixTe.Groups[1].Value.Trim();
+            // Strip "అనే" ("New Project అనే బటన్ క్లిక్ చెయ్")
+            rawT = Regex.Replace(rawT, @"\s+అనే\s+(?:బటన్|ఆప్షన్|ఐకాన్|ట్యాబ్).*$", "", RegexOptions.IgnoreCase).Trim();
+            var target = NormalizeClickTargetLabel(rawT);
+            if (!string.IsNullOrWhiteSpace(target) && target.Length <= 120)
+                return new ActionProposal(id, mode, generation, Target: target, Reason: appHint);
+        }
+
+        // "open VN and click New Project" stays multi-step ONLY if no direct target; if it's strictly "open X and click Y", keep agent loop!
         return null;
     }
 

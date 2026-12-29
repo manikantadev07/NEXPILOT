@@ -178,10 +178,14 @@ public static class ScreenHelper
         if (jpegBytes.Length == 0 || string.IsNullOrWhiteSpace(targetDescription))
             return (false, null, "");
 
-        // Strip common filler words ("button", "option", "click", "on screen", "in context menu")
+        // Strip common English, Telugu, and Romanized filler words ("button", "option", "click", "బటన్", "మీద", "క్లిక్")
         var cleaned = System.Text.RegularExpressions.Regex.Replace(
             targetDescription.Trim().ToLowerInvariant(),
-            @"\b(the|a|an|button|icon|link|tab|option|menu|item|in|on|context|screen|field|box|please|click|tap)\b",
+            @"\b(the|a|an|button|btn|icon|link|tab|option|menu|item|tile|card|in|on|context|screen|field|box|please|click|tap|press|select|cheyi|chey|cheyandi)\b",
+            " ").Trim();
+        cleaned = System.Text.RegularExpressions.Regex.Replace(
+            cleaned,
+            @"(?:బటన్|ఆప్షన్|ఐకాన్|ట్యాబ్|మీద|పై|క్లిక్\s*చేయి|క్లిక్\s*చెయ్|క్లిక్|నొక్కు|చెయ్|చేయి|చేయండి|అనే)",
             " ").Trim();
         cleaned = System.Text.RegularExpressions.Regex.Replace(cleaned, @"\s+", " ");
         if (cleaned.Length < 2) return (false, null, "");
