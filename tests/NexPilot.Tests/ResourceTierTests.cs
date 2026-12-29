@@ -40,6 +40,15 @@ public sealed class ResourceTierTests
     }
 
     [Fact]
+    public void SixGbGpuLaptop_SelectsBalancedForVramSpeed()
+    {
+        var hw = new HardwareProfile(TotalRamGb: 15.7, FreeDiskGb: 132.0, CpuCores: 16, GpuName: "NVIDIA GeForce RTX 3050 6GB Laptop GPU", GpuVramGb: 6.0);
+        var plan = ResourceTierPlanner.SelectBestTier(hw, LocalEngineChoice.OllamaLocal);
+        Assert.Equal(ResourceTierId.Balanced, plan.TierId);
+        Assert.Equal("qwen3:4b", plan.OllamaModelTag);
+    }
+
+    [Fact]
     public void HighEndGpuPc_SelectsStudioProTier()
     {
         var hw = new HardwareProfile(TotalRamGb: 32.0, FreeDiskGb: 200.0, CpuCores: 16, GpuName: "RTX", GpuVramGb: 12.0);

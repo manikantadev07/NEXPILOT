@@ -131,8 +131,14 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             _speech.Speak(msg);
     }
 
-    public Task WarmUpProxyAsync() =>
-        OfflinePolicy.AllowsNetwork(_settings) ? _gemini.WarmUpProxyAsync(_settings.ProxyUrl) : Task.CompletedTask;
+    public Task WarmUpProxyAsync()
+    {
+#if !NEXPILOT_LOCAL_ONLY
+        if (OfflinePolicy.AllowsNetwork(_settings))
+            _ = LocalOllamaClient.WarmUpModelAsync();
+#endif
+        return OfflinePolicy.AllowsNetwork(_settings) ? _gemini.WarmUpProxyAsync(_settings.ProxyUrl) : Task.CompletedTask;
+    }
 
     public void StopAll(string reason = "Stopped")
     {
@@ -632,6 +638,27 @@ public sealed class AssistantController : IActionExecutor, IDisposable
                 return;
             }
 
+#if !NEXPILOT_LOCAL_ONLY
+            // Optional local Ollama server (127.0.0.1:11434, keep_alive=30m, think=false) works with Wi-Fi OFF!
+            if (LocalOllamaClient.IsLocalPortOpen(180))
+            {
+                var offModels = await LocalOllamaClient.ListLocalModelsAsync();
+                if (offModels.Count > 0)
+                {
+                    _overlay.SetState(AssistantState.Thinking, $"Local Ollama ({offModels[0]})...");
+                    var olOff = await LocalOllamaClient.ChatAsync(offModels[0], text,
+                        "Be brief and helpful. Respond in the user's single language (Telugu or English) in plain spoken sentences.");
+                    if (olOff.Ok && !string.IsNullOrWhiteSpace(olOff.Text))
+                    {
+                        _overlay.ShowStreamingReply(olOff.Text, isFinal: true);
+                        _overlay.SetState(AssistantState.Done, olOff.Text);
+                        _speech.Speak(olOff.Text);
+                        return;
+                    }
+                }
+            }
+#endif
+
             // Optional local llama.cpp planner (private stdio child process — zero port/daemon)
             var modelsRoot = OfflineManifest.ResolveModelsRoot(_settings.OfflineModelsDir);
             if (OfflinePlannerEngine.FindLlamaExecutable(modelsRoot) is not null && OfflinePlannerEngine.FindModelPath(modelsRoot) is not null)
@@ -666,7 +693,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
                 }
             }
 
-            const string noPlannerMsg = "ఈ అభ్యర్థనకు అవసరమైన లోకల్ AI ప్లానర్ (Qwen3-4B-Q4_K_M.gguf) ఈ కంప్యూటర్‌లో ఇంకా లేదు. క్యాలిక్యులేటర్, ఫోటో, వీడియో, బ్లెండర్ డైరెక్ట్ కమాండ్స్ వెంటనే పనిచేస్తాయి.";
+            const string noPlannerMsg = "ఈ అభ్యర్థనకు అవసరమైన లోకల్ AI మోడల్ (Ollama లేదా Qwen3-4B-Q4_K_M.gguf) ఈ కంప్యూటర్‌లో ఇంకా లేదు. Download Resources లో ఒక క్లిక్‌తో సెటప్ చేయవచ్చు. ఫోటో, వీడియో, బ్లెండర్ డైరెక్ట్ కమాండ్స్ వెంటనే పనిచేస్తాయి.";
             _overlay.SetState(AssistantState.Error, noPlannerMsg);
             _speech.Speak(noPlannerMsg);
             return;
@@ -780,7 +807,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         var byokList = GetDirectByokCandidates(needsVision: false);
         var gemAuth = GetGeminiAuth();
 #if !NEXPILOT_LOCAL_ONLY
-        if (byokList.Count == 0 && !gemAuth.HasAny && !isEmailRequest && ResourceDownloadManager.FindOllamaExecutable() is not null)
+        if (byokList.Count == 0 && !gemAuth.HasAny && !isEmailRequest && LocalOllamaClient.IsLocalPortOpen(180))
         {
             var localModels = await LocalOllamaClient.ListLocalModelsAsync();
             if (localModels.Count > 0)

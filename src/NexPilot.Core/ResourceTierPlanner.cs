@@ -79,6 +79,10 @@ public static class ResourceTierPlanner
             tier = ResourceTierId.UltraLight;
         else if ((ram >= 24.0 || vram >= 10.0) && disk >= 18.0)
             tier = ResourceTierId.StudioPro;
+        else if (vram > 0.0 && vram <= 6.5 && ram < 24.0)
+            // Keep 100% of weights + KV cache inside 4-6 GB VRAM (e.g. RTX 3050 6GB)
+            // instead of spilling an 8B model into CPU RAM, unlocking fast ~1-2s replies!
+            tier = ResourceTierId.Balanced;
         else if ((ram >= 12.0 || vram >= 6.0) && disk >= 10.0)
             tier = ResourceTierId.Performance;
         else

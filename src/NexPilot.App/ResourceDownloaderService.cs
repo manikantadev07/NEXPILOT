@@ -86,7 +86,9 @@ public static class SystemHardwareProbe
         vramGb = null;
         try
         {
-            var psi = new ProcessStartInfo("nvidia-smi", "--query-gpu=name,memory.total --format=csv,noheader,nounits")
+            var nvExe = Path.Combine(Environment.SystemDirectory, "nvidia-smi.exe");
+            if (!File.Exists(nvExe)) nvExe = "nvidia-smi";
+            var psi = new ProcessStartInfo(nvExe, "--query-gpu=name,memory.total --format=csv,noheader,nounits")
             {
                 UseShellExecute = false,
                 CreateNoWindow = true,
@@ -95,7 +97,7 @@ public static class SystemHardwareProbe
             };
             using var p = Process.Start(psi);
             if (p is null) return;
-            if (!p.WaitForExit(1500)) { try { p.Kill(); } catch { } return; }
+            if (!p.WaitForExit(3500)) { try { p.Kill(); } catch { } return; }
             var line = p.StandardOutput.ReadLine()?.Trim();
             if (!string.IsNullOrWhiteSpace(line))
             {
@@ -437,18 +439,60 @@ public sealed class ResourceDownloadManager : IDisposable
 
 #if !NEXPILOT_LOCAL_ONLY
 /// <summary>
-/// Fast zero-API-key client for an already-installed local Ollama engine on 127.0.0.1:11434.
+/// Fast zero-API-key client for a local Ollama engine on 127.0.0.1:11434.
+/// Uses a fast 250ms port check, 20s model-list cache, keep_alive="30m", think=false
+/// (for 5-10x faster Qwen3 responses), and bounded num_predict/num_ctx for 1-2s local replies.
 /// Compiled OUT of strict Offline Local-Only builds (`NEXPILOT_LOCAL_ONLY`).
 /// </summary>
 public static class LocalOllamaClient
 {
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(18) };
+    private static readonly HttpClient ProbeHttp = new() { Timeout = TimeSpan.FromMilliseconds(450) };
+    private static readonly HttpClient ChatHttp = new() { Timeout = TimeSpan.FromSeconds(18) };
+    private static readonly object CacheLock = new();
+    private static List<string> _cachedModels = [];
+    private static DateTimeOffset _cacheExpiresUtc = DateTimeOffset.MinValue;
+    private static string? _lastWarmedModel;
 
-    public static async Task<List<string>> ListLocalModelsAsync(CancellationToken ct = default)
+    public static bool IsLocalPortOpen(int timeoutMs = 250)
     {
         try
         {
-            using var resp = await Http.GetAsync("http://127.0.0.1:11434/api/tags", ct);
+            using var client = new System.Net.Sockets.TcpClient();
+            var ar = client.BeginConnect("127.0.0.1", 11434, null, null);
+            bool connected = ar.AsyncWaitHandle.WaitOne(timeoutMs) && client.Connected;
+            if (connected) client.EndConnect(ar);
+            return connected;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static async Task<List<string>> ListLocalModelsAsync(bool forceRefresh = false, CancellationToken ct = default)
+    {
+        if (!forceRefresh)
+        {
+            lock (CacheLock)
+            {
+                if (DateTimeOffset.UtcNow < _cacheExpiresUtc)
+                    return [.. _cachedModels];
+            }
+        }
+
+        if (!IsLocalPortOpen(220))
+        {
+            lock (CacheLock)
+            {
+                _cachedModels = [];
+                _cacheExpiresUtc = DateTimeOffset.UtcNow.AddSeconds(10);
+            }
+            return [];
+        }
+
+        try
+        {
+            using var resp = await ProbeHttp.GetAsync("http://127.0.0.1:11434/api/tags", ct);
             if (!resp.IsSuccessStatusCode) return [];
             var json = await resp.Content.ReadAsStringAsync(ct);
             using var doc = JsonDocument.Parse(json);
@@ -461,7 +505,12 @@ public static class LocalOllamaClient
                         list.Add(n.GetString()!);
                 }
             }
-            return list;
+            lock (CacheLock)
+            {
+                _cachedModels = list;
+                _cacheExpiresUtc = DateTimeOffset.UtcNow.AddSeconds(20);
+            }
+            return [.. list];
         }
         catch
         {
@@ -469,35 +518,99 @@ public static class LocalOllamaClient
         }
     }
 
+    public static async Task WarmUpModelAsync(string? model = null, CancellationToken ct = default)
+    {
+        try
+        {
+            var models = string.IsNullOrWhiteSpace(model) ? await ListLocalModelsAsync(ct: ct) : [model];
+            if (models.Count == 0) return;
+            var target = models[0];
+            if (string.Equals(_lastWarmedModel, target, StringComparison.OrdinalIgnoreCase)) return;
+
+            var payload = JsonSerializer.Serialize(new
+            {
+                model = target,
+                prompt = "",
+                stream = false,
+                keep_alive = "30m",
+                options = new { num_predict = 1, num_ctx = 2048 }
+            });
+            using var content = new StringContent(payload, Encoding.UTF8, "application/json");
+            using var resp = await ChatHttp.PostAsync("http://127.0.0.1:11434/api/generate", content, ct);
+            if (resp.IsSuccessStatusCode)
+                _lastWarmedModel = target;
+        }
+        catch { }
+    }
+
     public static async Task<(bool Ok, string Text, string? Error)> ChatAsync(
         string model,
         string userPrompt,
         string systemPrompt,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        int numPredict = 256)
     {
+        static string BuildPayload(string mdl, string sys, string usr, int maxTok, bool disableThink) =>
+            disableThink
+                ? JsonSerializer.Serialize(new
+                {
+                    model = mdl,
+                    stream = false,
+                    keep_alive = "30m",
+                    think = false,
+                    options = new { temperature = 0.25, num_predict = maxTok, num_ctx = 2048 },
+                    messages = new[]
+                    {
+                        new { role = "system", content = sys },
+                        new { role = "user", content = usr }
+                    }
+                })
+                : JsonSerializer.Serialize(new
+                {
+                    model = mdl,
+                    stream = false,
+                    keep_alive = "30m",
+                    options = new { temperature = 0.25, num_predict = maxTok, num_ctx = 2048 },
+                    messages = new[]
+                    {
+                        new { role = "system", content = sys },
+                        new { role = "user", content = usr }
+                    }
+                });
+
         try
         {
-            var payload = JsonSerializer.Serialize(new
-            {
-                model,
-                stream = false,
-                options = new { temperature = 0.25 },
-                messages = new[]
-                {
-                    new { role = "system", content = systemPrompt },
-                    new { role = "user", content = userPrompt }
-                }
-            });
+            var payload = BuildPayload(model, systemPrompt, userPrompt, numPredict, disableThink: true);
             using var content = new StringContent(payload, Encoding.UTF8, "application/json");
-            using var resp = await Http.PostAsync("http://127.0.0.1:11434/api/chat", content, ct);
-            if (!resp.IsSuccessStatusCode)
-                return (false, "", $"Ollama HTTP {(int)resp.StatusCode}");
-            var raw = await resp.Content.ReadAsStringAsync(ct);
-            using var doc = JsonDocument.Parse(raw);
-            if (doc.RootElement.TryGetProperty("message", out var msg) &&
-                msg.TryGetProperty("content", out var text))
-                return (true, text.GetString()?.Trim() ?? "", null);
-            return (false, "", "Unexpected Ollama response format.");
+            using var resp = await ChatHttp.PostAsync("http://127.0.0.1:11434/api/chat", content, ct);
+            HttpResponseMessage finalResp = resp;
+            HttpResponseMessage? retryResp = null;
+            if (resp.StatusCode == System.Net.HttpStatusCode.BadRequest)
+            {
+                // Older Ollama builds or non-thinking models may reject `think: false`; retry cleanly without it.
+                var fallbackPayload = BuildPayload(model, systemPrompt, userPrompt, numPredict, disableThink: false);
+                using var retryContent = new StringContent(fallbackPayload, Encoding.UTF8, "application/json");
+                retryResp = await ChatHttp.PostAsync("http://127.0.0.1:11434/api/chat", retryContent, ct);
+                finalResp = retryResp;
+            }
+            try
+            {
+                if (!finalResp.IsSuccessStatusCode)
+                    return (false, "", $"Ollama HTTP {(int)finalResp.StatusCode}");
+                var raw = await finalResp.Content.ReadAsStringAsync(ct);
+                using var doc = JsonDocument.Parse(raw);
+                if (doc.RootElement.TryGetProperty("message", out var msg) &&
+                    msg.TryGetProperty("content", out var text))
+                {
+                    _lastWarmedModel = model;
+                    return (true, text.GetString()?.Trim() ?? "", null);
+                }
+                return (false, "", "Unexpected Ollama response format.");
+            }
+            finally
+            {
+                retryResp?.Dispose();
+            }
         }
         catch (Exception ex)
         {

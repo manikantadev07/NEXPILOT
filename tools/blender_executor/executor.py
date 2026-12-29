@@ -810,7 +810,19 @@ def handle_edit_part(plan, out_dir):
 
     bpy.ops.wm.open_mainfile(filepath=src, load_ui=False, use_scripts=False)
     edit = plan.get("edit") or {}
-    targets = edit.get("resolvedObjectIds") or []
+    targets = list(edit.get("resolvedObjectIds") or [])
+    obj_ref = str(edit.get("objectRef") or "").strip().lower()
+    if not targets and obj_ref:
+        norm_ref = obj_ref.replace("_", "").replace(" ", "").replace("-", "")
+        for o in bpy.context.scene.objects:
+            if o.type != "MESH":
+                continue
+            oid = str(o.get("nexpilot_id") or "")
+            okind = str(o.get("nexpilot_kind") or "")
+            oaliases = [str(a).lower() for a in (o.get("nexpilot_aliases") or [])]
+            candidates = [oid.lower(), o.name.lower(), okind.lower()] + oaliases
+            if obj_ref in candidates or any(c.replace("_", "").replace(" ", "").replace("-", "") == norm_ref for c in candidates):
+                targets.append(oid or o.name)
     rgba = rgba_tuple(edit.get("colorRgba")) if edit.get("colorRgba") else None
 
     # Snapshot neighbor materials BEFORE edit to prove untouched neighbors stay identical!
@@ -821,11 +833,27 @@ def handle_edit_part(plan, out_dir):
 
     changed_objs = []
     if rgba is not None and targets:
+        tset = {str(t).lower() for t in targets}
         new_mat = make_material(f"EditMat_{'_'.join(targets)}", rgba, metallic=float(edit.get("metallic") or 0.15), roughness=float(edit.get("roughness") or 0.30), coat_weight=0.35)
         for o in bpy.context.scene.objects:
-            if o.type == "MESH" and (o.get("nexpilot_id") in targets or (o.parent and o.parent.get("nexpilot_id") in targets)):
+            if o.type == "MESH" and (
+                str(o.get("nexpilot_id") or "").lower() in tset
+                or o.name.lower() in tset
+                or (o.parent and str(o.parent.get("nexpilot_id") or "").lower() in tset)
+            ):
                 assign_mat(o, new_mat)
                 changed_objs.append(o.name)
+
+    if rgba is not None and not changed_objs:
+        err_report = {
+            "ok": False,
+            "operation": "EditPart",
+            "blendPath": src,
+            "changedObjects": [],
+            "error": f"No matching mesh found for EditPart target '{obj_ref or targets}'."
+        }
+        save_report(src_dir, err_report)
+        return err_report
 
     untouched_check = all(
         ([m.name for m in o.data.materials] if hasattr(o.data, "materials") else []) == before_mats.get(o.name, [])

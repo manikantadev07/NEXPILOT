@@ -1578,7 +1578,16 @@ public static class PhotoStudioEngine
         if (r < 65 || g < 35 || b < 20) return false;
         if (r <= g || r <= b) return false;
         int max = Math.Max(r, Math.Max(g, b)), min = Math.Min(r, Math.Min(g, b));
-        return (max - min) > 15 && Math.Abs(r - g) > 12;
+        if ((max - min) <= 15 || Math.Abs(r - g) <= 12) return false;
+
+        // YCbCr + HSV skin gamut prevents red/crimson/maroon shirts from being misclassified as skin
+        // while keeping light, medium, and deep South Asian skin tones protected.
+        double cb = 128.0 - 0.168736 * r - 0.331264 * g + 0.5 * b;
+        double cr = 128.0 + 0.5 * r - 0.418688 * g - 0.081312 * b;
+        if (cb < 77.0 || cb > 127.0 || cr < 133.0 || cr > 173.0) return false;
+
+        RgbToHsv(r, g, b, out var hue, out var sat, out _);
+        return sat <= 0.65 && hue >= 6.0 && hue <= 48.0;
     }
 
     private static void RgbToHsv(byte r, byte g, byte b, out double h, out double s, out double v)
