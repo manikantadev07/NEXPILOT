@@ -430,7 +430,21 @@
                                                 <Button Content="Test Voice" Height="24" Padding="7,1" Background="#1E293B" Foreground="#E2E8F0" BorderBrush="#334155" BorderThickness="1" FontSize="9.8" Cursor="Hand" Click="OfflineTestVoice_Click" Margin="0,0,5,0"/>
                                                 <Button Content="Download AI" Height="24" Padding="8,1" Background="#0D3B2E" Foreground="#4ADE80" BorderBrush="#15803D" BorderThickness="1" FontSize="9.8" FontWeight="SemiBold" Cursor="Hand" Click="OpenDownloadResources_Click"/>
                                             </StackPanel>
-                                            <TextBlock x:Name="OfflineReadinessText" Text="Click Probe to verify Text, Speech, Voice, Image, Video &amp; Blender." FontSize="9.5" Foreground="#CBD5E1" TextWrapping="Wrap"/>
+                                            <TextBlock x:Name="OfflineReadinessText" Text="Click Probe to verify Text, Speech, Voice, Image, Video &amp; Blender." FontSize="9.5" Foreground="#CBD5E1" TextWrapping="Wrap" Margin="0,0,0,5"/>
+                                            <TextBlock Text="BLENDER TUTORIAL MEMORY (NO API KEY · RAG)" FontSize="9.2" FontWeight="Bold" Foreground="#7DD3FC" Margin="0,2,0,2"/>
+                                            <Grid Margin="0,0,0,3">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="4"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="4"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBox Grid.Column="0" x:Name="TutUrlBox" Style="{StaticResource DarkInputBox}" Height="24" Padding="6,0" FontSize="9.8" ToolTip="Paste YouTube tutorial link (captions only)"/>
+                                                <Button Grid.Column="2" x:Name="TutImportLinkBtn" Content="Link" Height="24" Padding="7,1" Background="#0E2A3F" Foreground="#7DD3FC" BorderBrush="#2B6CB0" BorderThickness="1" FontSize="9.5" Cursor="Hand" Click="TutImportLink_Click"/>
+                                                <Button Grid.Column="4" Content="File" Height="24" Padding="7,1" Background="#1E293B" Foreground="#E2E8F0" BorderBrush="#334155" BorderThickness="1" FontSize="9.5" Cursor="Hand" Click="TutImportFile_Click" ToolTip="Import local .srt, .vtt, .txt, .md, or .mp4"/>
+                                            </Grid>
+                                            <TextBlock x:Name="TutStatusText" Text="0 tutorials · 0 searchable steps" FontSize="9.2" Foreground="#94A3B8" TextWrapping="Wrap"/>
                                         </StackPanel>
                                     </Border>
                                 </StackPanel>
@@ -682,8 +696,8 @@
                         Style="{StaticResource CaptionBtn}" Content="✕" FontSize="13" Panel.ZIndex="40"
                         ToolTip="Close" Click="DlClose_Click"/>
 
-                <!-- Main Centered Column -->
-                <Grid Margin="82,42,82,22">
+                <!-- Main Centered Column (fits cleanly inside 980x600 with zero clipping!) -->
+                <Grid Margin="78,24,78,16">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
@@ -693,10 +707,10 @@
                     </Grid.RowDefinitions>
 
                     <!-- Hero Heading & Subtitle + Discreet Engine Toggle -->
-                    <Grid Grid.Row="0" Margin="0,0,0,18">
+                    <Grid Grid.Row="0" Margin="0,0,0,12">
                         <StackPanel>
-                            <TextBlock Text="Private on this PC" FontSize="34" FontWeight="Bold" Foreground="#F8FAFC"/>
-                            <TextBlock x:Name="DlSubtitleText" Text="Your screen and voice stay here. Works offline once downloaded." FontSize="14.5" Foreground="#C8D7EC" Margin="0,5,0,0"/>
+                            <TextBlock Text="Private on this PC" FontSize="31" FontWeight="Bold" Foreground="#F8FAFC"/>
+                            <TextBlock x:Name="DlSubtitleText" Text="Your screen and voice stay here. Works offline once downloaded." FontSize="13.5" Foreground="#C8D7EC" Margin="0,3,0,0"/>
                         </StackPanel>
                         <!-- Discreet engine / tier picker aligned right -->
                         <StackPanel HorizontalAlignment="Right" VerticalAlignment="Bottom" Orientation="Horizontal">
@@ -707,48 +721,48 @@
                     </Grid>
 
                     <!-- Translucent Frosted Glass Checklist Card (exact reference match!) -->
-                    <Border Grid.Row="1" CornerRadius="16" Background="#591C3254" BorderBrush="#2EFFFFFF" BorderThickness="1" Padding="26,18,26,20">
+                    <Border Grid.Row="1" CornerRadius="16" Background="#591C3254" BorderBrush="#2EFFFFFF" BorderThickness="1" Padding="24,13,24,14">
                         <StackPanel>
                             <!-- Row 1: Enough memory -->
-                            <Grid Margin="0,0,0,14">
+                            <Grid Margin="0,0,0,10">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
-                                <Border x:Name="DlRamBadge" Width="32" Height="32" CornerRadius="16" Background="#34D399" Margin="0,0,16,0" VerticalAlignment="Center">
-                                    <TextBlock x:Name="DlRamCheck" Text="✓" FontSize="16" FontWeight="Bold" Foreground="#063326" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-1,0,0"/>
+                                <Border x:Name="DlRamBadge" Width="30" Height="30" CornerRadius="15" Background="#34D399" Margin="0,0,14,0" VerticalAlignment="Center">
+                                    <TextBlock x:Name="DlRamCheck" Text="✓" FontSize="15" FontWeight="Bold" Foreground="#063326" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-1,0,0"/>
                                 </Border>
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                    <TextBlock Text="Enough memory" FontSize="15.5" FontWeight="SemiBold" Foreground="#F8FAFC"/>
-                                    <TextBlock x:Name="DlRamNeedText" Text="Needs 8 GB" FontSize="12" Foreground="#B4C6DE" Margin="0,1,0,0"/>
+                                    <TextBlock Text="Enough memory" FontSize="14.8" FontWeight="SemiBold" Foreground="#F8FAFC"/>
+                                    <TextBlock x:Name="DlRamNeedText" Text="Needs 8 GB" FontSize="11.5" Foreground="#B4C6DE" Margin="0,1,0,0"/>
                                 </StackPanel>
-                                <TextBlock Grid.Column="2" x:Name="DlRamChip" Text="16 GB" FontSize="13.5" FontWeight="Medium" Foreground="#E2E8F0" VerticalAlignment="Center"/>
+                                <TextBlock Grid.Column="2" x:Name="DlRamChip" Text="16 GB" FontSize="13" FontWeight="Medium" Foreground="#E2E8F0" VerticalAlignment="Center"/>
                             </Grid>
 
-                            <Rectangle Height="1" Fill="#24FFFFFF" Margin="0,0,0,14"/>
+                            <Rectangle Height="1" Fill="#24FFFFFF" Margin="0,0,0,10"/>
 
                             <!-- Row 2: Enough storage -->
-                            <Grid Margin="0,0,0,14">
+                            <Grid Margin="0,0,0,10">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
-                                <Border x:Name="DlDiskBadge" Width="32" Height="32" CornerRadius="16" Background="#34D399" Margin="0,0,16,0" VerticalAlignment="Center">
-                                    <TextBlock x:Name="DlDiskCheck" Text="✓" FontSize="16" FontWeight="Bold" Foreground="#063326" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-1,0,0"/>
+                                <Border x:Name="DlDiskBadge" Width="30" Height="30" CornerRadius="15" Background="#34D399" Margin="0,0,14,0" VerticalAlignment="Center">
+                                    <TextBlock x:Name="DlDiskCheck" Text="✓" FontSize="15" FontWeight="Bold" Foreground="#063326" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-1,0,0"/>
                                 </Border>
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                    <TextBlock Text="Enough storage" FontSize="15.5" FontWeight="SemiBold" Foreground="#F8FAFC"/>
-                                    <TextBlock x:Name="DlDiskNeedText" Text="Needs 3 GB free" FontSize="12" Foreground="#B4C6DE" Margin="0,1,0,0"/>
+                                    <TextBlock Text="Enough storage" FontSize="14.8" FontWeight="SemiBold" Foreground="#F8FAFC"/>
+                                    <TextBlock x:Name="DlDiskNeedText" Text="Needs 3 GB free" FontSize="11.5" Foreground="#B4C6DE" Margin="0,1,0,0"/>
                                 </StackPanel>
-                                <TextBlock Grid.Column="2" x:Name="DlDiskChip" Text="151.7 GB free" FontSize="13.5" FontWeight="Medium" Foreground="#E2E8F0" VerticalAlignment="Center"/>
+                                <TextBlock Grid.Column="2" x:Name="DlDiskChip" Text="151.7 GB free" FontSize="13" FontWeight="Medium" Foreground="#E2E8F0" VerticalAlignment="Center"/>
                             </Grid>
 
-                            <Rectangle Height="1" Fill="#24FFFFFF" Margin="0,0,0,14"/>
+                            <Rectangle Height="1" Fill="#24FFFFFF" Margin="0,0,0,10"/>
 
-                            <!-- Row 3: Model download + Spinner Arc -->
-                            <Grid Margin="0,0,0,14">
+                            <!-- Row 3: Model download + Liquid-Wave Orb -->
+                            <Grid Margin="0,0,0,10">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="*"/>
@@ -777,13 +791,13 @@
                     </Border>
 
                     <!-- Embedded Playable Offline Mini-Game cleanly beneath the checklist card -->
-                    <local:NeonPongControl Grid.Row="2" x:Name="PongGame" Margin="0,14,0,0"/>
+                    <local:NeonPongControl Grid.Row="2" x:Name="PongGame" Margin="0,10,0,0"/>
 
                     <!-- Flexible spacer -->
                     <Border Grid.Row="3"/>
 
                     <!-- Bottom Action Bar matching reference: '<' back button | Cancel | Solid white pill CTA -->
-                    <Grid Grid.Row="4" Margin="0,10,0,0">
+                    <Grid Grid.Row="4" Margin="0,8,0,2">
                         <Button Width="42" Height="38" HorizontalAlignment="Left" Background="#401D3252" BorderBrush="#2EFFFFFF" BorderThickness="1"
                                 Foreground="#F1F5F9" FontSize="18" Cursor="Hand" ToolTip="Back to Settings" Click="DlClose_Click">
                             <Button.Template>

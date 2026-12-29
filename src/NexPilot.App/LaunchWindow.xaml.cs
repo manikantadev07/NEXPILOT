@@ -18,6 +18,7 @@ public partial class LaunchWindow : Window
     private readonly ICredentialStore _creds;
     private readonly FirebaseAuthClient _firebase = new();
     private readonly ResourceDownloadManager _downloader = new();
+    private readonly BlenderKnowledgeStore _blenderKb = new();
     private HardwareProfile? _detectedHw;
     private ResourceTierPlan? _currentTierPlan;
     private bool _dlUiInitialized;
@@ -404,7 +405,10 @@ public partial class LaunchWindow : Window
         SetLocalOnlyCheck.IsEnabled = !OfflinePolicy.IsCompileTimeLocalOnly;
         OfflineLockBadge.Text = OfflinePolicy.IsCompileTimeLocalOnly ? "LOCKED LOCAL" : (OfflinePolicy.IsLocalOnly(_settings) ? "LOCAL-ONLY" : "Optional");
         OfflineModelsDirBox.Text = OfflineManifest.ResolveModelsRoot(_settings.OfflineModelsDir);
+        var (tutCnt, stepCnt) = _blenderKb.GetCounts();
+        TutStatusText.Text = $"{tutCnt} tutorial(s) · {stepCnt} searchable step(s)";
 #if NEXPILOT_LOCAL_ONLY
+        TutImportLinkBtn.IsEnabled = false;
         CloudProxyPanel.IsEnabled = false;
         ProxyStatusText.Text = "Disabled in Local-Only offline build (no cloud credentials embedded).";
         ProxyStatusText.Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(148, 163, 184));
@@ -1194,6 +1198,40 @@ public partial class LaunchWindow : Window
     {
         PongGame.SetActive(false);
         ShowScreen("settings");
+    }
+
+    private async void TutImportLink_Click(object sender, RoutedEventArgs e)
+    {
+#if NEXPILOT_LOCAL_ONLY
+        await Task.CompletedTask;
+        TutStatusText.Text = "Offline USB build: use 'File' (.srt/.vtt/.txt/.mp4) instead.";
+#else
+        var url = TutUrlBox.Text.Trim();
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            TutStatusText.Text = "Paste a YouTube tutorial link first.";
+            return;
+        }
+        TutImportLinkBtn.IsEnabled = false;
+        TutStatusText.Text = "Importing public captions into local RAG store...";
+        var res = await TutorialImportService.ImportYouTubeCaptionsAsync(url, _blenderKb);
+        TutImportLinkBtn.IsEnabled = true;
+        TutStatusText.Text = res.Message;
+        if (res.Ok) TutUrlBox.Clear();
+#endif
+    }
+
+    private async void TutImportFile_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Import Blender Tutorial (.srt, .vtt, .txt, .md, .mp4)",
+            Filter = "Tutorial files|*.srt;*.vtt;*.txt;*.md;*.mp4;*.mkv;*.mov;*.wav;*.mp3|All files|*.*"
+        };
+        if (dlg.ShowDialog() != true) return;
+        TutStatusText.Text = $"Importing {Path.GetFileName(dlg.FileName)} locally...";
+        var res = await TutorialImportService.ImportLocalFileAsync(dlg.FileName, _blenderKb, _settings.OfflineModelsDir);
+        TutStatusText.Text = res.Message;
     }
 
     private void SaveInternalSettings_Click(object sender, RoutedEventArgs e)

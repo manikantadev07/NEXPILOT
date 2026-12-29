@@ -60,6 +60,14 @@ public partial class LiquidDownloadRingControl : System.Windows.Controls.UserCon
 
         DownloadArrow.Visibility = idle ? Visibility.Visible : Visibility.Collapsed;
         DoneCheck.Visibility = done ? Visibility.Visible : Visibility.Collapsed;
+        PercentLabel.Visibility = (!idle && !done) ? Visibility.Visible : Visibility.Collapsed;
+        if (!idle && !done)
+        {
+            PercentLabel.Text = $"{(int)Math.Round(_percent)}%";
+            PercentLabel.Foreground = _percent >= 48
+                ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(11, 25, 51))
+                : new SolidColorBrush(Colors.White);
+        }
 
         double frac = _percent / 100.0;
         if (idle)

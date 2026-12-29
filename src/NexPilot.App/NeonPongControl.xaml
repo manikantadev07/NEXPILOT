@@ -35,31 +35,31 @@
 
             <!-- 60fps Midnight Glass Court Canvas -->
             <Border Grid.Row="1" CornerRadius="10" Background="#66081221" BorderBrush="#1FFFFFFF" BorderThickness="1" ClipToBounds="True">
-                <Canvas x:Name="Court" Width="776" Height="116" Background="Transparent" MouseMove="Court_MouseMove">
+                <Canvas x:Name="Court" Width="776" Height="98" Background="Transparent" MouseMove="Court_MouseMove">
                     <!-- Center dashed divider -->
-                    <Line X1="388" Y1="6" X2="388" Y2="110" Stroke="#33CBD5E1" StrokeThickness="1.6" StrokeDashArray="4,5"/>
-                    <Ellipse Canvas.Left="364" Canvas.Top="34" Width="48" Height="48" Stroke="#22CBD5E1" StrokeThickness="1.2"/>
+                    <Line X1="388" Y1="6" X2="388" Y2="92" Stroke="#33CBD5E1" StrokeThickness="1.6" StrokeDashArray="4,5"/>
+                    <Ellipse Canvas.Left="366" Canvas.Top="27" Width="44" Height="44" Stroke="#22CBD5E1" StrokeThickness="1.2"/>
 
                     <!-- Trailing glow dots -->
-                    <Ellipse x:Name="Trail2" Width="7" Height="7" Fill="#2838BDF8" Canvas.Left="384" Canvas.Top="54"/>
-                    <Ellipse x:Name="Trail1" Width="9" Height="9" Fill="#587DD3FC" Canvas.Left="383" Canvas.Top="53"/>
+                    <Ellipse x:Name="Trail2" Width="7" Height="7" Fill="#2838BDF8" Canvas.Left="384" Canvas.Top="45"/>
+                    <Ellipse x:Name="Trail1" Width="9" Height="9" Fill="#587DD3FC" Canvas.Left="383" Canvas.Top="44"/>
 
                     <!-- Left Player Paddle (Sky Cyan) -->
-                    <Rectangle x:Name="PlayerPaddle" Width="8" Height="38" RadiusX="4" RadiusY="4" Fill="#38BDF8" Canvas.Left="16" Canvas.Top="39">
+                    <Rectangle x:Name="PlayerPaddle" Width="8" Height="34" RadiusX="4" RadiusY="4" Fill="#38BDF8" Canvas.Left="16" Canvas.Top="32">
                         <Rectangle.Effect>
                             <DropShadowEffect Color="#38BDF8" BlurRadius="10" ShadowDepth="0" Opacity="0.9"/>
                         </Rectangle.Effect>
                     </Rectangle>
 
                     <!-- Right AI Paddle (Mint Emerald) -->
-                    <Rectangle x:Name="AiPaddle" Width="8" Height="38" RadiusX="4" RadiusY="4" Fill="#34D399" Canvas.Left="752" Canvas.Top="39">
+                    <Rectangle x:Name="AiPaddle" Width="8" Height="34" RadiusX="4" RadiusY="4" Fill="#34D399" Canvas.Left="752" Canvas.Top="32">
                         <Rectangle.Effect>
                             <DropShadowEffect Color="#34D399" BlurRadius="10" ShadowDepth="0" Opacity="0.9"/>
                         </Rectangle.Effect>
                     </Rectangle>
 
                     <!-- Glowing Ball -->
-                    <Ellipse x:Name="Ball" Width="10" Height="10" Fill="#FFFFFF" Canvas.Left="383" Canvas.Top="53">
+                    <Ellipse x:Name="Ball" Width="10" Height="10" Fill="#FFFFFF" Canvas.Left="383" Canvas.Top="44">
                         <Ellipse.Effect>
                             <DropShadowEffect Color="#93C5FD" BlurRadius="12" ShadowDepth="0" Opacity="1"/>
                         </Ellipse.Effect>

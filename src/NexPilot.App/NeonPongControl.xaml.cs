@@ -12,8 +12,8 @@ namespace NexPilot.App;
 public partial class NeonPongControl : System.Windows.Controls.UserControl
 {
     private const double CourtW = 776;
-    private const double CourtH = 116;
-    private const double PaddleH = 38;
+    private const double CourtH = 98;
+    private const double PaddleH = 34;
     private const double PaddleW = 8;
     private const double BallSize = 10;
 
@@ -63,12 +63,12 @@ public partial class NeonPongControl : System.Windows.Controls.UserControl
         _playerScore = 3;
         _aiScore = 1;
         _bestScore = 7;
-        _playerY = 34;
-        _aiY = 50;
+        _playerY = 28;
+        _aiY = 42;
         _ballX = 508;
-        _ballY = 46;
-        _t1x = 494; _t1y = 50;
-        _t2x = 480; _t2y = 54;
+        _ballY = 40;
+        _t1x = 494; _t1y = 44;
+        _t2x = 480; _t2y = 48;
         ScoreText.Text = "YOU 3 : 1 AI";
         BestText.Text = "BEST 7";
         BannerText.Text = "";

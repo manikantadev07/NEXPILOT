@@ -26,6 +26,10 @@
         <Path x:Name="DownloadArrow" Data="M 21,13 L 21,27 M 15.5,21.5 L 21,27 L 26.5,21.5"
               Stroke="#FFFFFF" StrokeThickness="2.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
 
+        <!-- State 1-99%: Centered live percentage text contrasting cleanly over the rising wave -->
+        <TextBlock x:Name="PercentLabel" Text="" FontSize="9.5" FontWeight="Bold" Foreground="#0B1933"
+                   HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"/>
+
         <!-- State 100%: Crisp blue-midnight checkmark inside filled white circle -->
         <Path x:Name="DoneCheck" Data="M 14,21.5 L 19,26.5 L 28.5,16" Visibility="Collapsed"
               Stroke="#1D4ED8" StrokeThickness="2.9" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>

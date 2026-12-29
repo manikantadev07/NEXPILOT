@@ -26,6 +26,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
     private readonly OfflineVoiceBuffer _offlineVoiceBuf = new();
     private readonly OfflineSpeechEngine _offlineSpeech = new();
     private readonly OfflinePlannerEngine _offlinePlanner = new();
+    private readonly BlenderKnowledgeStore _blenderKb = new();
     private readonly SemaphoreSlim _offlineTurnGate = new(1, 1);
     private volatile bool _offlineModeActive;
     private DateTimeOffset _supabaseCacheCooldownUntilUtc = DateTimeOffset.MinValue;
@@ -1258,11 +1259,14 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         string? glbPath = System.IO.Path.Combine(projectDir, $"{slug}.glb");
         string kindLabel = "custom";
 
-        const string blenderSysPrompt =
+        var tutChunks = _blenderKb.SearchRelevantChunks(prompt, maxResults: 3);
+        var tutContext = BlenderKnowledgeStore.FormatPromptContext(tutChunks);
+        var blenderSysPrompt =
             "Write a clean, safe Blender 3.x/4.x/5.x Python script using ONLY `bpy` and `math` (optionally `mathutils`). " +
             "Use detailed geometry, PBR Principled BSDF materials, smooth shading, sun + area studio lighting, and a framed camera. " +
             "FORBIDDEN: os, subprocess, urllib, requests, socket, eval, exec, __import__, ctypes, winreg, shutil.rmtree. " +
-            "Return ONLY JSON: {\"script\":\"...\",\"summary\":\"...\"}.";
+            "Return ONLY JSON: {\"script\":\"...\",\"summary\":\"...\"}." +
+            (string.IsNullOrWhiteSpace(tutContext) ? "" : "\n\n" + tutContext);
 
         if (OfflinePolicy.AllowsNetwork(_settings))
         {
