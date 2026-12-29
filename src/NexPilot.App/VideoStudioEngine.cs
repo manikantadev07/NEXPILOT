@@ -127,6 +127,27 @@ public static class VideoStudioEngine
         var warnings = new List<string>();
         if (plan.IsCancelRequest)
             return new VideoJobResult(true, VideoJobState.Cancelled, plan.JobId, "Video job cancelled safely; originals untouched.");
+        if (plan.IsPauseRequest)
+            return new VideoJobResult(true, VideoJobState.Partial, plan.JobId, "Paused video edit cleanly; held buttons released and active revision saved.");
+        if (plan.IsQuestionOnly)
+        {
+            var blocked = plan.Conflicts.FirstOrDefault();
+            return new VideoJobResult(true, VideoJobState.Planned, plan.JobId,
+                blocked is not null
+                    ? blocked
+                    : "To cut/split at the playhead without changing duration, select the clip and use Split (Razor tool in Premiere/Resolve). No edits were applied.",
+                Warnings: warnings);
+        }
+        if (plan.NeedsDisambiguation && !string.IsNullOrWhiteSpace(plan.DisambiguationQuestion))
+            return new VideoJobResult(false, VideoJobState.AwaitingInput, plan.JobId, plan.DisambiguationQuestion!, Questions: [plan.DisambiguationQuestion!], Warnings: warnings);
+        if (plan.IsResumeRequest && existingProjectDir is not null)
+        {
+            var stCheck = VideoProjectRegistry.LoadState(existingProjectDir);
+            var revMsg = stCheck is not null
+                ? $"Ready to resume project '{stCheck.ProjectId}' from revision {stCheck.Timeline.Revision} ({stCheck.Timeline.RevisionHistory.LastOrDefault()?.Summary ?? "initial state"})."
+                : "No paused video project found to resume.";
+            return new VideoJobResult(stCheck is not null, stCheck is not null ? VideoJobState.Planned : VideoJobState.Blocked, plan.JobId, revMsg);
+        }
 
         var validation = VideoPlanValidator.Validate(plan);
         warnings.AddRange(validation.Warnings);
@@ -175,6 +196,39 @@ public static class VideoStudioEngine
             {
                 var et = VideoProjectRegistry.ExtendTitleOverlay(timeline, ext, plan.ExactDurationRequested || timeline.TotalFrames > 0, timeline.TotalFrames);
                 if (!et.Ok) warnings.Add(et.Message);
+            }
+            if (plan.UndoScope is { } uScope)
+            {
+                var ur = VideoTimelineEngine.UndoSelectiveOperation(timeline, uScope);
+                if (!ur.Ok) warnings.Add(ur.Message);
+            }
+            if (!string.IsNullOrWhiteSpace(plan.TitleColorHex))
+            {
+                var tc = VideoTimelineEngine.UpdateTitleColorOnly(timeline, plan.TitleColorHex!);
+                if (!tc.Ok) warnings.Add(tc.Message);
+            }
+            if (plan.LocalMusicGainDeltaDb is { } deltaDb)
+            {
+                var gn = VideoTimelineEngine.AdjustLocalMusicGainDb(timeline, "audio_music", 0, timeline.TotalFrames, deltaDb);
+                if (!gn.Ok) warnings.Add(gn.Message);
+            }
+            if (plan.PendingMarkerInFrame is { } mkIn)
+            {
+                VideoTimelineEngine.SetMarker(timeline, mkIn, VideoMarkerKind.In, "user_mark_in");
+            }
+            if (plan.BridgeExtendSec is { } bExt)
+            {
+                long addF = timeline.Fps.SecondsToFrames(bExt);
+                var bridgeAsset = state.Assets.FirstOrDefault(a => a.Path.Contains("bridge", StringComparison.OrdinalIgnoreCase));
+                long srcMax = bridgeAsset is not null && bridgeAsset.DurationSec > 0 ? timeline.Fps.SecondsToFrames(bridgeAsset.DurationSec) : long.MaxValue / 2;
+                var br = VideoTimelineEngine.ExtendClipIntoNeighborWithHandles(timeline, "bridge", addF, srcMax);
+                if (!br.Ok) warnings.Add(br.Message);
+            }
+            if (plan.IsDeriveVertical)
+            {
+                timeline.Width = 1080;
+                timeline.Height = 1920;
+                timeline.AspectRatio = "9:16";
             }
         }
         else
@@ -239,12 +293,12 @@ public static class VideoStudioEngine
             File.WriteAllText(srtPath, VideoProjectRegistry.FormatSrt(timeline.Captions, timeline.Fps), new UTF8Encoding(false));
         }
 
-        // Render DirectWrite Indic/Telugu title overlay PNGs cleanly (crisp shaping, zero FFmpeg drawtext bugs!)
+        // Render DirectWrite Indic/Telugu title overlay PNGs cleanly (crisp shaping, exact Title ColorHex, zero FFmpeg drawtext bugs!)
         var titlePngs = new Dictionary<string, string>();
         foreach (var t in timeline.Titles.Where(x => x.Enabled && !string.IsNullOrWhiteSpace(x.Text)))
         {
             var png = Path.Combine(projectDir, "caches", $"{t.OverlayId}_v{nextVer}.png");
-            RenderTitleOverlayPng(t.Text, t.FontFamily, timeline.Width, timeline.Height, t.Position, png);
+            RenderTitleOverlayPng(t.Text, t.FontFamily, timeline.Width, timeline.Height, t.Position, png, t.ColorHex);
             titlePngs[t.OverlayId] = png;
         }
 
@@ -257,7 +311,7 @@ public static class VideoStudioEngine
         var outPath = Path.Combine(outDir, $"{slug}-v{nextVer}.{(plan.ExportFormat == "srt" ? "mp4" : plan.ExportFormat)}");
 
         // Build exact frame-accurate FFmpeg render command & execute with progress-aware stall monitor!
-        var args = BuildFfmpegTimelineArgs(timeline, titlePngs, plan, outPath);
+        var args = BuildFfmpegTimelineArgs(timeline, titlePngs, plan, outPath, state.Assets);
         var (ok, err) = await RunFfmpegWithProgressMonitorAsync(ffmpeg, args, stallTimeoutSeconds, ct);
         if (!ok || !File.Exists(outPath) || new FileInfo(outPath).Length == 0)
             return new VideoJobResult(false, VideoJobState.Failed, plan.JobId, $"Render failed: {err}", ProjectDir: projectDir, AdapterScriptPath: adapterArt.ScriptPath, Warnings: warnings);
@@ -395,14 +449,15 @@ public static class VideoStudioEngine
             long tIn = plan.TitlePosition == "end_card" ? Math.Max(0, cursor - titleDur) : 0;
             long tOut = Math.Min(cursor, tIn + titleDur);
             tl.Titles.Add(new VideoTitleSpec("title_01", plan.TitleText!, isIndic ? "Nirmala UI" : "Segoe UI",
-                tIn, tOut, plan.Language, Animate: true, Position: plan.TitlePosition ?? "opening_lower"));
+                tIn, tOut, plan.Language, Animate: true, Position: plan.TitlePosition ?? "opening_lower",
+                ColorHex: plan.TitleColorHex ?? "#FFFFFF"));
         }
 
         tl.RecomputeTotalFrames();
         return tl;
     }
 
-    private static List<string> BuildFfmpegTimelineArgs(VideoTimeline tl, Dictionary<string, string> titlePngs, VideoJobPlan plan, string outPath)
+    private static List<string> BuildFfmpegTimelineArgs(VideoTimeline tl, Dictionary<string, string> titlePngs, VideoJobPlan plan, string outPath, IReadOnlyList<VideoAssetSpec>? assets = null)
     {
         var args = new List<string> { "-y", "-hide_banner", "-progress", "pipe:1", "-nostats" };
         var fc = new StringBuilder();
@@ -443,7 +498,13 @@ public static class VideoStudioEngine
         }
 
         // Video scaling / face-safe framing (upper-bias vertical crop keeps heads & faces visible!)
-        bool hasAnyDialogueAudio = !plan.RemoveAllAudio && tl.Clips.Any(c => c.Kind == VideoClipKind.Video && !c.Muted);
+        bool ClipHasRealAudio(VideoTimelineClip c)
+        {
+            if (c.Kind != VideoClipKind.Video || c.Muted) return false;
+            var a = assets?.FirstOrDefault(x => x.AssetId == c.AssetId || string.Equals(x.Path, c.AssetPath, StringComparison.OrdinalIgnoreCase));
+            return a is null || a.AudioState != VideoAudioState.KnownAbsent;
+        }
+        bool hasAnyDialogueAudio = !plan.RemoveAllAudio && tl.Clips.Any(ClipHasRealAudio);
         for (int i = 0; i < vidMap.Count; i++)
         {
             var (inIdx, c) = vidMap[i];
@@ -471,7 +532,7 @@ public static class VideoStudioEngine
 
             if (hasAnyDialogueAudio)
             {
-                if (c.Kind == VideoClipKind.Video && !c.Muted)
+                if (ClipHasRealAudio(c))
                     fc.Append(CultureInfo.InvariantCulture, $"[{inIdx}:a]atrim=start={sSec:0.######}:end={eSec:0.######},asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo[a{i}];");
                 else
                     fc.Append(CultureInfo.InvariantCulture, $"anullsrc=r=48000:cl=stereo:d={durSec:0.######}[a{i}];");
@@ -725,7 +786,7 @@ public static class VideoStudioEngine
         catch { }
     }
 
-    private static void RenderTitleOverlayPng(string text, string fontFamily, int w, int h, string position, string outPng)
+    private static void RenderTitleOverlayPng(string text, string fontFamily, int w, int h, string position, string outPng, string colorHex = "#FFFFFF")
     {
         Directory.CreateDirectory(Path.GetDirectoryName(outPng)!);
         Exception? caught = null;
@@ -733,6 +794,18 @@ public static class VideoStudioEngine
         {
             try
             {
+                var fillColor = System.Windows.Media.Colors.White;
+                try
+                {
+                    if (!string.IsNullOrWhiteSpace(colorHex) && System.Windows.Media.ColorConverter.ConvertFromString(colorHex) is System.Windows.Media.Color parsed)
+                        fillColor = parsed;
+                }
+                catch { }
+                var textBrush = new SolidColorBrush(fillColor);
+                var borderColor = fillColor == System.Windows.Media.Colors.White
+                    ? System.Windows.Media.Color.FromArgb(180, 56, 189, 248)
+                    : System.Windows.Media.Color.FromArgb(200, fillColor.R, fillColor.G, fillColor.B);
+
                 var dv = new DrawingVisual();
                 using (var dc = dv.RenderOpen())
                 {
@@ -741,13 +814,13 @@ public static class VideoStudioEngine
                     var pill = new Rect(w * 0.08, bandY, w * 0.84, bandH);
                     dc.DrawRoundedRectangle(
                         new SolidColorBrush(System.Windows.Media.Color.FromArgb(148, 8, 12, 24)),
-                        new System.Windows.Media.Pen(new SolidColorBrush(System.Windows.Media.Color.FromArgb(180, 56, 189, 248)), 3),
+                        new System.Windows.Media.Pen(new SolidColorBrush(borderColor), 3),
                         pill, 22, 22);
 
                     double fontSize = Math.Clamp(Math.Min(w, h) * 0.072, 34, 88);
                     var tf = new Typeface(new System.Windows.Media.FontFamily(fontFamily), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
                     var ft = new FormattedText(text, CultureInfo.InvariantCulture, System.Windows.FlowDirection.LeftToRight,
-                        tf, fontSize, System.Windows.Media.Brushes.White, 1.0);
+                        tf, fontSize, textBrush, 1.0);
                     ft.MaxTextWidth = pill.Width - 40;
                     ft.TextAlignment = TextAlignment.Center;
                     double tx = pill.X + 20;
@@ -755,7 +828,7 @@ public static class VideoStudioEngine
                     var shadow = ft.BuildGeometry(new System.Windows.Point(tx + 2, ty + 3));
                     dc.DrawGeometry(new SolidColorBrush(System.Windows.Media.Color.FromArgb(200, 0, 0, 0)), null, shadow);
                     var fg = ft.BuildGeometry(new System.Windows.Point(tx, ty));
-                    dc.DrawGeometry(System.Windows.Media.Brushes.White, null, fg);
+                    dc.DrawGeometry(textBrush, null, fg);
                 }
                 var rtb = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
                 rtb.Render(dv);

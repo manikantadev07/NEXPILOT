@@ -95,6 +95,21 @@ public enum VideoJobOperation
     BuildSequence,
     Trim,
     Split,
+    Lift,
+    Extract,
+    Insert,
+    Overwrite,
+    RippleTrim,
+    RollEdit,
+    SlipEdit,
+    SlideEdit,
+    SetMarker,
+    AdjustLocalGainDb,
+    ChangeTitleColor,
+    ExplainTool,
+    Pause,
+    Resume,
+    DeriveAspectRatio,
     RippleDelete,
     MuteRange,
     MuteClip,
@@ -210,10 +225,15 @@ public sealed record VideoTimelineClip(
     string? Label = null,
     bool Protected = false,
     bool IsRequired = true,
-    bool FaceSafe = true
+    bool FaceSafe = true,
+    string TrackId = "V1",
+    double Speed = 1.0,
+    bool Locked = false,
+    string? ColorLabel = null
 )
 {
     public long DurationFrames => Math.Max(0, TimelineOutFrame - TimelineInFrame);
+    public long SourceFrames => Math.Max(0, SourceOutFrame - SourceInFrame);
 }
 
 public sealed record VideoAudioTrack(
@@ -239,7 +259,8 @@ public sealed record VideoTitleSpec(
     bool Animate = true,
     string Position = "lower_center",
     double MarginPercent = 8.0,
-    bool Enabled = true
+    bool Enabled = true,
+    string ColorHex = "#FFFFFF"
 );
 
 public sealed record VideoCaptionSpec(
@@ -264,15 +285,23 @@ public sealed record VideoTimeline
 {
     public string SequenceId { get; set; } = $"seq-{Guid.NewGuid().ToString("N")[..8]}";
     public RationalFps Fps { get; set; } = new(30, 1);
+    public bool DropFrame { get; set; }
+    public long StartTimecodeFrame { get; set; }
     public int Width { get; set; } = 1920;
     public int Height { get; set; } = 1080;
     public string AspectRatio { get; set; } = "16:9";
     public long TotalFrames { get; set; }
+    public int Revision { get; set; } = 1;
     public List<VideoTimelineClip> Clips { get; set; } = [];
     public List<VideoAudioTrack> AudioTracks { get; set; } = [];
     public List<VideoTitleSpec> Titles { get; set; } = [];
     public List<VideoCaptionSpec> Captions { get; set; } = [];
     public List<VideoPrivacyBlurSpec> Blurs { get; set; } = [];
+    public List<VideoMarker> Markers { get; set; } = [];
+    public List<string> LockedTracks { get; set; } = [];
+    public List<string> AppliedOperationIds { get; set; } = [];
+    public List<VideoRevisionEntry> RevisionHistory { get; set; } = [];
+    public List<VideoLocalGainPoint> LocalGainEnvelopes { get; set; } = [];
     public double BackgroundMusicGain { get; set; } = 1.0;
     public bool KeepDialogueIntact { get; set; } = true;
     public List<FrameRange> ProtectedRanges { get; set; } = [];
@@ -324,6 +353,23 @@ public sealed record VideoJobPlan
     public bool IsCancelRequest { get; set; }
     public bool PreviewOnly { get; set; }
     public bool ExportRequested { get; set; }
+    public bool IsQuestionOnly { get; set; }
+    public bool NeedsDisambiguation { get; set; }
+    public string? DisambiguationQuestion { get; set; }
+    public string? EditorialStyle { get; set; } // cinematic, fast, emotional, professional, simple
+    public string? TitleColorHex { get; set; }
+    public string? UndoScope { get; set; } // gold, color, cut, music, last
+    public double? LocalMusicGainDeltaDb { get; set; }
+    public long? PendingMarkerInFrame { get; set; }
+    public long? PendingMarkerOutFrame { get; set; }
+    public double? SfxShiftMs { get; set; }
+    public double? BridgeExtendSec { get; set; }
+    public bool ProtectTitleTiming { get; set; }
+    public bool ProtectMusicTiming { get; set; }
+    public bool IsPauseRequest { get; set; }
+    public bool IsResumeRequest { get; set; }
+    public bool IsDeriveVertical { get; set; }
+    public string? ExecutionMode { get; set; } = "cursor"; // cursor | assisted
     public string? ExportFolder { get; set; }
     public string ExportFormat { get; set; } = "mp4";
     public string? AspectRatio { get; set; }

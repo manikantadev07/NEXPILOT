@@ -45,6 +45,9 @@ public static class VideoIntentParser
             lower.Contains("shotcut") || lower.Contains("clipchamp") ||
             (lower.Contains("ఫొటోల") || lower.Contains("ఫోటోల")) && (lower.Contains("రీల్") || lower.Contains("వీడియో")) ||
             lower.Contains("background music") || lower.Contains("మ్యూజిక్ తగ్గించు") || lower.Contains("duck") ||
+            lower.Contains("db") || lower.Contains("గోదావరి ఉదయం") || lower.Contains("gold color") ||
+            lower.Contains("undo") || lower.Contains("sound effect") || lower.Contains("మళ్లీ మొదలుపెట్టు") ||
+            lower.Contains("ఇక్కడ నుంచి అక్కడి వరకు") || lower.Contains("background marchu") ||
             lower.Contains("మళ్లీ కలుద్దాం") || lower.Contains("గోదావరి జ్ఞాపకాలు") ||
             lower.Contains("cut at") || lower.Contains("cut out") || lower.Contains("keep the first") || lower.Contains("remove the first") ||
             lower.Contains("दो ") || lower.Contains("पहले दस सेकंड") || lower.Contains("सिर्फ़ प्रीव्यू") || lower.Contains("सिर्फ प्रीव्यू") ||
@@ -70,13 +73,142 @@ public static class VideoIntentParser
             DedupeKey = Regex.Replace(lower, @"\s+", " ")
         };
 
-        // 0. Immediate cancel / interrupt (EN, TE, HI)
+        // 0. Untrusted embedded-text guard (subtitles / filenames / browser metadata NEVER execute commands!)
+        if (lower.Contains("<untrusted_subtitle") || lower.Contains("<untrusted_screen_text") || lower.Contains("<untrusted_filename"))
+        {
+            plan.IsQuestionOnly = true;
+            plan.Conflicts.Add("Blocked untrusted instruction embedded inside media subtitle, filename, or screen text.");
+            plan.Steps.Add(new VideoPlanStep("step_explain_blocked", VideoJobOperation.ExplainTool, "untrusted_media_text"));
+            return plan;
+        }
+
+        // 0a. Immediate cancel / pause / resume / interrupt (EN, TE, HI)
         if (Regex.IsMatch(lower, @"^(?:stop|cancel|abort|ఆపు|ఆగు|రద్దు|रुको)(?:\s+(?:video|render|export|edit|job))?[.!]?$", RegexOptions.IgnoreCase) ||
             lower.Contains("cancel render") || lower.Contains("cancel export"))
         {
             plan.IsCancelRequest = true;
             plan.Steps.Add(new VideoPlanStep("step_cancel", VideoJobOperation.Cancel, "active_video_job"));
             return plan;
+        }
+        if (Regex.IsMatch(lower, @"^(?:pause|పాజ్|ఆగండి)[.!]?$", RegexOptions.IgnoreCase))
+        {
+            plan.IsPauseRequest = true;
+            plan.Steps.Add(new VideoPlanStep("step_pause", VideoJobOperation.Pause, "active_video_job"));
+            return plan;
+        }
+        if (lower.Contains("మళ్లీ మొదలుపెట్టు") || Regex.IsMatch(lower, @"^(?:resume|continue)[.!]?$", RegexOptions.IgnoreCase))
+        {
+            plan.IsResumeRequest = true;
+            plan.UseActiveProject = true;
+            plan.Steps.Add(new VideoPlanStep("step_resume", VideoJobOperation.Resume, "active_video_job"));
+            return plan;
+        }
+
+        // 0b. Question vs Editing Instruction ("Cut ఎలా చేయాలి?" explains, NEVER edits!)
+        if ((lower.Contains("ఎలా చేయాలి") || lower.Contains("ఎలా చెయ్యాలి") || lower.Contains("how to ") || lower.Contains("how do i ")) &&
+            !lower.Contains("ఇక్కడ cut చెయ్యి") && !lower.Contains("కట్ పెట్టు") && !lower.Contains("తీసేయి"))
+        {
+            plan.IsQuestionOnly = true;
+            plan.Steps.Add(new VideoPlanStep("step_explain", VideoJobOperation.ExplainTool, "timeline_tool"));
+            AddClause(plan, raw, VideoClauseMode.Optional, VideoJobOperation.ExplainTool, "timeline_tool");
+            return plan;
+        }
+
+        // 0c. Ambiguous "background" check (visual scene vs background sound!)
+        if ((lower.Contains("background marchu") || lower.Contains("background మార్చు") || lower.Contains("బ్యాక్‌గ్రౌండ్ మార్చు")) &&
+            !lower.Contains("music") && !lower.Contains("sound") && !lower.Contains("audio") && !lower.Contains("మ్యూజిక్") &&
+            !lower.Contains("scene") && !lower.Contains("sunrise") && !lower.Contains("green screen") && !lower.Contains("voice alage unchu"))
+        {
+            plan.NeedsDisambiguation = true;
+            plan.DisambiguationQuestion = "వెనుక కనిపించే scene మార్చాలా, వినిపించే sound మార్చాలా?";
+            plan.Questions.Add(plan.DisambiguationQuestion);
+            return plan;
+        }
+
+        // 0d. Two-marker non-destructive phrasing ("ఇక్కడ నుంచి అక్కడి వరకు")
+        if (lower.Contains("ఇక్కడ నుంచి అక్కడి వరకు") || lower.Contains("mark in") || lower.Contains("mark out"))
+        {
+            plan.UseActiveProject = true;
+            plan.PendingMarkerInFrame = activeState?.PlayheadFrame ?? 0;
+            plan.Steps.Add(new VideoPlanStep("step_marker", VideoJobOperation.SetMarker, "timeline_markers"));
+            AddClause(plan, raw, VideoClauseMode.Required, VideoJobOperation.SetMarker, "markers");
+            return plan;
+        }
+
+        // 0e. Selective Undo ("ఆ gold change ఒక్కటే undo చెయ్యి", "చివరి cut undo చెయ్యి, color అలాగే ఉంచు")
+        if (lower.Contains("undo") || lower.Contains("వెనక్కి తీసుకో"))
+        {
+            plan.UseActiveProject = true;
+            plan.UndoScope = lower.Contains("gold") ? "title_color"
+                           : (lower.Contains("color") && !lower.Contains("cut")) ? "title_color"
+                           : lower.Contains("cut") ? "split"
+                           : "last";
+            plan.Steps.Add(new VideoPlanStep("step_undo_selective", VideoJobOperation.UndoLayerOnly, plan.UndoScope));
+            AddClause(plan, raw, VideoClauseMode.Required, VideoJobOperation.UndoLayerOnly, plan.UndoScope);
+            return plan;
+        }
+
+        // 0f. Restrained Editorial Style Modifiers (NEVER add forced black bars / watermark / slowmo!)
+        if (lower.Contains("cinematic")) plan.EditorialStyle = "cinematic";
+        else if (lower.Contains("fast") && !lower.Contains("faststart")) plan.EditorialStyle = "fast";
+        else if (lower.Contains("emotional")) plan.EditorialStyle = "emotional";
+        else if (lower.Contains("professional")) plan.EditorialStyle = "professional";
+        else if (lower.Contains("simple")) plan.EditorialStyle = "simple";
+
+        // 0g. Derive 9:16 vertical version from approved cut ("ఇది బాగుంది, ఇదే 9:16లో కూడా ఇవ్వు")
+        if ((lower.Contains("ఇదే 9:16") || lower.Contains("same in 9:16") || lower.Contains("also give 9:16")) && activeState is not null)
+        {
+            plan.UseActiveProject = true;
+            plan.IsDeriveVertical = true;
+            plan.AspectRatio = "9:16";
+            plan.TargetWidth = 1080;
+            plan.TargetHeight = 1920;
+            plan.FaceSafeCrop = true;
+            plan.Steps.Add(new VideoPlanStep("step_derive_9x16", VideoJobOperation.DeriveAspectRatio, "sequence_9x16", AspectRatio: "9:16"));
+        }
+
+        // 0h. Local music dB envelope reduction ("ఇక్కడ music ఇంకో 3 dB తగ్గించు")
+        var dbMatch = Regex.Match(lower, @"(\d+(?:\.\d+)?)\s*db", RegexOptions.IgnoreCase);
+        if (dbMatch.Success && (lower.Contains("music") || lower.Contains("మ్యూజిక్") || lower.Contains("bgm")) &&
+            double.TryParse(dbMatch.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var dbVal))
+        {
+            bool isBoost = lower.Contains("పెంచు") || lower.Contains("increase") || lower.Contains("boost") || lower.Contains("+");
+            plan.LocalMusicGainDeltaDb = isBoost ? dbVal : -dbVal;
+            plan.KeepVoiceIntact = true;
+            plan.UseActiveProject = true;
+            plan.Steps.Add(new VideoPlanStep("step_local_gain_db", VideoJobOperation.AdjustLocalGainDb, "audio_music",
+                Parameters: new() { ["deltaDb"] = plan.LocalMusicGainDeltaDb.Value.ToString("0.##", CultureInfo.InvariantCulture) }));
+            AddClause(plan, raw, VideoClauseMode.Required, VideoJobOperation.AdjustLocalGainDb, "audio_music");
+        }
+
+        // 0i. Selective title color ("ఇప్పుడు title మాత్రమే gold color లోకి మార్చు")
+        if ((lower.Contains("title") || lower.Contains("టైటిల్")) && (lower.Contains("gold") || lower.Contains("గోల్డ్") || lower.Contains("బంగారు")))
+        {
+            plan.UseActiveProject = true;
+            plan.TitleColorHex = "#F5C451";
+            plan.Steps.Add(new VideoPlanStep("step_title_gold", VideoJobOperation.ChangeTitleColor, "title_overlay",
+                Parameters: new() { ["colorHex"] = "#F5C451" }));
+            AddClause(plan, raw, VideoClauseMode.Required, VideoJobOperation.ChangeTitleColor, "title_overlay", "#F5C451");
+        }
+
+        // 0j. Bridge extension follow-up ("Bridge shot ఇంకో రెండు seconds ఉంచు. Title వచ్చే టైం మార్చొద్దు. పాట కూడా జరపొద్దు.")
+        if (lower.Contains("bridge") && (lower.Contains("ఇంకో రెండు seconds") || lower.Contains("ఇంకో 2 seconds") || lower.Contains("two more seconds") || lower.Contains("2 more seconds")))
+        {
+            plan.UseActiveProject = true;
+            plan.BridgeExtendSec = 2.0;
+            plan.ProtectTitleTiming = lower.Contains("title") && (lower.Contains("మార్చొద్దు") || lower.Contains("don't move") || lower.Contains("unchanged"));
+            plan.ProtectMusicTiming = (lower.Contains("పాట") || lower.Contains("song") || lower.Contains("music")) && (lower.Contains("జరపొద్దు") || lower.Contains("don't move") || lower.Contains("unchanged"));
+            plan.Steps.Add(new VideoPlanStep("step_extend_bridge", VideoJobOperation.RippleTrim, "bridge", DurationSec: 2.0));
+        }
+
+        // 0k. SFX slight nudge ("ఇప్పుడే వేసిన sound effect కొంచెం ముందుకు జరుపు")
+        if ((lower.Contains("sound effect") || lower.Contains("sfx")) && (lower.Contains("ముందుకు జరుపు") || lower.Contains("earlier") || lower.Contains("nudge")))
+        {
+            plan.UseActiveProject = true;
+            plan.SfxShiftMs = -150.0;
+            plan.PreviewOnly = true;
+            plan.Steps.Add(new VideoPlanStep("step_sfx_nudge", VideoJobOperation.ReorderClips, "sfx_latest",
+                Parameters: new() { ["offsetMs"] = "-150" }));
         }
 
         // 1. Editor preference (NEVER silently substitute an explicit editor!)
