@@ -1143,6 +1143,7 @@ public partial class LaunchWindow : Window
     private void DlPrimaryCta_Click(object sender, RoutedEventArgs e)
     {
 #if NEXPILOT_LOCAL_ONLY
+        PongDrawer.Visibility = Visibility.Collapsed;
         PongGame.SetActive(false);
         Hide();
         StartRequested?.Invoke();
@@ -1150,6 +1151,7 @@ public partial class LaunchWindow : Window
         if (!_downloader.IsRunning)
             _ = BeginBackgroundDownloadAsync();
         // Let the user continue right away into the floating orb while downloading runs silently in background!
+        PongDrawer.Visibility = Visibility.Collapsed;
         PongGame.SetActive(false);
         Hide();
         StartRequested?.Invoke();
@@ -1197,6 +1199,7 @@ public partial class LaunchWindow : Window
     {
         _downloader.CancelOrPause();
         StartDownloadSpinner(false);
+        PongDrawer.Visibility = Visibility.Collapsed;
         PongGame.SetActive(false);
         ShowScreen("settings");
     }

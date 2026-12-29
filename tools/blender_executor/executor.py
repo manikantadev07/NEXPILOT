@@ -170,7 +170,7 @@ def tag_obj(obj, object_id, kind, aliases=None, parent_obj=None):
     return obj
 
 
-def add_box(name, loc, half_dims, mat, bevel=0.02, rot=(0, 0, 0)):
+def add_box(name, loc, half_dims, mat, bevel=0.02, rot=(0, 0, 0), flat_shade=False):
     bpy.ops.mesh.primitive_cube_add(location=(0, 0, 0))
     o = bpy.context.active_object
     o.name = name
@@ -182,7 +182,13 @@ def add_box(name, loc, half_dims, mat, bevel=0.02, rot=(0, 0, 0)):
         b = o.modifiers.new("Bevel", type="BEVEL")
         b.width = bevel
         b.segments = 2
-    smooth(o)
+    if flat_shade:
+        bpy.ops.object.select_all(action="DESELECT")
+        o.select_set(True)
+        bpy.context.view_layer.objects.active = o
+        bpy.ops.object.shade_flat()
+    else:
+        smooth(o)
     assign_mat(o, mat)
     return o
 
@@ -681,8 +687,8 @@ def build_table(spec, registry):
     bpy.context.scene.collection.objects.link(root)
     tag_obj(root, spec["id"], "table", spec.get("aliases", ["table", "టేబుల్"]))
 
-    # Table top centered cleanly so max Z == exact height_m
-    top = add_box("TableTop", (0.0, 0.0, height_m - top_thick * 0.5), (length_m * 0.5, width_m * 0.5, top_thick * 0.5), wood_mat, bevel=0.0)
+    # Table top centered cleanly so max Z == exact height_m (crisp flat-shaded hardwood slab)
+    top = add_box("TableTop", (0.0, 0.0, height_m - top_thick * 0.5), (length_m * 0.5, width_m * 0.5, top_thick * 0.5), wood_mat, bevel=0.0, flat_shade=True)
     top.parent = root
     tag_obj(top, "table_top", "top", ["top", "tabletop"], root)
     registry.append({"objectId": "table_top", "blenderName": top.name, "kind": "top", "aliases": ["top"], "creationOrder": len(registry) + 1, "parentId": spec["id"]})
@@ -695,7 +701,7 @@ def build_table(spec, registry):
         coords = [(lx * math.cos(2.0 * math.pi * i / leg_count), ly * math.sin(2.0 * math.pi * i / leg_count)) for i in range(leg_count)]
 
     for i, (px, py) in enumerate(coords):
-        leg = add_box(f"TableLeg_{i+1:02d}", (px, py, leg_h * 0.5), (leg_w * 0.5, leg_w * 0.5, leg_h * 0.5), wood_mat, bevel=0.0)
+        leg = add_box(f"TableLeg_{i+1:02d}", (px, py, leg_h * 0.5), (leg_w * 0.5, leg_w * 0.5, leg_h * 0.5), wood_mat, bevel=0.0, flat_shade=True)
         leg.parent = root
         lid = f"table_leg_{i+1:02d}"
         tag_obj(leg, lid, "leg", ["leg", "కాలు", f"leg {i+1}"], root)

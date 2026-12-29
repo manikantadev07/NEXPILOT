@@ -1,4 +1,4 @@
-# NexPilot (`NEX Pilot`) — Blender Learning Kit Integration (V18.0)
+# NexPilot (`NEX Pilot`) — Blender Learning Kit Integration (V18.1)
 
 ## 1. ప్రైవేట్ డేటాబేస్ & కిట్ స్థానం (Git వెలుపల సురక్షితం)
 - **యాప్ రూట్:** `C:\Users\V Chandrika\freefall-win\NexPilot` (branch: `manikanta.dev07`)
