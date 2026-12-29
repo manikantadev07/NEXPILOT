@@ -120,14 +120,17 @@ public static class SystemHardwareProbe
 public sealed class ResourceDownloadManager : IDisposable
 {
     private readonly HttpClient _http = new() { Timeout = Timeout.InfiniteTimeSpan };
+#if !NEXPILOT_LOCAL_ONLY
     private CancellationTokenSource? _activeCts;
-
     public bool IsRunning => _activeCts is not null && !_activeCts.IsCancellationRequested;
-
     public void CancelOrPause()
     {
         try { _activeCts?.Cancel(); } catch { }
     }
+#else
+    public bool IsRunning => false;
+    public void CancelOrPause() { }
+#endif
 
     public static string? FindOllamaExecutable()
     {

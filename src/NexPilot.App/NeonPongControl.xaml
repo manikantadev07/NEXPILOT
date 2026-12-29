@@ -6,68 +6,68 @@
              Unloaded="UserControl_Unloaded"
              KeyDown="UserControl_KeyDown"
              KeyUp="UserControl_KeyUp">
-    <Border CornerRadius="12" Background="#050A12" BorderBrush="#1E3A5F" BorderThickness="1" Padding="12,9">
+    <Border CornerRadius="14" Background="#8011223A" BorderBrush="#26FFFFFF" BorderThickness="1" Padding="14,8">
         <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
-            <!-- Compact Arcade Score & Controls Header -->
-            <Grid Grid.Row="0" Margin="0,0,0,7">
+            <!-- Compact Frosted Score & Controls Header -->
+            <Grid Grid.Row="0" Margin="0,0,0,6">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Text="NEON PONG" FontSize="11.5" FontWeight="Bold" Foreground="#38BDF8" Margin="0,0,10,0"/>
-                    <TextBlock Text="Move mouse or ↑/↓ (W/S)" FontSize="10" Foreground="#7C8EA6" VerticalAlignment="Center"/>
+                    <TextBlock Text="NEON PONG" FontSize="10.5" FontWeight="Bold" Foreground="#E2E8F0" Margin="0,0,10,0"/>
+                    <TextBlock Text="Play while it downloads · Mouse or ↑/↓" FontSize="9.8" Foreground="#94A3B8" VerticalAlignment="Center"/>
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                    <Border CornerRadius="7" Background="#0D1E33" BorderBrush="#23486F" BorderThickness="1" Padding="9,2" Margin="0,0,8,0">
-                        <TextBlock x:Name="ScoreText" Text="YOU 0 : 0 AI" FontSize="10.5" FontWeight="Bold" Foreground="#E2E8F0"/>
+                    <Border CornerRadius="8" Background="#33FFFFFF" Padding="8,2" Margin="0,0,6,0">
+                        <TextBlock x:Name="ScoreText" Text="YOU 0 : 0 AI" FontSize="9.8" FontWeight="Bold" Foreground="#F8FAFC"/>
                     </Border>
-                    <Border CornerRadius="7" Background="#0A221B" BorderBrush="#15803D" BorderThickness="1" Padding="8,2" Margin="0,0,8,0">
-                        <TextBlock x:Name="BestText" Text="BEST 0" FontSize="10" FontWeight="SemiBold" Foreground="#4ADE80"/>
+                    <Border CornerRadius="8" Background="#2834D399" BorderBrush="#5534D399" BorderThickness="1" Padding="7,2" Margin="0,0,6,0">
+                        <TextBlock x:Name="BestText" Text="BEST 0" FontSize="9.6" FontWeight="SemiBold" Foreground="#6EE7B7"/>
                     </Border>
-                    <Button x:Name="PausePlayBtn" Content="Pause" Height="22" Padding="9,1" Background="#162235" Foreground="#E2E8F0"
-                            BorderBrush="#2D405C" BorderThickness="1" FontSize="10" Cursor="Hand" Click="PausePlay_Click" Margin="0,0,5,0"/>
-                    <Button Content="Reset" Height="22" Padding="9,1" Background="#162235" Foreground="#7DD3FC"
-                            BorderBrush="#2D405C" BorderThickness="1" FontSize="10" Cursor="Hand" Click="Reset_Click"/>
+                    <Button x:Name="PausePlayBtn" Content="Pause" Height="20" Padding="8,0" Background="#26FFFFFF" Foreground="#F1F5F9"
+                            BorderBrush="#33FFFFFF" BorderThickness="1" FontSize="9.5" Cursor="Hand" Click="PausePlay_Click" Margin="0,0,5,0"/>
+                    <Button Content="Reset" Height="20" Padding="8,0" Background="#26FFFFFF" Foreground="#7DD3FC"
+                            BorderBrush="#33FFFFFF" BorderThickness="1" FontSize="9.5" Cursor="Hand" Click="Reset_Click"/>
                 </StackPanel>
             </Grid>
 
-            <!-- 60fps Obsidian Court Canvas -->
-            <Border Grid.Row="1" CornerRadius="8" Background="#03070D" BorderBrush="#162942" BorderThickness="1" ClipToBounds="True">
-                <Canvas x:Name="Court" Width="744" Height="162" Background="#03070D" MouseMove="Court_MouseMove">
+            <!-- 60fps Midnight Glass Court Canvas -->
+            <Border Grid.Row="1" CornerRadius="10" Background="#66081221" BorderBrush="#1FFFFFFF" BorderThickness="1" ClipToBounds="True">
+                <Canvas x:Name="Court" Width="776" Height="116" Background="Transparent" MouseMove="Court_MouseMove">
                     <!-- Center dashed divider -->
-                    <Line X1="372" Y1="8" X2="372" Y2="154" Stroke="#1E3A5F" StrokeThickness="2" StrokeDashArray="5,5"/>
-                    <Ellipse Canvas.Left="344" Canvas.Top="53" Width="56" Height="56" Stroke="#122742" StrokeThickness="1.5"/>
+                    <Line X1="388" Y1="6" X2="388" Y2="110" Stroke="#33CBD5E1" StrokeThickness="1.6" StrokeDashArray="4,5"/>
+                    <Ellipse Canvas.Left="364" Canvas.Top="34" Width="48" Height="48" Stroke="#22CBD5E1" StrokeThickness="1.2"/>
 
                     <!-- Trailing glow dots -->
-                    <Ellipse x:Name="Trail2" Width="8" Height="8" Fill="#2238BDF8" Canvas.Left="368" Canvas.Top="77"/>
-                    <Ellipse x:Name="Trail1" Width="10" Height="10" Fill="#5538BDF8" Canvas.Left="367" Canvas.Top="76"/>
+                    <Ellipse x:Name="Trail2" Width="7" Height="7" Fill="#2838BDF8" Canvas.Left="384" Canvas.Top="54"/>
+                    <Ellipse x:Name="Trail1" Width="9" Height="9" Fill="#587DD3FC" Canvas.Left="383" Canvas.Top="53"/>
 
-                    <!-- Left Player Paddle (Cyan) -->
-                    <Rectangle x:Name="PlayerPaddle" Width="10" Height="46" RadiusX="5" RadiusY="5" Fill="#38BDF8" Canvas.Left="16" Canvas.Top="58">
+                    <!-- Left Player Paddle (Sky Cyan) -->
+                    <Rectangle x:Name="PlayerPaddle" Width="8" Height="38" RadiusX="4" RadiusY="4" Fill="#38BDF8" Canvas.Left="16" Canvas.Top="39">
                         <Rectangle.Effect>
-                            <DropShadowEffect Color="#0EA5E9" BlurRadius="12" ShadowDepth="0" Opacity="0.9"/>
+                            <DropShadowEffect Color="#38BDF8" BlurRadius="10" ShadowDepth="0" Opacity="0.9"/>
                         </Rectangle.Effect>
                     </Rectangle>
 
-                    <!-- Right AI Paddle (Emerald) -->
-                    <Rectangle x:Name="AiPaddle" Width="10" Height="46" RadiusX="5" RadiusY="5" Fill="#10B981" Canvas.Left="718" Canvas.Top="58">
+                    <!-- Right AI Paddle (Mint Emerald) -->
+                    <Rectangle x:Name="AiPaddle" Width="8" Height="38" RadiusX="4" RadiusY="4" Fill="#34D399" Canvas.Left="752" Canvas.Top="39">
                         <Rectangle.Effect>
-                            <DropShadowEffect Color="#10B981" BlurRadius="12" ShadowDepth="0" Opacity="0.85"/>
+                            <DropShadowEffect Color="#34D399" BlurRadius="10" ShadowDepth="0" Opacity="0.9"/>
                         </Rectangle.Effect>
                     </Rectangle>
 
-                    <!-- Neon Ball -->
-                    <Ellipse x:Name="Ball" Width="12" Height="12" Fill="#F8FAFC" Canvas.Left="366" Canvas.Top="75">
+                    <!-- Glowing Ball -->
+                    <Ellipse x:Name="Ball" Width="10" Height="10" Fill="#FFFFFF" Canvas.Left="383" Canvas.Top="53">
                         <Ellipse.Effect>
-                            <DropShadowEffect Color="#7DD3FC" BlurRadius="14" ShadowDepth="0" Opacity="1"/>
+                            <DropShadowEffect Color="#93C5FD" BlurRadius="12" ShadowDepth="0" Opacity="1"/>
                         </Ellipse.Effect>
                     </Ellipse>
 
-                    <!-- Subtle status flash label -->
-                    <TextBlock x:Name="BannerText" Text="" FontSize="12" FontWeight="SemiBold" Foreground="#7DD3FC"
-                               Canvas.Left="290" Canvas.Top="12" Opacity="0.85"/>
+                    <!-- Subtle status label -->
+                    <TextBlock x:Name="BannerText" Text="" FontSize="11" FontWeight="SemiBold" Foreground="#BAE6FD"
+                               Canvas.Left="362" Canvas.Top="8" Opacity="0.85"/>
                 </Canvas>
             </Border>
         </Grid>

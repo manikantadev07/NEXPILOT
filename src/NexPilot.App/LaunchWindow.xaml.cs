@@ -207,19 +207,17 @@ public partial class LaunchWindow : Window
     {
         ShowScreen("downloads");
         DlTierCombo.SelectedItem = ResourceTierId.Balanced;
-        DlTierBadge.Text = "AUTO · BALANCED";
-        DlSubtitleText.Text = "అన్ని పనులకు బెస్ట్ బ్యాలెన్స్ ~3.0 GB ప్యాక్ (Pinned SHA-256 వెరిఫైడ్!).";
-        DlRamChip.Text = "RAM: 16.0 GB";
-        DlDiskChip.Text = "Disk Free: 84.2 GB";
-        DlCpuChip.Text = "CPU: 12 cores";
-        DlSizeChip.Text = "Pack: 2.78 GB";
-        DlItemNameText.Text = "Local AI Planner (Qwen3-4B-Q4_K_M.gguf)";
-        DlPercentText.Text = "64%";
-        DlProgressFill.Width = Math.Round(744 * 0.64);
-        DlStatusDetailText.Text = "Downloading Qwen3-4B-Q4_K_M.gguf: 1.59 GB / 2.50 GB (verified SHA-256 on finish)";
-        DlSpeedEtaText.Text = "18.4 MB/s · ETA 49s";
-        DlStartBtn.Content = "Resume";
-        DlPauseBtn.IsEnabled = true;
+        DlSubtitleText.Text = "Your screen and voice stay here. Works offline once downloaded.";
+        DlRamChip.Text = "16 GB";
+        DlRamNeedText.Text = "Needs 8 GB";
+        DlDiskChip.Text = "151.7 GB free";
+        DlDiskNeedText.Text = "Needs 3 GB free";
+        DlItemNameText.Text = "Qwen3-4B (Offline Pack)";
+        DlStatusDetailText.Text = "Good at offline commands and local editing. Optional cloud AI helps with longer web tasks.";
+        DlSpeedEtaText.Text = "1.7 of 2.8 GB";
+        UpdateDlProgressVisual(62.0);
+        DlLiquidRing.PoseForPreview(62.0);
+        DlStartBtn.Content = "Continue while it downloads";
         PongGame.PoseForPreview();
     }
 
@@ -1039,7 +1037,25 @@ public partial class LaunchWindow : Window
         }
     }
 
-    private void OpenDownloadResources_Click(object sender, RoutedEventArgs e) => ShowScreen("downloads");
+    private void OpenDownloadResources_Click(object sender, RoutedEventArgs e)
+    {
+        ShowScreen("downloads");
+        DlLiquidRing.SetProgress(0);
+    }
+
+    private void StartDownloadSpinner(bool active)
+    {
+        if (!active) DlLiquidRing.SetProgress(0);
+    }
+
+    private void UpdateDlProgressVisual(double pct)
+    {
+        double trackW = DlTrackGrid.ActualWidth > 40 ? DlTrackGrid.ActualWidth : 756.0;
+        double frac = Math.Clamp(pct / 100.0, 0.0, 1.0);
+        double fillW = Math.Max(4.0, Math.Round((trackW - 4.0) * frac));
+        DlProgressFill.Width = fillW;
+        DlProgressDot.Margin = new Thickness(Math.Max(0, fillW - 4.0), 0, 0, 0);
+    }
 
     private void InitializeDownloadScreenUi()
     {
@@ -1052,8 +1068,7 @@ public partial class LaunchWindow : Window
             DlTierCombo.SelectedItem = autoPlan.TierId;
 #if NEXPILOT_LOCAL_ONLY
             DlEngineOllama.IsEnabled = false;
-            DlStartBtn.IsEnabled = false;
-            DlStatusDetailText.Text = "Local-Only USB build: internet disabled. Copy models via USB or use Standard build to download in-app.";
+            DlStatusDetailText.Text = "Local-Only USB build: internet disabled. Copy staged models via USB or use Standard build.";
 #endif
         }
         RefreshDownloadTierPlan();
@@ -1072,48 +1087,93 @@ public partial class LaunchWindow : Window
         var tier = DlTierCombo.SelectedItem is ResourceTierId t ? t : ResourceTierPlanner.SelectBestTier(hw, eng).TierId;
         _currentTierPlan = ResourceTierPlanner.BuildPlanForTier(tier, hw, eng);
 
-        DlTierBadge.Text = $"AUTO · {tier.ToString().ToUpperInvariant()}";
-        DlRamChip.Text = $"RAM: {hw.TotalRamGb:0.0} GB";
-        DlDiskChip.Text = $"Disk Free: {hw.FreeDiskGb:0.0} GB";
-        DlCpuChip.Text = $"CPU: {hw.CpuCores} cores";
-        DlSizeChip.Text = $"Pack: {ResourceTierPlanner.FormatBytes(_currentTierPlan.TotalBytes)}";
-        DlSubtitleText.Text = _currentTierPlan.TierSummaryTe;
-        if (!string.IsNullOrWhiteSpace(_currentTierPlan.Warning))
-            DlStatusDetailText.Text = _currentTierPlan.Warning;
-        else if (!_downloader.IsRunning)
-            DlStatusDetailText.Text = $"Ready to install {_currentTierPlan.Items.Count} item(s) inside NexPilot — no browser or API key required.";
+        double ramNeed = tier switch
+        {
+            ResourceTierId.UltraLight => 4.0,
+            ResourceTierId.Performance => 12.0,
+            ResourceTierId.StudioPro => 24.0,
+            _ => 8.0
+        };
+        double diskNeed = Math.Ceiling((_currentTierPlan.TotalBytes / (1024.0 * 1024.0 * 1024.0)) + 0.5);
+
+        bool ramOk = hw.TotalRamGb >= ramNeed - 0.5;
+        bool diskOk = hw.FreeDiskGb >= diskNeed;
+
+        DlRamNeedText.Text = $"Needs {ramNeed:0} GB";
+        DlRamChip.Text = $"{hw.TotalRamGb:0.#} GB";
+        DlRamBadge.Background = new System.Windows.Media.SolidColorBrush(ramOk
+            ? System.Windows.Media.Color.FromRgb(52, 211, 153)
+            : System.Windows.Media.Color.FromRgb(251, 191, 36));
+        DlRamCheck.Text = ramOk ? "✓" : "!";
+
+        DlDiskNeedText.Text = $"Needs {diskNeed:0} GB free";
+        DlDiskChip.Text = $"{hw.FreeDiskGb:0.#} GB free";
+        DlDiskBadge.Background = new System.Windows.Media.SolidColorBrush(diskOk
+            ? System.Windows.Media.Color.FromRgb(52, 211, 153)
+            : System.Windows.Media.Color.FromRgb(251, 191, 36));
+        DlDiskCheck.Text = diskOk ? "✓" : "!";
+
+        DlItemNameText.Text = eng == LocalEngineChoice.OllamaLocal
+            ? $"Ollama · {_currentTierPlan.OllamaModelTag}"
+            : $"{_currentTierPlan.LlmModelFile.Replace("-Q4_K_M.gguf", "")} + Speech";
+        DlSubtitleText.Text = "Your screen and voice stay here. Works offline once downloaded.";
+        DlSpeedEtaText.Text = $"0.0 of {ResourceTierPlanner.FormatBytes(_currentTierPlan.TotalBytes)}";
+        if (!_downloader.IsRunning)
+        {
+            DlLiquidRing.SetProgress(0);
+            UpdateDlProgressVisual(0);
+            DlStatusDetailText.Text = !string.IsNullOrWhiteSpace(_currentTierPlan.Warning)
+                ? _currentTierPlan.Warning
+                : "Good at offline commands and local editing. Optional cloud AI helps with longer web tasks.";
+            DlStartBtn.Content = OfflinePolicy.IsCompileTimeLocalOnly ? "Continue offline" : "Continue while it downloads";
+        }
     }
 
-    private async void DlStart_Click(object sender, RoutedEventArgs e)
+    private void DlPrimaryCta_Click(object sender, RoutedEventArgs e)
+    {
+#if NEXPILOT_LOCAL_ONLY
+        PongGame.SetActive(false);
+        Hide();
+        StartRequested?.Invoke();
+#else
+        if (!_downloader.IsRunning)
+            _ = BeginBackgroundDownloadAsync();
+        // Let the user continue right away into the floating orb while downloading runs silently in background!
+        PongGame.SetActive(false);
+        Hide();
+        StartRequested?.Invoke();
+#endif
+    }
+
+    private async Task BeginBackgroundDownloadAsync()
     {
         if (_currentTierPlan is null) RefreshDownloadTierPlan();
         if (_currentTierPlan is null) return;
 
-        DlStartBtn.IsEnabled = false;
-        DlPauseBtn.IsEnabled = true;
         DlTierCombo.IsEnabled = false;
         DlEngineGguf.IsEnabled = false;
         DlEngineOllama.IsEnabled = false;
-        PongGame.SetActive(true);
+        StartDownloadSpinner(true);
 
         var modelsRoot = OfflineManifest.ResolveModelsRoot(_settings.OfflineModelsDir);
-        var (ok, msg) = await _downloader.DownloadAndSetupTierAsync(_currentTierPlan, modelsRoot, _settings, p =>
+        var (ok, _) = await _downloader.DownloadAndSetupTierAsync(_currentTierPlan, modelsRoot, _settings, p =>
         {
             Dispatcher.BeginInvoke(() =>
             {
                 DlItemNameText.Text = p.ItemName;
-                DlPercentText.Text = $"{p.Percent:0.#}%";
-                DlProgressFill.Width = Math.Round(744.0 * Math.Clamp(p.Percent / 100.0, 0.0, 1.0));
+                DlLiquidRing.SetProgress(p.Percent);
+                UpdateDlProgressVisual(p.Percent);
                 DlStatusDetailText.Text = p.StatusText;
-                DlSpeedEtaText.Text = p.SpeedBytesPerSec > 0
-                    ? $"{ResourceTierPlanner.FormatBytes((long)p.SpeedBytesPerSec)}/s · ETA {(int)Math.Ceiling(p.EtaSeconds)}s"
+                DlSpeedEtaText.Text = p.TotalBytes > 0
+                    ? $"{ResourceTierPlanner.FormatBytes(p.DownloadedBytes)} of {ResourceTierPlanner.FormatBytes(p.TotalBytes)}"
                     : p.Step.ToUpperInvariant();
+                if (p.Step == "completed")
+                {
+                    DlLiquidRing.SetProgress(100);
+                }
             });
         });
 
-        DlStartBtn.IsEnabled = !ok;
-        DlStartBtn.Content = ok ? "Installed" : "Resume";
-        DlPauseBtn.IsEnabled = false;
         DlTierCombo.IsEnabled = true;
         DlEngineGguf.IsEnabled = true;
 #if !NEXPILOT_LOCAL_ONLY
@@ -1122,7 +1182,13 @@ public partial class LaunchWindow : Window
         if (ok) SettingsUpdated?.Invoke(_settings);
     }
 
-    private void DlPause_Click(object sender, RoutedEventArgs e) => _downloader.CancelOrPause();
+    private void DlCancel_Click(object sender, RoutedEventArgs e)
+    {
+        _downloader.CancelOrPause();
+        StartDownloadSpinner(false);
+        PongGame.SetActive(false);
+        ShowScreen("settings");
+    }
 
     private void DlClose_Click(object sender, RoutedEventArgs e)
     {
