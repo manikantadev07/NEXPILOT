@@ -76,42 +76,62 @@ public sealed class AppDiscovery
         if (!string.IsNullOrWhiteSpace(unityHub))
             Add("Unity Hub", unityHub, "DirectInstall");
 
-        // 3. Registry App Paths (Chrome, Edge, Office, etc.)
-        foreach (var hive in new[] { Registry.LocalMachine, Registry.CurrentUser })
+        // 3. Registry App Paths (64-bit AND 32-bit WOW6432Node views across HKLM & HKCU)
+        foreach (var hive in new[] { RegistryHive.LocalMachine, RegistryHive.CurrentUser })
+        {
+            foreach (var view in new[] { RegistryView.Registry64, RegistryView.Registry32 })
+            {
+                try
+                {
+                    using var baseKey = RegistryKey.OpenBaseKey(hive, view);
+                    using var key = baseKey.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths");
+                    if (key is null) continue;
+                    foreach (var subName in key.GetSubKeyNames())
+                    {
+                        using var sub = key.OpenSubKey(subName);
+                        var path = sub?.GetValue("") as string;
+                        if (string.IsNullOrWhiteSpace(path)) continue;
+                        var clean = path.Trim().Trim('"');
+                        if (File.Exists(clean))
+                            Add(Path.GetFileNameWithoutExtension(subName), clean, "AppPaths");
+                    }
+                }
+                catch { }
+            }
+        }
+
+        // 3b. Direct standard install paths (instant fallback on restricted/clean PCs without App Paths entries)
+        foreach (var (name, candidatePath) in EnumerateKnownDirectInstallPaths())
         {
             try
             {
-                using var key = hive.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths");
-                if (key is null) continue;
-                foreach (var subName in key.GetSubKeyNames())
-                {
-                    using var sub = key.OpenSubKey(subName);
-                    var path = sub?.GetValue("") as string;
-                    if (string.IsNullOrWhiteSpace(path)) continue;
-                    var clean = path.Trim().Trim('"');
-                    if (File.Exists(clean))
-                        Add(Path.GetFileNameWithoutExtension(subName), clean, "AppPaths");
-                }
+                if (File.Exists(candidatePath))
+                    Add(name, candidatePath, "DirectInstall");
             }
             catch { }
         }
 
-        // 4. Start Menu shortcuts (.lnk)
+        // 4. Start Menu & Desktop shortcuts (.lnk)
         string[] roots =
         [
             Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms),
-            Environment.GetFolderPath(Environment.SpecialFolder.Programs)
+            Environment.GetFolderPath(Environment.SpecialFolder.Programs),
+            Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory)
         ];
         foreach (var root in roots)
         {
             if (string.IsNullOrEmpty(root) || !Directory.Exists(root)) continue;
             try
             {
-                foreach (var lnk in Directory.EnumerateFiles(root, "*.lnk", SearchOption.AllDirectories))
+                var opt = root.Contains("Desktop", StringComparison.OrdinalIgnoreCase)
+                    ? SearchOption.TopDirectoryOnly
+                    : SearchOption.AllDirectories;
+                foreach (var lnk in Directory.EnumerateFiles(root, "*.lnk", opt))
                 {
                     var name = Path.GetFileNameWithoutExtension(lnk);
                     if (name.Contains("Uninstall", StringComparison.OrdinalIgnoreCase)) continue;
-                    Add(name, lnk, "StartMenu");
+                    Add(name, lnk, "Shortcut");
                 }
             }
             catch { }
@@ -250,6 +270,93 @@ public sealed class AppDiscovery
         return apps.FirstOrDefault(a => a.Name.Contains(canonical, StringComparison.OrdinalIgnoreCase));
     }
 
+    private static IEnumerable<(string Name, string Path)> EnumerateKnownDirectInstallPaths()
+    {
+        var pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        var pf86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+
+        var items = new (string Name, string Rel)[]
+        {
+            ("Google Chrome", @"Google\Chrome\Application\chrome.exe"),
+            ("Microsoft Edge", @"Microsoft\Edge\Application\msedge.exe"),
+            ("Brave", @"BraveSoftware\Brave-Browser\Application\brave.exe"),
+            ("Firefox", @"Mozilla Firefox\firefox.exe"),
+            ("Visual Studio Code", @"Microsoft VS Code\Code.exe"),
+            ("VLC", @"VideoLAN\VLC\vlc.exe"),
+            ("OBS Studio", @"obs-studio\bin\64bit\obs64.exe"),
+            ("DaVinci Resolve", @"Blackmagic Design\DaVinci Resolve\Resolve.exe"),
+            ("CapCut", @"CapCut\Apps\CapCut.exe"),
+            ("VN", @"VN\VN.exe"),
+            ("Telegram", @"Telegram Desktop\Telegram.exe"),
+            ("Discord", @"Discord\Update.exe"),
+            ("Spotify", @"Spotify\Spotify.exe"),
+            ("7-Zip", @"7-Zip\7zFM.exe"),
+            ("WinRAR", @"WinRAR\WinRAR.exe")
+        };
+
+        foreach (var root in new[] { pf, pf86, local, Path.Combine(local, "Programs") })
+        {
+            if (string.IsNullOrWhiteSpace(root)) continue;
+            foreach (var (name, rel) in items)
+                yield return (name, Path.Combine(root, rel));
+        }
+
+        // Handle versioned Adobe Photoshop / Premiere folders across standard roots
+        foreach (var root in new[] { pf, pf86 })
+        {
+            if (string.IsNullOrWhiteSpace(root)) continue;
+            var adobe = Path.Combine(root, "Adobe");
+            if (!Directory.Exists(adobe)) continue;
+            IEnumerable<string> dirs = [];
+            try { dirs = Directory.GetDirectories(adobe); } catch { }
+            foreach (var dir in dirs)
+            {
+                var leaf = Path.GetFileName(dir);
+                if (leaf.Contains("Photoshop", StringComparison.OrdinalIgnoreCase))
+                    yield return ("Adobe Photoshop", Path.Combine(dir, "Photoshop.exe"));
+                else if (leaf.Contains("Premiere", StringComparison.OrdinalIgnoreCase))
+                    yield return ("Adobe Premiere Pro", Path.Combine(dir, "Adobe Premiere Pro.exe"));
+            }
+        }
+    }
+
+    public static string? ResolveKnownShellExe(string appNameOrCanonical) =>
+        CommandParser.NormalizeAppAlias(appNameOrCanonical).ToLowerInvariant() switch
+        {
+            "google chrome" or "chrome" => "chrome.exe",
+            "microsoft edge" or "edge" => "msedge.exe",
+            "firefox" => "firefox.exe",
+            "brave" => "brave.exe",
+            "notepad" => "notepad.exe",
+            "calculator" or "calc" => "calc.exe",
+            "paint" => "mspaint.exe",
+            "file explorer" or "explorer" => "explorer.exe",
+            "visual studio code" or "vs code" or "vscode" => "code.cmd",
+            _ => null
+        };
+
+    public bool TryLaunchDirectShellFallback(string appName, out string? error)
+    {
+        error = null;
+        var exe = ResolveKnownShellExe(appName);
+        if (string.IsNullOrWhiteSpace(exe)) return false;
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = exe,
+                UseShellExecute = true
+            });
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+            return false;
+        }
+    }
+
     public bool TryLaunch(InstalledAppEntry entry, out string? error)
     {
         error = null;
@@ -262,9 +369,24 @@ public sealed class AppDiscovery
             });
             return true;
         }
-        catch (Exception ex)
+        catch (Exception firstEx)
         {
-            error = ex.Message;
+            // Fallback 1: Packaged AppsFolder URIs launch reliably through explorer.exe on restricted PCs
+            if (entry.LaunchTarget.StartsWith("shell:AppsFolder\\", StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    Process.Start(new ProcessStartInfo("explorer.exe", entry.LaunchTarget) { UseShellExecute = true });
+                    return true;
+                }
+                catch { }
+            }
+
+            // Fallback 2: Known shell executable name (handles stale .lnk or moved browser shortcut)
+            if (TryLaunchDirectShellFallback(entry.Name, out _))
+                return true;
+
+            error = firstEx.Message;
             return false;
         }
     }

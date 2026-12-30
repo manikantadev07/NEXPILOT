@@ -23,14 +23,17 @@ public sealed record SkydiveTaskResult(bool Ok, string Message, string? OutputPa
 /// </summary>
 public static class SkydiveSuite
 {
-    public static string WallpapersRoot => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "NexPilot", "Wallpapers");
+    public static string WallpapersRoot => SafeFilePreservation.ResolveWritableOutputDir(
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "NexPilot", "Wallpapers"),
+        "Wallpapers");
 
-    public static string PhotosRoot => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "NexPilotPhotos");
+    public static string PhotosRoot => SafeFilePreservation.ResolveWritableOutputDir(
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "NexPilotPhotos"),
+        "Photos");
 
-    public static string NotesRoot => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "NexPilot", "Notes");
+    public static string NotesRoot => SafeFilePreservation.ResolveWritableOutputDir(
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "NexPilot", "Notes"),
+        "Notes");
 
     public static string CareerProfilePath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "NexPilot", "CareerProfile.json");

@@ -150,9 +150,9 @@ public sealed class NexPilotSettings
     public string TextModel { get; set; } = "gemini-helium";
     public string VoiceShortcut { get; set; } = "Ctrl+Alt+Space";
     public string StopShortcut { get; set; } = "Ctrl+Alt+F12";
-    public bool StartWithWindows { get; set; }
+    public bool StartWithWindows { get; set; } = true;
     public bool ShowOnDesktop { get; set; } = true;
-    public bool ListenOnLaunch { get; set; }
+    public bool ListenOnLaunch { get; set; } = true;
     public bool AlwaysListening { get; set; } = true;
     public bool AlwaysShowVirtualCursor { get; set; } = true;
     public string SpeedMode { get; set; } = "default"; // "default" | "fastest"
@@ -162,7 +162,7 @@ public sealed class NexPilotSettings
     public bool OfflineWakeWordEnabled { get; set; } = false;
     public string? SelectedOfflineVoice { get; set; }
     public bool ReducedMotion { get; set; }
-    public bool VisualSharingEnabled { get; set; }
+    public bool VisualSharingEnabled { get; set; } = true;
     public string GmailMode { get; set; } = "visible"; // "visible" | "api"
     public string PreferredBrowser { get; set; } = "chrome"; // "chrome" | "edge"
     public string DefaultLanguage { get; set; } = "te-IN";
@@ -170,7 +170,7 @@ public sealed class NexPilotSettings
     public int IdleMicTimeoutSeconds { get; set; } = 45;
     public int ConfirmationTimeoutSeconds { get; set; } = 60;
     public bool PrivacyConsentAccepted { get; set; }
-    public bool ScreenControlPermissionGranted { get; set; }
+    public bool ScreenControlPermissionGranted { get; set; } = true;
     public string? GmailOAuthClientId { get; set; }
     public string? GmailOAuthClientSecretKeyName { get; set; }
     public string? ProxyUrl { get; set; }

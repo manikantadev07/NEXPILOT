@@ -12,7 +12,9 @@ public sealed record FirebaseAuthSession(
     string RefreshToken,
     string UserId,
     string Email,
-    long ExpiresAtUnix
+    long ExpiresAtUnix,
+    string DisplayName = "",
+    string PhotoUrl = ""
 )
 {
     public bool IsExpired(long nowUnix) => nowUnix >= ExpiresAtUnix - 60;
@@ -137,6 +139,8 @@ public sealed class FirebaseAuthClient : IDisposable
             var refresh = r.TryGetProperty("refreshToken", out var rt) ? rt.GetString() ?? "" : "";
             var uid = r.TryGetProperty("localId", out var li) ? li.GetString() ?? "" : "";
             var email = r.TryGetProperty("email", out var em) ? em.GetString() ?? "" : "";
+            var displayName = r.TryGetProperty("displayName", out var dn) ? dn.GetString() ?? "" : "";
+            var photoUrl = r.TryGetProperty("photoUrl", out var pu) ? pu.GetString() ?? "" : "";
             long exp;
             if (r.TryGetProperty("expiresAt", out var ea) && ea.TryGetInt64(out var eav))
             {
@@ -152,7 +156,7 @@ public sealed class FirebaseAuthClient : IDisposable
                 }
                 exp = (nowUnixOverride ?? DateTimeOffset.UtcNow.ToUnixTimeSeconds()) + expiresIn;
             }
-            return new FirebaseAuthSession(idToken, refresh, uid, email, exp);
+            return new FirebaseAuthSession(idToken, refresh, uid, email, exp, displayName, photoUrl);
         }
         catch
         {
@@ -190,7 +194,9 @@ public sealed class FirebaseAuthClient : IDisposable
             refreshToken = sess.RefreshToken,
             localId = sess.UserId,
             email = sess.Email,
-            expiresAt = sess.ExpiresAtUnix
+            expiresAt = sess.ExpiresAtUnix,
+            displayName = sess.DisplayName,
+            photoUrl = sess.PhotoUrl
         });
 
     public static string ExtractErrorCode(string json)
@@ -353,11 +359,13 @@ public sealed class FirebaseAuthClient : IDisposable
             var refresh = r.TryGetProperty("refreshToken", out var rt) ? rt.GetString() ?? "" : "";
             var uid = r.TryGetProperty("uid", out var ui) ? ui.GetString() ?? "" : "";
             var email = r.TryGetProperty("email", out var em) ? em.GetString() ?? "" : "";
+            var displayName = r.TryGetProperty("displayName", out var dn) ? dn.GetString() ?? "" : "";
+            var photoUrl = r.TryGetProperty("photoUrl", out var pu) ? pu.GetString() ?? "" : "";
             long exp = (nowUnixOverride ?? DateTimeOffset.UtcNow.ToUnixTimeSeconds()) + 3600;
             if (r.TryGetProperty("expirationTime", out var et) && et.TryGetInt64(out var etMs) && etMs > 0)
                 exp = etMs / 1000;
 
-            return new FirebaseAuthResult(true, new FirebaseAuthSession(idToken, refresh, uid, email, exp), "Signed in.");
+            return new FirebaseAuthResult(true, new FirebaseAuthSession(idToken, refresh, uid, email, exp, displayName, photoUrl), "Signed in.");
         }
         catch
         {
@@ -429,9 +437,23 @@ public sealed class FirebaseAuthClient : IDisposable
           refreshToken: user.refreshToken || '',
           uid: user.uid || '',
           email: user.email || '',
+          displayName: user.displayName || '',
+          photoUrl: user.photoURL || '',
           expirationTime: user.stsTokenManager?.expirationTime || 0
         });
-        msg.textContent = 'Signed in! You can close this browser tab and return to NexPilot.';
+        let left = 3;
+        msg.textContent = `Signed in! Returning to NexPilot in ${left}s...`;
+        const iv = setInterval(() => {
+          left -= 1;
+          if (left <= 0) {
+            clearInterval(iv);
+            msg.textContent = 'Signed in! Returning to NexPilot now...';
+            try { window.close(); } catch {}
+          } else {
+            msg.textContent = `Signed in! Returning to NexPilot in ${left}s...`;
+          }
+        }, 1000);
+        setTimeout(() => { try { window.close(); } catch {} }, 3000);
       } catch (e) {
         const text = (e && (e.code || e.message)) ? String(e.code || e.message) : 'Cancelled';
         msg.textContent = 'Sign-in issue: ' + text;

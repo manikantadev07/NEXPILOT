@@ -30,6 +30,7 @@ public static class Win32Interop
     private const uint MOUSEEVENTF_LEFTUP = 0x0004;
     private const uint MOUSEEVENTF_RIGHTDOWN = 0x0008;
     private const uint MOUSEEVENTF_RIGHTUP = 0x0010;
+    private const uint MOUSEEVENTF_MIDDLEUP = 0x0040;
     private const uint MOUSEEVENTF_WHEEL = 0x0800;
     private const uint MOUSEEVENTF_HWHEEL = 0x1000;
     private const uint MOUSEEVENTF_VIRTUALDESK = 0x4000;
@@ -483,6 +484,24 @@ public static class Win32Interop
         catch { return -1; }
     }
 
+    /// <summary>
+    /// Clicks a target screen coordinate while keeping the user's real hardware cursor parked where they left it.
+    /// Restores the physical cursor position immediately after the click event completes.
+    /// </summary>
+    public static void ClickWithRealCursorRestore(int screenX, int screenY, string button = "left")
+    {
+        bool hadOrig = GetCursorPos(out var orig);
+        try
+        {
+            ClickAtScreenPoint(screenX, screenY, button);
+        }
+        finally
+        {
+            if (hadOrig)
+                SetCursorPos(orig.X, orig.Y);
+        }
+    }
+
     public static void ClickAtScreenPoint(int screenX, int screenY, string button = "left")
     {
         SendMouseMoveAbsolute(screenX, screenY);
@@ -851,6 +870,22 @@ public static class Win32Interop
             u = new InputUnion { ki = new KEYBDINPUT { wVk = vk, dwFlags = KEYEVENTF_KEYUP, dwExtraInfo = OurTag } }
         }).ToArray();
         SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
+    }
+
+    /// <summary>
+    /// Releases all synthetic held keyboard modifiers AND mouse buttons (left/right/middle up)
+    /// so Pause, Cancel, or Emergency Stop never leaves stuck inputs in target apps.
+    /// </summary>
+    public static void ReleaseAllHeldInputs()
+    {
+        ReleaseAllModifiers();
+        var mouseUps = new[]
+        {
+            new INPUT { type = INPUT_MOUSE, u = new InputUnion { mi = new MOUSEINPUT { dwFlags = MOUSEEVENTF_LEFTUP, dwExtraInfo = OurTag } } },
+            new INPUT { type = INPUT_MOUSE, u = new InputUnion { mi = new MOUSEINPUT { dwFlags = MOUSEEVENTF_RIGHTUP, dwExtraInfo = OurTag } } },
+            new INPUT { type = INPUT_MOUSE, u = new InputUnion { mi = new MOUSEINPUT { dwFlags = MOUSEEVENTF_MIDDLEUP, dwExtraInfo = OurTag } } }
+        };
+        SendInput((uint)mouseUps.Length, mouseUps, Marshal.SizeOf<INPUT>());
     }
 
     private static INPUT KeyUnicode(char ch, bool up) => new()

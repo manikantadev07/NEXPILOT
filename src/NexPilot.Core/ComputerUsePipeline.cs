@@ -335,4 +335,52 @@ public static class SafeFilePreservation
         File.Copy(sourcePath, dest, overwrite: false);
         return dest;
     }
+
+    /// <summary>
+    /// Returns <paramref name="preferredDir"/> when writable; if Windows Defender Controlled Folder
+    /// Access, OneDrive sync lock, or ACLs block writes to Documents/Videos/Pictures, falls back
+    /// cleanly to <c>%LOCALAPPDATA%\NexPilot\Exports\&lt;fallbackSubfolder&gt;</c> (always writable).
+    /// </summary>
+    public static string ResolveWritableOutputDir(string preferredDir, string fallbackSubfolder)
+    {
+        if (CanWriteToDirectory(preferredDir))
+            return preferredDir;
+
+        var safeSub = string.IsNullOrWhiteSpace(fallbackSubfolder) ? "Output" : fallbackSubfolder.Trim();
+        var fallback = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "NexPilot",
+            "Exports",
+            safeSub);
+        if (CanWriteToDirectory(fallback))
+            return fallback;
+
+        var tempFallback = Path.Combine(Path.GetTempPath(), "NexPilot", "Exports", safeSub);
+        try { Directory.CreateDirectory(tempFallback); } catch { }
+        return tempFallback;
+    }
+
+    private static bool CanWriteToDirectory(string dir)
+    {
+        if (string.IsNullOrWhiteSpace(dir)) return false;
+        string? probe = null;
+        try
+        {
+            Directory.CreateDirectory(dir);
+            probe = Path.Combine(dir, $".np-write-{Guid.NewGuid():N}.tmp");
+            File.WriteAllText(probe, "ok");
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            if (probe is not null)
+            {
+                try { if (File.Exists(probe)) File.Delete(probe); } catch { }
+            }
+        }
+    }
 }

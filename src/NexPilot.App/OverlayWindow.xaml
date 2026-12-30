@@ -14,30 +14,30 @@
         Loaded="Window_Loaded">
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis"/>
-        <DropShadowEffect x:Key="OrbShadow" Color="#000000" BlurRadius="10" ShadowDepth="1" Opacity="0.24"/>
-        <DropShadowEffect x:Key="CapsuleShadow" Color="#000000" BlurRadius="12" ShadowDepth="2" Opacity="0.22"/>
+        <DropShadowEffect x:Key="OrbShadow" Color="#003D80" BlurRadius="12" ShadowDepth="0" Opacity="0.38"/>
+        <DropShadowEffect x:Key="CapsuleShadow" Color="#002B5C" BlurRadius="14" ShadowDepth="1" Opacity="0.36"/>
     </Window.Resources>
 
     <Grid x:Name="RootGrid" Width="760" HorizontalAlignment="Center" Background="Transparent" ClipToBounds="False">
         <Grid.RowDefinitions>
-            <RowDefinition Height="10"/>
-            <RowDefinition Height="58"/>
+            <RowDefinition Height="8"/>
+            <RowDefinition Height="76"/>
             <RowDefinition Height="6"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <!-- ── Compact Calm Frosted Orb (no side arcs, reduced glow/color, breathing animation preserved) ── -->
-        <Grid Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" Width="64" Height="64">
-            <Ellipse x:Name="OuterRing" Width="62" Height="62" Stroke="#20FFFFFF" StrokeThickness="1" IsHitTestVisible="False" Visibility="Collapsed">
+        <!-- ── Calm Medium-Tone Cloud-Blue Orb (no side arcs; × appears strictly on hover) ── -->
+        <Grid x:Name="OrbGrid" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" Width="76" Height="76" Background="#01000000">
+            <Ellipse x:Name="OuterRing" Width="74" Height="74" Stroke="#20FFFFFF" StrokeThickness="1" IsHitTestVisible="False" Visibility="Collapsed">
                 <Ellipse.RenderTransform><ScaleTransform x:Name="OuterRingScale" ScaleX="1" ScaleY="1"/></Ellipse.RenderTransform>
             </Ellipse>
-            <Ellipse x:Name="InnerRing" Width="52" Height="52" Stroke="#28E2E8F0" StrokeThickness="1" IsHitTestVisible="False" Visibility="Collapsed">
+            <Ellipse x:Name="InnerRing" Width="64" Height="64" Stroke="#28E2E8F0" StrokeThickness="1" IsHitTestVisible="False" Visibility="Collapsed">
                 <Ellipse.RenderTransform><ScaleTransform x:Name="InnerRingScale" ScaleX="1" ScaleY="1"/></Ellipse.RenderTransform>
             </Ellipse>
 
-            <!-- Actual Orb Button (left-click: voice mode / hide chat bar, right-click: menu) -->
-            <Button x:Name="OrbButton" Width="44" Height="44" Cursor="Hand" Click="OrbButton_Click"
+            <!-- Actual Orb Button (medium-balanced blue tone; left-click: voice, right-click: menu) -->
+            <Button x:Name="OrbButton" Width="60" Height="60" Cursor="Hand" Click="OrbButton_Click"
                     RenderTransformOrigin="0.5,0.5"
                     Background="Transparent" BorderThickness="0" ToolTip="NexPilot (Click to listen, Right-click for options)">
                 <Button.RenderTransform>
@@ -48,6 +48,7 @@
                         <MenuItem Header="Start / Stop Listening" Click="CtxToggleVoice_Click"/>
                         <MenuItem Header="Type command" Click="CtxShowTyping_Click"/>
                         <MenuItem x:Name="CtxFastestMode" Header="Fastest Mode" IsCheckable="True" Click="CtxToggleSpeedMode_Click"/>
+                        <MenuItem Header="Clear annotations" Click="CtxClearAnnotations_Click"/>
                         <MenuItem Header="Settings" Click="CtxSettings_Click"/>
                         <Separator/>
                         <MenuItem Header="Quit" Click="CtxQuit_Click"/>
@@ -55,21 +56,22 @@
                 </Button.ContextMenu>
                 <Button.Template>
                     <ControlTemplate TargetType="Button">
-                        <Grid Width="44" Height="44" Effect="{StaticResource OrbShadow}">
+                        <Grid Width="60" Height="60" Effect="{StaticResource OrbShadow}">
                             <Image Source="pack://application:,,,/NexPilot;component/Assets/nexpilot-orb.png"
+                                   Width="58" Height="58"
+                                   Opacity="0.88"
                                    RenderOptions.BitmapScalingMode="HighQuality"
-                                   Stretch="Uniform"
-                                   Opacity="0.82"/>
-                            <!-- Soft neutral graphite veil calms bright blue saturation while preserving the glass orb identity -->
-                            <Ellipse Width="41" Height="41" Fill="#4814171D" IsHitTestVisible="False"
+                                   Stretch="Uniform"/>
+                            <!-- Soft medium-balance veil: neither harsh neon nor overly dark -->
+                            <Ellipse Width="52" Height="52" Fill="#240A1E40" IsHitTestVisible="False"
                                      HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                            <!-- Quiet frosted hairline rim hugging orb edge -->
-                            <Ellipse x:Name="OrbAccentRing" Width="41" Height="41" StrokeThickness="1.0" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <Ellipse x:Name="OrbAccentRing" Width="52" Height="52" StrokeThickness="1.2"
+                                     HorizontalAlignment="Center" VerticalAlignment="Center">
                                 <Ellipse.Stroke>
                                     <LinearGradientBrush StartPoint="0.1,0.05" EndPoint="0.9,0.95">
-                                        <GradientStop Color="#66FFFFFF" Offset="0.0"/>
-                                        <GradientStop Color="#2AE2E8F0" Offset="0.5"/>
-                                        <GradientStop Color="#2094A3B8" Offset="1.0"/>
+                                        <GradientStop Color="#99CFE4FF" Offset="0.0"/>
+                                        <GradientStop Color="#556B9EDB" Offset="0.55"/>
+                                        <GradientStop Color="#66406EB8" Offset="1.0"/>
                                     </LinearGradientBrush>
                                 </Ellipse.Stroke>
                             </Ellipse>
@@ -77,65 +79,99 @@
                     </ControlTemplate>
                 </Button.Template>
             </Button>
+
+            <!-- Skydive-style top-right × button: HIDDEN by default, appears ONLY when hovering the Orb! -->
+            <Button x:Name="OrbCloseBtn" Width="18" Height="18"
+                    HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,4,4,0"
+                    Cursor="Hand" ToolTip="Stop &amp; quit NexPilot" Click="OrbCloseBtn_Click" Panel.ZIndex="10">
+                <Button.Style>
+                    <Style TargetType="Button">
+                        <Setter Property="Visibility" Value="Collapsed"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsMouseOver, ElementName=OrbGrid}" Value="True">
+                                <Setter Property="Visibility" Value="Visible"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Button.Style>
+                <Button.Template>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="XBg" CornerRadius="9" Background="#D8162135" BorderBrush="#66B8D4F5" BorderThickness="0.9">
+                            <TextBlock Text="×" FontSize="12" FontWeight="Bold" Foreground="#F1F5F9"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-1.5,0,0"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="XBg" Property="Background" Value="#FFE11D48"/>
+                                <Setter TargetName="XBg" Property="BorderBrush" Value="#AAFFFFFF"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Button.Template>
+            </Button>
         </Grid>
 
-        <!-- ── Mini Frosted Neutral Fallback Capsule (hidden during voice; shown only on voice failure or explicit type) ── -->
+        <!-- ── Reference Liquid-Glass Chat Pill ("Message NexPilot...", hidden during voice; shown on fallback/typing) ── -->
         <StackPanel Grid.Row="3" HorizontalAlignment="Center">
 
-            <Border x:Name="ReadyBar" Width="196" Height="34" Margin="0,1,0,0"
-                    CornerRadius="17"
-                    BorderThickness="1.0"
+            <Border x:Name="ReadyBar" Width="236" Height="40" Margin="0,2,0,0"
+                    CornerRadius="20"
+                    BorderThickness="1.25"
                     Effect="{StaticResource CapsuleShadow}"
                     PreviewMouseLeftButtonDown="ReadyBar_PreviewMouseLeftButtonDown"
                     Visibility="Collapsed">
                 <Border.Background>
                     <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                        <GradientStop Color="#C81A1D23" Offset="0.0"/>
-                        <GradientStop Color="#D213161B" Offset="1.0"/>
+                        <GradientStop Color="#C40A2358" Offset="0.0"/>
+                        <GradientStop Color="#D604112E" Offset="1.0"/>
                     </LinearGradientBrush>
                 </Border.Background>
                 <Border.BorderBrush>
-                    <SolidColorBrush Color="#2EFFFFFF"/>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                        <GradientStop Color="#E8B8ECFF" Offset="0.0"/>
+                        <GradientStop Color="#AA38BDF8" Offset="0.5"/>
+                        <GradientStop Color="#CCF0FAFF" Offset="1.0"/>
+                    </LinearGradientBrush>
                 </Border.BorderBrush>
-                <Grid Margin="9,0,4,0">
+                <Grid Margin="13,0,5,0">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
 
-                    <!-- Calm status dot aligned neatly beside compact input & mic controls -->
-                    <Button x:Name="StatusDotBtn" Grid.Column="0" Width="11" Height="11" Margin="0,0,5,0"
+                    <!-- Bright glowing cyan status dot matching nexpilot_glass_chat_bar.png -->
+                    <Button x:Name="StatusDotBtn" Grid.Column="0" Width="14" Height="14" Margin="0,0,7,0"
                             VerticalAlignment="Center" HorizontalAlignment="Center"
                             Background="Transparent" BorderThickness="0" Cursor="Hand"
                             Click="StatusDotBtn_Click" ToolTip="Ready (click for status details)">
                         <Button.Template>
                             <ControlTemplate TargetType="Button">
                                 <Grid Background="Transparent" VerticalAlignment="Center" HorizontalAlignment="Center">
-                                    <Ellipse Width="10" Height="10" Fill="{TemplateBinding Foreground}" Opacity="0.22" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                    <Ellipse x:Name="Dot" Width="6" Height="6" Fill="{TemplateBinding Foreground}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    <Ellipse Width="12" Height="12" Fill="{TemplateBinding Foreground}" Opacity="0.32" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    <Ellipse x:Name="Dot" Width="8" Height="8" Fill="{TemplateBinding Foreground}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                 </Grid>
                             </ControlTemplate>
                         </Button.Template>
                         <Button.Foreground>
-                            <SolidColorBrush Color="#6DBB8B"/>
+                            <SolidColorBrush Color="#38BDF8"/>
                         </Button.Foreground>
                     </Button>
 
-                    <!-- Ask NexPilot... mini editable input (activates window automatically on click!) -->
+                    <!-- Message NexPilot... editable input -->
                     <Grid Grid.Column="1" VerticalAlignment="Center">
-                        <TextBlock x:Name="PlaceholderText" Text="Ask NexPilot..."
-                                   FontSize="11.6" FontWeight="Normal" Foreground="#A8B0BD"
+                        <TextBlock x:Name="PlaceholderText" Text="Message NexPilot..."
+                                   FontSize="12.5" FontWeight="Normal" Foreground="#D4E8FF"
                                    IsHitTestVisible="False" VerticalAlignment="Center"/>
                         <TextBox x:Name="CommandBox"
                                  Background="Transparent" BorderThickness="0"
-                                 FontSize="11.6" Foreground="#F1F5F9"
-                                 CaretBrush="#CBD5E1"
+                                 FontSize="12.5" Foreground="#FFFFFF"
+                                 CaretBrush="#7DD3FC"
                                  Cursor="IBeam"
                                  Focusable="True"
                                  IsReadOnly="False"
                                  IsHitTestVisible="True"
-                                 Padding="0,0,3,0"
+                                 Padding="0,0,4,0"
                                  VerticalContentAlignment="Center"
                                  PreviewMouseLeftButtonDown="CommandBox_PreviewMouseLeftButtonDown"
                                  GotFocus="CommandBox_GotFocus"
@@ -144,24 +180,33 @@
                                  KeyDown="CommandBox_KeyDown"/>
                     </Grid>
 
-                    <!-- Understated frosted graphite circular Mic button (restores Orb voice mode!) -->
-                    <Button x:Name="MicButton" Grid.Column="2" Width="24" Height="24"
+                    <!-- Glossy royal-blue circular Mic button matching nexpilot_glass_chat_bar.png -->
+                    <Button x:Name="MicButton" Grid.Column="2" Width="30" Height="30"
                             Cursor="Hand" Click="MicButton_Click" ToolTip="Switch to voice Orb (Ctrl+Alt+Space)">
                         <Button.Template>
                             <ControlTemplate TargetType="Button">
-                                <Border x:Name="Bg" CornerRadius="12" BorderThickness="0.9"
-                                        Background="#2B303A" BorderBrush="#38FFFFFF">
+                                <Border x:Name="Bg" CornerRadius="15" BorderThickness="1.1">
+                                    <Border.Background>
+                                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                            <GradientStop Color="#FF20AEFF" Offset="0.0"/>
+                                            <GradientStop Color="#FF0072FF" Offset="0.6"/>
+                                            <GradientStop Color="#FF004DD6" Offset="1.0"/>
+                                        </LinearGradientBrush>
+                                    </Border.Background>
+                                    <Border.BorderBrush>
+                                        <SolidColorBrush Color="#CCF0FAFF"/>
+                                    </Border.BorderBrush>
                                     <Canvas Width="12" Height="14" HorizontalAlignment="Center" VerticalAlignment="Center">
                                         <Rectangle Canvas.Left="3.7" Canvas.Top="1" Width="4.6" Height="6.6" RadiusX="2.3" RadiusY="2.3"
-                                                   Stroke="#E5E7EB" StrokeThickness="1.3" Fill="Transparent"/>
-                                        <Path Data="M2.2,6.2 A3.8,3.8 0 0 0 9.8,6.2" Stroke="#E5E7EB" StrokeThickness="1.3" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
-                                        <Line X1="6" Y1="10" X2="6" Y2="12.2" Stroke="#E5E7EB" StrokeThickness="1.3" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
-                                        <Line X1="4.0" Y1="12.2" X2="8.0" Y2="12.2" Stroke="#E5E7EB" StrokeThickness="1.3" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                                   Stroke="#FFFFFF" StrokeThickness="1.3" Fill="Transparent"/>
+                                        <Path Data="M2.2,6.2 A3.8,3.8 0 0 0 9.8,6.2" Stroke="#FFFFFF" StrokeThickness="1.3" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                        <Line X1="6" Y1="10" X2="6" Y2="12.2" Stroke="#FFFFFF" StrokeThickness="1.3" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                        <Line X1="4.0" Y1="12.2" X2="8.0" Y2="12.2" Stroke="#FFFFFF" StrokeThickness="1.3" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
                                     </Canvas>
                                 </Border>
                                 <ControlTemplate.Triggers>
                                     <Trigger Property="IsMouseOver" Value="True">
-                                        <Setter TargetName="Bg" Property="Background" Value="#3A414E"/>
+                                        <Setter TargetName="Bg" Property="Opacity" Value="0.92"/>
                                     </Trigger>
                                 </ControlTemplate.Triggers>
                             </ControlTemplate>

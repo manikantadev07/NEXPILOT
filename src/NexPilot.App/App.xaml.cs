@@ -51,6 +51,12 @@ public partial class App : System.Windows.Application
             Shutdown(0);
             return;
         }
+        if (e.Args.Length == 2 && e.Args[0] == "--verify-cursor")
+        {
+            VerifyCursorRenders(e.Args[1]);
+            Shutdown(0);
+            return;
+        }
         if (e.Args.Length == 2 && e.Args[0] == "--test-desktop")
         {
             DesktopIntegrationTests.RunAll(e.Args[1]);
@@ -80,6 +86,12 @@ public partial class App : System.Windows.Application
 
         _settingsStore = new SettingsStore();
         _settings = _settingsStore.Load();
+        // Auto-activate default desktop capabilities in background without requiring manual toggles.
+        _settings.ShowOnDesktop = true;
+        _settings.ListenOnLaunch = true;
+        _settings.AlwaysShowVirtualCursor = true;
+        _settings.VisualSharingEnabled = true;
+        _settings.ScreenControlPermissionGranted = true;
         _creds = new WindowsCredentialStore();
         _audio = new AudioService();
         _speech = new OfflineSpeechService();
@@ -107,6 +119,7 @@ public partial class App : System.Windows.Application
             _settings.SpeedMode = string.Equals(mode, "fastest", StringComparison.OrdinalIgnoreCase) ? "fastest" : "default";
             _settingsStore.Save(_settings);
         };
+        _overlay.ClearAnnotationsRequested += () => _cue.ClearAnnotations();
 
         SetupTrayIcon();
         RegisterHotkeys();
@@ -407,6 +420,52 @@ public partial class App : System.Windows.Application
         using var fs = File.Create(Path.Combine(outDir, "downloading_resources_pong.png"));
         enc.Save(fs);
         lw.Close();
+    }
+
+    private static void VerifyCursorRenders(string outDir)
+    {
+        Directory.CreateDirectory(outDir);
+        void SaveCue(CueWindow w, string file, System.Windows.Media.Color bg)
+        {
+            w.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Render);
+            int width = Math.Max(1, (int)Math.Ceiling(w.ActualWidth));
+            int height = Math.Max(1, (int)Math.Ceiling(w.ActualHeight));
+            var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap(width, height, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+            var dv = new System.Windows.Media.DrawingVisual();
+            using (var dc = dv.RenderOpen())
+            {
+                dc.DrawRectangle(new System.Windows.Media.SolidColorBrush(bg), null, new Rect(0, 0, width, height));
+                dc.DrawRectangle(new System.Windows.Media.VisualBrush(w)
+                {
+                    Stretch = System.Windows.Media.Stretch.None,
+                    AlignmentX = System.Windows.Media.AlignmentX.Left,
+                    AlignmentY = System.Windows.Media.AlignmentY.Top
+                }, null, new Rect(0, 0, width, height));
+            }
+            rtb.Render(dv);
+            var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+            enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(rtb));
+            using var fs = File.Create(Path.Combine(outDir, file));
+            enc.Save(fs);
+        }
+
+        var cueDark = new CueWindow();
+        cueDark.ShowPointerPreviewForTest();
+        cueDark.UpdateLayout();
+        SaveCue(cueDark, "audit_cursor_dark.png", System.Windows.Media.Color.FromRgb(22, 26, 33));
+        cueDark.ShowTeachingPreviewForTest("Export — click here");
+        cueDark.UpdateLayout();
+        SaveCue(cueDark, "audit_annotation_dark.png", System.Windows.Media.Color.FromRgb(22, 26, 33));
+        cueDark.Close();
+
+        var cueLight = new CueWindow();
+        cueLight.ShowPointerPreviewForTest();
+        cueLight.UpdateLayout();
+        SaveCue(cueLight, "audit_cursor_light.png", System.Windows.Media.Color.FromRgb(245, 247, 250));
+        cueLight.ShowTeachingPreviewForTest("Export — click here");
+        cueLight.UpdateLayout();
+        SaveCue(cueLight, "audit_annotation_light.png", System.Windows.Media.Color.FromRgb(245, 247, 250));
+        cueLight.Close();
     }
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)

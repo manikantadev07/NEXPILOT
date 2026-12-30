@@ -7,7 +7,7 @@ namespace NexPilot.App;
 
 /// <summary>
 /// Click-through, non-activating, Alt+Tab-hidden, capture-excluded cue window.
-/// Shows the calm #18 Neural Feather Cursor + subtle click ripples on actions,
+/// Shows the Skydive-style bold rounded black-with-white-border cursor + subtle click ripples on actions,
 /// AND a click-through spotlight ring + pointer + label badge for visual teaching annotations (zero click!).
 /// </summary>
 public partial class CueWindow : Window
@@ -52,6 +52,15 @@ public partial class CueWindow : Window
                 PointerCue.Visibility = Visibility.Visible;
                 Show();
             }
+        });
+    }
+
+    public void ClearAnnotations()
+    {
+        Dispatcher.Invoke(() =>
+        {
+            _hideTimer.Stop();
+            HideActionFeedbackKeepCursor();
         });
     }
 
@@ -296,7 +305,7 @@ public partial class CueWindow : Window
             RippleOuterScale.ScaleX = 1.15;
             RippleOuterScale.ScaleY = 1.15;
             RippleOuter.Visibility = Visibility.Visible;
-            GuideText.Text = "Neural Feather Click";
+            GuideText.Text = "Assistant Click";
             GuideBadge.HorizontalAlignment = System.Windows.HorizontalAlignment.Center;
             GuideBadge.VerticalAlignment = System.Windows.VerticalAlignment.Bottom;
             GuideBadge.Margin = new Thickness(0, 0, 0, 4);

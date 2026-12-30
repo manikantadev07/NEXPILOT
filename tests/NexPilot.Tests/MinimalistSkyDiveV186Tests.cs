@@ -18,25 +18,21 @@ public sealed class MinimalistSkyDiveV186Tests
     }
 
     [Fact]
-    public void OverlayXaml_UsesCalmLowColorPalette_WithoutLoudNeonBlueGlows()
+    public void OverlayXaml_MatchesLiquidGlassReferenceOrbAndChatBar()
     {
         var root = FindRepoRoot();
         var xaml = File.ReadAllText(Path.Combine(root, "src", "NexPilot.App", "OverlayWindow.xaml"));
 
-        // Loud electric blue / cyan glows removed
-        Assert.DoesNotContain("#008CFF", xaml, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("#007BFF", xaml, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("#0D2B63", xaml, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("#38BDF8", xaml, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("#0077FF", xaml, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("#0080FF", xaml, StringComparison.OrdinalIgnoreCase);
-
-        // Compact 44x44 orb, collapsed 196x34 fallback bar, and Fastest Mode menu toggle preserved
-        Assert.Contains("x:Name=\"OrbButton\" Width=\"44\" Height=\"44\"", xaml);
-        Assert.Contains("x:Name=\"ReadyBar\" Width=\"196\" Height=\"34\"", xaml);
+        // Matches calm medium-blue orb (no side arcs, hover-only ×) + liquid-glass Message NexPilot... chat bar
+        Assert.Contains("Assets/nexpilot-orb.png", xaml);
+        Assert.Contains("x:Name=\"OrbButton\" Width=\"60\" Height=\"60\"", xaml);
+        Assert.DoesNotContain("M 14,34 A 41,41", xaml);
+        Assert.Contains("ElementName=OrbGrid", xaml);
+        Assert.Contains("x:Name=\"ReadyBar\" Width=\"236\" Height=\"40\"", xaml);
+        Assert.Contains("Text=\"Message NexPilot...\"", xaml);
+        Assert.Contains("x:Name=\"OrbCloseBtn\"", xaml);
         Assert.Contains("x:Name=\"CtxFastestMode\"", xaml);
         Assert.Contains("Visibility=\"Collapsed\"", xaml);
-        Assert.Contains("Color=\"#000000\"", xaml);
     }
 
     [Fact]
@@ -128,7 +124,7 @@ public sealed class MinimalistSkyDiveV186Tests
     {
         var root = FindRepoRoot();
         var defaults = File.ReadAllText(Path.Combine(root, "runtime.defaults.json"));
-        Assert.Contains("\"version\": \"18.6.0\"", defaults);
+        Assert.Contains("\"version\": \"18.8.0\"", defaults);
         Assert.Contains("\"speedMode\": \"default\"", defaults);
     }
 }

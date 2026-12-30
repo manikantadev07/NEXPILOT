@@ -61,11 +61,20 @@ public static partial class CommandParser
         ["నోట్పాడ్"] = "Notepad",
         ["notepad"] = "Notepad",
         ["క్రోమ్"] = "Google Chrome",
+        ["క్రోమ్ బ్రౌజర్"] = "Google Chrome",
+        ["గూగుల్ క్రోమ్"] = "Google Chrome",
         ["chrome"] = "Google Chrome",
+        ["chrome browser"] = "Google Chrome",
         ["google chrome"] = "Google Chrome",
+        ["google chrome browser"] = "Google Chrome",
         ["ఎడ్జ్"] = "Microsoft Edge",
+        ["ఎడ్జ్ బ్రౌజర్"] = "Microsoft Edge",
         ["edge"] = "Microsoft Edge",
+        ["edge browser"] = "Microsoft Edge",
         ["microsoft edge"] = "Microsoft Edge",
+        ["microsoft edge browser"] = "Microsoft Edge",
+        ["brave"] = "Brave",
+        ["brave browser"] = "Brave",
         ["ఫైల్ ఎక్స్ప్లోరర్"] = "File Explorer",
         ["ఫైల్ ఎక్స్‌ప్లోరర్"] = "File Explorer",
         ["explorer"] = "File Explorer",
@@ -338,15 +347,25 @@ public static partial class CommandParser
         if (!isSimpleLegacyPhotoShortcut && PhotoIntentParser.IsRichPhotoEditCommand(raw))
             return new ActionProposal(id, ActionType.EditPhoto, generation, Direction: "studio", Text: raw);
 
-        // Telugu "<app> ఓపెన్ చేయి/చెయ్" / "<app> తెరువు" / "<app> స్టార్ట్ చేయి" / "<app> లాంచ్ చేయి"
-        var teOpen = Regex.Match(lower, @"^(.+?)\s+(?:యాప్\s*)?(?:ఓపెన్\s*చేయి|ఓపెన్\s*చెయ్|ఓపెన్\s*చేయండి|ఓపెన్|తెరువు|తెరవండి|స్టార్ట్\s*చేయి|స్టార్ట్\s*చెయ్|లాంచ్\s*చేయి|లాంచ్\s*చెయ్)$", RegexOptions.IgnoreCase);
+        // Strip optional polite/device prefixes ("నా ల్యాప్‌టాప్‌లో", "on my laptop", "can you", "hey nexpilot")
+        var openBody = Regex.Replace(
+            lower,
+            @"^(?:(?:hey|ok|okay|hi|please|can\s+you|could\s+you|will\s+you|nexpilot|nex\s+pilot|దయచేసి|నా\s*(?:ల్యాప్‌టాప్|ల్యాప్టాప్|లాప్టాప్|కంప్యూటర్|పీసీ)[\u200c\u200d]?లో|ఈ\s*(?:ల్యాప్‌టాప్|ల్యాప్టాప్|లాప్టాప్|కంప్యూటర్|పీసీ)[\u200c\u200d]?లో|on\s+(?:my|this)\s+(?:laptop|pc|computer|desktop))[\s,]+)+",
+            "",
+            RegexOptions.IgnoreCase).Trim();
+
+        // Telugu & Romanized Telugu "<app> ఓపెన్ చేయి/చెయ్యి/చేయగలవా/తెరువు/open chey/cheyi"
+        var teOpen = Regex.Match(openBody, @"^(.+?)\s+(?:యాప్\s*|బ్రౌజర్\s*)?(?:ఓపెన్\s*(?:చేయి|చెయ్|చెయ్యి|చేయండి|చేయగలవా|చెయ్యగలవా|చేయు|చెయ్వా|చేస్తావా)|ఓపెన్|తెరువు|తెరవండి|తెరవగలవా|స్టార్ట్\s*(?:చేయి|చెయ్|చెయ్యి)|లాంచ్\s*(?:చేయి|చెయ్|చెయ్యి)|open\s*(?:chey[iy]?|cheyyi|cheyandi|cheyagalava|cheyava|chesta?va))$", RegexOptions.IgnoreCase);
         if (teOpen.Success)
         {
-            return ResolveOpenTarget(id, teOpen.Groups[1].Value.Trim(), generation);
+            var appTarget = teOpen.Groups[1].Value.Trim();
+            if (openBody.Contains("బ్రౌజర్", StringComparison.OrdinalIgnoreCase) && !appTarget.Contains("బ్రౌజర్", StringComparison.OrdinalIgnoreCase))
+                appTarget += " బ్రౌజర్";
+            return ResolveOpenTarget(id, appTarget, generation);
         }
 
-        // English "open/launch/start/run <app or site>" (strips trailing "app" / "application")
-        var enOpen = Regex.Match(lower, @"^(?:please\s+)?(?:open|launch|start)\s+(?:the\s+)?(.+?)(?:\s+(?:app|application))?$", RegexOptions.IgnoreCase);
+        // English "open/launch/start <app or site>" (strips trailing "app" / "application" / "please")
+        var enOpen = Regex.Match(openBody, @"^(?:open|launch|start)\s+(?:the\s+)?(.+?)(?:\s+(?:app|application|please|now|on\s+my\s+laptop|for\s+me))*$", RegexOptions.IgnoreCase);
         if (enOpen.Success)
         {
             return ResolveOpenTarget(id, enOpen.Groups[1].Value.Trim(), generation);

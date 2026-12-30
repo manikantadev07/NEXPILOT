@@ -31,9 +31,14 @@ internal static class EmbeddedFirebaseConfig
         var appId = !string.IsNullOrWhiteSpace(settings.FirebaseAppId)
             ? settings.FirebaseAppId.Trim()
             : _cached!.AppId;
-        var proxyUrl = !string.IsNullOrWhiteSpace(settings.ProxyUrl)
-            ? settings.ProxyUrl.Trim().TrimEnd('/')
-            : _cached!.ProxyUrl.TrimEnd('/');
+        var rawProxyUrl = !string.IsNullOrWhiteSpace(settings.ProxyUrl)
+            ? settings.ProxyUrl.Trim()
+            : _cached!.ProxyUrl.Trim();
+        if (!string.IsNullOrWhiteSpace(rawProxyUrl) && !rawProxyUrl.Contains("://", StringComparison.Ordinal))
+            rawProxyUrl = "https://" + rawProxyUrl;
+        var proxyUrl = GeminiClient.IsValidProxyUrl(rawProxyUrl)
+            ? rawProxyUrl.TrimEnd('/')
+            : "https://nexpilot-proxy.vercel.app";
         var proxyToken = !string.IsNullOrWhiteSpace(creds.Read(WindowsCredentialStore.ProxyTokenTarget))
             ? creds.Read(WindowsCredentialStore.ProxyTokenTarget)!.Trim()
             : _cached!.ProxyToken;

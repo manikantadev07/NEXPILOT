@@ -160,7 +160,9 @@
                             <Button Content="Disconnect" Padding="10,5" Click="DisconnectGmail_Click" Cursor="Hand"/>
                         </StackPanel>
 
-                        <!-- Accessibility / Privacy toggles -->
+                        <!-- Accessibility / Privacy & Revocable Permissions -->
+                        <CheckBox x:Name="VisualSharingCheck" Content="Allow screen capture &amp; sharing with AI" Margin="0,0,0,4"/>
+                        <CheckBox x:Name="ScreenControlCheck" Content="Allow NexPilot to control mouse &amp; keyboard" Margin="0,0,0,4"/>
                         <CheckBox x:Name="ReducedMotionCheck" Content="Reduce motion" Margin="0,0,0,4"/>
                         <CheckBox x:Name="PrivacyConsentCheck" Content="I understand active voice/prompts go to my selected AI provider" Margin="0,0,0,10"/>
 

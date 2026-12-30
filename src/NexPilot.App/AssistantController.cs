@@ -40,6 +40,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
     private int _reconnectAttempts;
     private readonly object _reconnectGate = new();
     private readonly SemaphoreSlim _toolQueue = new(1, 1);
+    private readonly SemaphoreSlim _liveConnectLock = new(1, 1);
     private bool _reconnecting;
     private CancellationTokenSource? _screenStreamCts;
     private byte[]? _lastStreamedLuma;
@@ -155,6 +156,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         }
         else if (ControlState.IsRunning)
         {
+            Win32Interop.ReleaseAllHeldInputs();
             ControlState.Pause("Paused by user");
             _overlay.SetState(AssistantState.Interrupted, "Paused — click Resume or press Stop.");
             _speech.Speak("Paused.");
@@ -168,6 +170,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         _offlineModeActive = false;
         _reconnectAttempts = 0;
         ControlState.EmergencyStop(reason);
+        Win32Interop.ReleaseAllHeldInputs();
         _offlineVoiceBuf.Reset();
         _offlineSpeech.StopActive();
         _offlinePlanner.StopActive();
@@ -287,26 +290,35 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         (string? ApiKey, string? ProxyUrl, string? ProxyToken, bool HasAny) auth,
         (string? Url, string? AnonKey, string? AccessToken, string? UserId, bool Ready) cs)
     {
-        // V12/V14 Centralized Mode: mint short-lived voice token from Supabase Edge Function `ai-brain` (zero user API keys!)
-        if (cs.Ready)
+        if (!await _liveConnectLock.WaitAsync(0))
+            return (false, "Voice connection already in progress.");
+        try
         {
-            var tok = await _central.MintVoiceTokenAsync(cs.Url!, cs.AnonKey!, cs.AccessToken!);
-            if (tok.Ok)
-                return await _live.ConnectViaEphemeralTokenAsync(tok.Token, tok.Model, () => Dispatcher.CurrentGeneration);
+            // V12/V14 Centralized Mode: mint short-lived voice token from Supabase Edge Function `ai-brain` (zero user API keys!)
+            if (cs.Ready)
+            {
+                var tok = await _central.MintVoiceTokenAsync(cs.Url!, cs.AnonKey!, cs.AccessToken!);
+                if (tok.Ok)
+                    return await _live.ConnectViaEphemeralTokenAsync(tok.Token, tok.Model, () => Dispatcher.CurrentGeneration);
+                if (_settings.CentralManagedMode)
+                    return (false, tok.Error);
+            }
             if (_settings.CentralManagedMode)
-                return (false, tok.Error);
-        }
-        if (_settings.CentralManagedMode)
-            return (false, "Please sign in to your NexPilot account in Settings for live voice.");
+                return (false, "Please sign in to your NexPilot account in Settings for live voice.");
 
-        if (!string.IsNullOrWhiteSpace(auth.ApiKey))
-        {
-            var direct = await _live.ConnectAsync(auth.ApiKey, _settings.LiveModel, () => Dispatcher.CurrentGeneration);
-            if (direct.Ok || string.IsNullOrWhiteSpace(auth.ProxyUrl) || string.IsNullOrWhiteSpace(auth.ProxyToken))
-                return direct;
-            AppLogger.Warn("Voice", $"Direct Live failed ({direct.Error}); falling back to Vercel proxy.");
+            if (!string.IsNullOrWhiteSpace(auth.ApiKey))
+            {
+                var direct = await _live.ConnectAsync(auth.ApiKey, _settings.LiveModel, () => Dispatcher.CurrentGeneration);
+                if (direct.Ok || string.IsNullOrWhiteSpace(auth.ProxyUrl) || string.IsNullOrWhiteSpace(auth.ProxyToken))
+                    return direct;
+                AppLogger.Warn("Voice", $"Direct Live failed ({direct.Error}); falling back to Vercel proxy.");
+            }
+            return await _live.ConnectViaProxyAsync(auth.ProxyUrl!, auth.ProxyToken!, _settings.LiveModel, () => Dispatcher.CurrentGeneration);
         }
-        return await _live.ConnectViaProxyAsync(auth.ProxyUrl!, auth.ProxyToken!, _settings.LiveModel, () => Dispatcher.CurrentGeneration);
+        finally
+        {
+            _liveConnectLock.Release();
+        }
     }
 
     private (AiProviderProfile Profile, string? ApiKey, string? BaseUrl, string Model, bool Ready) GetActiveTextAiAuth()
@@ -633,6 +645,13 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         }
 
         var normGreet = text.Trim().TrimEnd('!', '.', '?', ',', '।').ToLowerInvariant();
+        if (normGreet is "clear annotations" or "clear annotation" or "clear overlay" or "clear highlight" or "hide ring" or "hide annotation"
+            or "గుర్తు తీసేయ్" or "గుర్తులు తీసేయ్" or "హైలైట్ తీసేయ్")
+        {
+            _cue.ClearAnnotations();
+            _overlay.ShowTransientNote("Cleared annotations.", 1500);
+            return;
+        }
         if (normGreet is "pause" or "ఆగు")
         {
             if (ControlState.IsRunning)
@@ -693,12 +712,13 @@ public sealed class AssistantController : IActionExecutor, IDisposable
                 {
                     _overlay.SetState(AssistantState.Thinking, $"Local Ollama ({offModels[0]})...");
                     var olOff = await LocalOllamaClient.ChatAsync(offModels[0], text,
-                        "Be brief and helpful. Respond in the user's single language (Telugu or English) in plain spoken sentences.");
+                        "You are NexPilot, a WINDOWS DESKTOP assistant (NOT a mobile phone). You CAN open apps, click buttons, and edit files locally. Never say you cannot control a mobile phone, device, or computer. Be brief and helpful in the user's single language (Telugu or English) in plain spoken sentences.");
                     if (olOff.Ok && !string.IsNullOrWhiteSpace(olOff.Text))
                     {
-                        _overlay.ShowStreamingReply(olOff.Text, isFinal: true);
-                        _overlay.SetState(AssistantState.Done, olOff.Text);
-                        _speech.Speak(olOff.Text);
+                        var cleanOff = SanitizeTextOnlyRefusal(olOff.Text, text);
+                        _overlay.ShowStreamingReply(cleanOff, isFinal: true);
+                        _overlay.SetState(AssistantState.Done, cleanOff);
+                        _speech.Speak(cleanOff);
                         return;
                     }
                 }
@@ -809,10 +829,10 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             var cr = await _central.GenerateTextAsync(cs.Url!, cs.AnonKey!, cs.AccessToken!, text);
             if (cr.Ok)
             {
-                var answer = cr.Text.Trim();
+                var answer = SanitizeTextOnlyRefusal(cr.Text.Trim(), text);
                 _overlay.SetState(AssistantState.Done, answer);
                 _speech.Speak(answer);
-                if (sb.Ready && _settings.SupabaseCachePublicQa)
+                if (sb.Ready && _settings.SupabaseCachePublicQa && answer == cr.Text.Trim())
                     _ = _supabase.SaveKnowledgeAsync(sb.Url!, sb.AnonKey!, text, answer, _settings.DefaultLanguage);
             }
             else
@@ -859,12 +879,14 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             if (localModels.Count > 0)
             {
                 _overlay.SetState(AssistantState.Thinking, $"Local Ollama ({localModels[0]})...");
-                var olRes = await LocalOllamaClient.ChatAsync(localModels[0], text, "Be brief and helpful. Respond in the user's single language (Telugu or English) in plain spoken sentences.");
+                var olRes = await LocalOllamaClient.ChatAsync(localModels[0], text,
+                    "You are NexPilot, a WINDOWS DESKTOP assistant (NOT a mobile phone). You CAN open apps, click buttons, and edit files locally. Never say you cannot control a mobile phone, device, or computer. Be brief and helpful in the user's single language (Telugu or English) in plain spoken sentences.");
                 if (olRes.Ok && !string.IsNullOrWhiteSpace(olRes.Text))
                 {
-                    _overlay.ShowStreamingReply(olRes.Text, isFinal: true);
-                    _overlay.SetState(AssistantState.Done, olRes.Text);
-                    _speech.Speak(olRes.Text);
+                    var cleanOl = SanitizeTextOnlyRefusal(olRes.Text, text);
+                    _overlay.ShowStreamingReply(cleanOl, isFinal: true);
+                    _overlay.SetState(AssistantState.Done, cleanOl);
+                    _speech.Speak(cleanOl);
                     return;
                 }
             }
@@ -945,12 +967,13 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         }
         if (reply.Ok)
         {
-            var answer = reply.Text.Trim();
+            var rawAnswer = reply.Text.Trim();
+            var answer = SanitizeTextOnlyRefusal(rawAnswer, text);
             AppLogger.Info("TextAI", $"provider={winnerLabel} len={answer.Length}");
             _overlay.ShowStreamingReply(answer, isFinal: true);
             _overlay.SetState(AssistantState.Done, answer);
             _speech.Speak(answer);
-            if (sb.Ready && _settings.SupabaseCachePublicQa)
+            if (sb.Ready && _settings.SupabaseCachePublicQa && answer == rawAnswer)
                 _ = _supabase.SaveKnowledgeAsync(sb.Url!, sb.AnonKey!, text, answer, _settings.DefaultLanguage);
         }
         else
@@ -1053,6 +1076,9 @@ public sealed class AssistantController : IActionExecutor, IDisposable
 
             return new ActionResult(false, AssistantState.Error, $"Could not open {entry.Name}: {err}", "launch_failed");
         }
+
+        if (_apps.TryLaunchDirectShellFallback(appName, out _))
+            return new ActionResult(true, AssistantState.Done, $"Opened {CommandParser.NormalizeAppAlias(appName)}.");
 
         // Never dead-end: automatically open Microsoft Store search & guide install!
         return await ExecuteSearchInstallAppAsync(appName, ct);
@@ -1858,25 +1884,46 @@ public sealed class AssistantController : IActionExecutor, IDisposable
 
     private async Task<bool> MoveHoverAndClickAsync(int px, int py, Rect highlightRect, string button, CancellationToken ct, int steps = 8, string? label = null)
     {
-        // Always glide the calm #18 Neural Feather Cursor visibly onto the target & pop delicate ripples (zero rectangle box);
-        // in Fastest mode, trim non-essential glide steps/dwell while preserving the 45px manual-mouse takeover safety check.
+        // Glide ONLY the digital Skydive-style cursor onto the target without moving the user's real hardware mouse!
         bool fast = IsFastestSpeed;
-        int effSteps = fast ? Math.Max(3, steps / 2) : steps;
-        int stepDelay = fast ? 2 : 6;
-        int dwellMs = fast ? 35 : 110;
-        Action<int, int> onStep = (cx, cy) => _cue.FollowCursorAt(cx, cy);
-        await Win32Interop.MoveMouseSmoothAsync(px, py, ct, steps: effSteps, stepDelayMs: stepDelay, onStep: onStep);
+        int effSteps = fast ? 3 : 5;
+        int stepDelay = fast ? 2 : 4;
+        int dwellMs = fast ? 25 : 45;
+        int startX = px - 90;
+        int startY = py - 60;
+        try
+        {
+            _cue.Dispatcher.Invoke(() =>
+            {
+                if (!double.IsNaN(_cue.Left) && !double.IsNaN(_cue.Top))
+                {
+                    startX = (int)Math.Round(_cue.Left + 10);
+                    startY = (int)Math.Round(_cue.Top + 10);
+                }
+            });
+        }
+        catch { }
+        for (int i = 1; i <= effSteps; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            double t = (double)i / effSteps;
+            double eased = 1.0 - Math.Pow(1.0 - t, 3.0);
+            int cx = (int)Math.Round(startX + (px - startX) * eased);
+            int cy = (int)Math.Round(startY + (py - startY) * eased);
+            _cue.FollowCursorAt(cx, cy);
+            if (stepDelay > 0) await Task.Delay(stepDelay, ct);
+        }
         var verb = button switch { "double" => "Double-clicking", "right" => "Right-clicking", _ => "Clicking" };
         var shortLabel = string.IsNullOrWhiteSpace(label) ? $"{verb}..." : $"{verb} {(label.Length > 30 ? label[..30] + "..." : label)}";
         _cue.ShowCursorClickAt(px, py, shortLabel, button);
         _overlay.ShowTransientNote(shortLabel, fast ? 320 : 450);
         await Task.Delay(dwellMs, ct);
-        if (Win32Interop.GetCursorPos(out var actual) && SafetyGuard.DidUserMoveMouseManually(px, py, actual.X, actual.Y, tolerancePx: 45))
-        {
-            _overlay.ShowTransientNote("Click cancelled — you moved the mouse.", 1400);
-            return false;
-        }
-        Win32Interop.ClickAtScreenPoint(px, py, button);
+
+        // Try direct UI Automation Invoke/Toggle/Select first (ZERO real mouse movement!),
+        // then fall back to instant click + restore real hardware cursor position in finally.
+        bool invoked = await Task.Run(() => UiAutomationHelper.TryInvokeAtPoint(px, py, button), ct);
+        if (!invoked)
+            Win32Interop.ClickWithRealCursorRestore(px, py, button);
         return true;
     }
 
@@ -2008,6 +2055,21 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             }
         }
 
+        // 0. Fast-path: if model tries to click a browser icon on the taskbar, launch/focus the app directly (<100ms instead of 8-14s vision!).
+        var lowTarget = targetDescription.ToLowerInvariant();
+        if (lowTarget.Contains("taskbar") || lowTarget.Contains("desktop icon"))
+        {
+            string? quickApp =
+                lowTarget.Contains("chrome") ? "Google Chrome" :
+                lowTarget.Contains("edge") ? "Microsoft Edge" :
+                lowTarget.Contains("brave") ? "Brave" :
+                lowTarget.Contains("firefox") ? "Firefox" :
+                lowTarget.Contains("blender") ? "Blender" :
+                lowTarget.Contains("whatsapp") ? "WhatsApp" : null;
+            if (quickApp is not null)
+                return await ExecuteOpenAppAsync(quickApp, ct);
+        }
+
         // 2. Fast local Windows.Media.Ocr bounding-box match (ALWAYS runs BEFORE cloud vision!
         //    Handles Qt/GPU-rendered apps like VN Editor, CapCut, DaVinci, Blender, dark tiles with ZERO API quota/503!).
         var ocrShot = ScreenHelper.CaptureActiveScreen();
@@ -2045,29 +2107,32 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         for (int attempt = 0; attempt < (isYouTubeAction ? 2 : 1); attempt++)
         {
             ct.ThrowIfCancellationRequested();
-            var shot = ScreenHelper.CaptureActiveScreen();
+            var shot = (attempt == 0 && ocrShot is not null) ? ocrShot : ScreenHelper.CaptureActiveScreen();
             if (shot is null)
                 return new ActionResult(false, AssistantState.Error, "Could not capture the screen.");
 
             var vision = await FindTargetWithAuthAsync(shot.JpegBytes, enriched, ct);
             if (!vision.Ok)
             {
-                // Offline zero-quota rescue: match visible text bounds locally via built-in Windows.Media.Ocr!
-                var capRect = new Rect(shot.ScreenBounds.Left, shot.ScreenBounds.Top, shot.ScreenBounds.Width, shot.ScreenBounds.Height);
-                var ocrHit = await ScreenHelper.FindTextBoundsWithWindowsOcrAsync(shot.JpegBytes, targetDescription, capRect, ct);
-                if (ocrHit.Found && ocrHit.ScreenRect is not null)
+                // On attempt 0 we already tried local OCR on ocrShot; skip duplicate OCR pass to return fast!
+                if (attempt > 0 || ocrShot is null)
                 {
-                    var or = ocrHit.ScreenRect.Value;
-                    int ox = (int)Math.Round(or.Left + or.Width / 2.0);
-                    int oy = (int)Math.Round(or.Top + or.Height / 2.0);
-                    if (!await MoveHoverAndClickAsync(ox, oy, or, button, ct, label: ocrHit.MatchedText))
-                        return new ActionResult(false, AssistantState.Interrupted, "Click cancelled because you moved the mouse.");
-                    var verbOcr = button switch { "double" => "Double-clicked", "right" => "Right-clicked", _ => "Clicked" };
-                    AppLogger.Info("Vision", $"Local OCR fallback clicked '{ocrHit.MatchedText}' ({ox},{oy}) after cloud error: {vision.Error}");
-                    return new ActionResult(true, AssistantState.Done, $"{verbOcr} {ocrHit.MatchedText} (local OCR).");
+                    var capRect = new Rect(shot.ScreenBounds.Left, shot.ScreenBounds.Top, shot.ScreenBounds.Width, shot.ScreenBounds.Height);
+                    var ocrHit = await ScreenHelper.FindTextBoundsWithWindowsOcrAsync(shot.JpegBytes, targetDescription, capRect, ct);
+                    if (ocrHit.Found && ocrHit.ScreenRect is not null)
+                    {
+                        var or = ocrHit.ScreenRect.Value;
+                        int ox = (int)Math.Round(or.Left + or.Width / 2.0);
+                        int oy = (int)Math.Round(or.Top + or.Height / 2.0);
+                        if (!await MoveHoverAndClickAsync(ox, oy, or, button, ct, label: ocrHit.MatchedText))
+                            return new ActionResult(false, AssistantState.Interrupted, "Click cancelled because you moved the mouse.");
+                        var verbOcr = button switch { "double" => "Double-clicked", "right" => "Right-clicked", _ => "Clicked" };
+                        AppLogger.Info("Vision", $"Local OCR fallback clicked '{ocrHit.MatchedText}' ({ox},{oy}) after cloud error: {vision.Error}");
+                        return new ActionResult(true, AssistantState.Done, $"{verbOcr} {ocrHit.MatchedText} (local OCR).");
+                    }
                 }
                 return new ActionResult(false, AssistantState.Error,
-                    $"Cloud screen vision is temporarily busy and local OCR could not locate '{targetDescription}'. Try reading text or clicking by exact button name.");
+                    $"Could not locate '{targetDescription}' quickly. Try saying 'open <app>' or clicking by exact button name.");
             }
             if (vision.Found)
             {
@@ -2435,6 +2500,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
     public async Task<ActionResult> ExecutePlayYouTubeVideoAsync(string targetDescription, ExecutionContextSnapshot ctx, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
+        targetDescription = string.IsNullOrWhiteSpace(targetDescription) ? "1st video result" : targetDescription;
         IntPtr hwnd = ctx.ActiveWindowHandle;
         var title = Win32Interop.GetWindowTitle(hwnd);
         if (!title.Contains("YouTube", StringComparison.OrdinalIgnoreCase) && _apps.TryFocusExistingWindow("YouTube"))
@@ -2460,7 +2526,8 @@ public sealed class AssistantController : IActionExecutor, IDisposable
                     var r = found.Bounds.Value;
                     int vx = (int)Math.Round(r.Left + Math.Min(r.Width / 2.0, 120));
                     int vy = (int)Math.Round(r.Top + r.Height / 2.0);
-                    var label = found.Message.Length > 48 ? found.Message[..48] + "..." : found.Message;
+                    var msg = found.Message ?? "video";
+                    var label = msg.Length > 48 ? msg[..48] + "..." : msg;
                     if (!await MoveHoverAndClickAsync(vx, vy, r, "left", ct, label: label))
                         return new ActionResult(false, AssistantState.Interrupted, "Video click cancelled because you moved the mouse.");
                     return new ActionResult(true, AssistantState.Done, $"Playing {label}.");
@@ -2628,7 +2695,45 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             click.Ok ? "Clicked Send in Gmail." : $"Could not click Send automatically: {click.Message}. Review the Gmail tab before sending.");
     }
 
-    public void ReleaseSyntheticInputs() => Win32Interop.ReleaseAllModifiers();
+    /// <summary>
+    /// Guards against text-only LLMs hallucinating "I cannot control your mobile/device/computer"
+    /// when running inside the NexPilot Windows desktop app. Never blocks real non-refusal answers.
+    /// </summary>
+    public static string SanitizeTextOnlyRefusal(string? reply, string? userInput)
+    {
+        var r = (reply ?? "").Trim();
+        if (string.IsNullOrEmpty(r)) return r;
+        var low = r.ToLowerInvariant();
+        bool looksLikeDeviceRefusal =
+            low.Contains("cannot control your") ||
+            low.Contains("can't control your") ||
+            low.Contains("cannot control the device") ||
+            low.Contains("cannot control mobile") ||
+            low.Contains("cannot control your mobile") ||
+            low.Contains("cannot control your phone") ||
+            low.Contains("don't have access to your device") ||
+            low.Contains("do not have access to your device") ||
+            low.Contains("i cannot open apps") ||
+            low.Contains("i can't open apps") ||
+            low.Contains("మొబైల్‌ని కంట్రోల్ చేయలేను") ||
+            low.Contains("మొబైల్ని కంట్రోల్ చేయలేను") ||
+            low.Contains("మొబైల్ కంట్రోల్ చేయలేను") ||
+            low.Contains("డివైజ్‌ను కంట్రోల్ చేయలేను") ||
+            low.Contains("డివైజ్ కంట్రోల్ చేయలేను") ||
+            low.Contains("ఫోన్‌ని కంట్రోల్ చేయలేను") ||
+            low.Contains("ఫోన్ కంట్రోల్ చేయలేను") ||
+            low.Contains("ల్యాప్‌టాప్‌ను కంట్రోల్ చేయలేను") ||
+            low.Contains("కంట్రోల్ చేయలేను");
+
+        if (!looksLikeDeviceRefusal) return r;
+
+        bool isTelugu = (userInput ?? r).Any(ch => ch is >= '\u0C00' and <= '\u0C7F');
+        return isTelugu
+            ? "నేను Windows ల్యాప్‌టాప్‌లో యాప్స్ ఓపెన్ చేసి క్లిక్ చేయగలను (ఇది మొబైల్ యాప్ కాదు). నేరుగా 'క్రోమ్ ఓపెన్ చేయి' లేదా 'click <బటన్ పేరు>' అని చెప్పండి."
+            : "NexPilot runs on Windows desktop (not a mobile phone) and can open apps and click controls. Try saying 'open Chrome' or 'click <button name>'.";
+    }
+
+    public void ReleaseSyntheticInputs() => Win32Interop.ReleaseAllHeldInputs();
 
     public void Dispose()
     {

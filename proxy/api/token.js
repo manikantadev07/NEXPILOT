@@ -10,7 +10,7 @@ export async function POST(request) {
   const expireTime = new Date(Date.now() + 15 * 60_000).toISOString();
 
   const ac = new AbortController();
-  const timer = setTimeout(() => ac.abort(), 9000);
+  const timer = setTimeout(() => ac.abort(), 14000);
 
   try {
     const resp = await fetch("https://generativelanguage.googleapis.com/v1beta/auth_tokens", {

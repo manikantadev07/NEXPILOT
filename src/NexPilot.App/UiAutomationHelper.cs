@@ -472,6 +472,49 @@ public static class UiAutomationHelper
         }
     }
 
+    /// <summary>
+    /// Invokes a UI Automation element directly at the target screen point without moving the user's real mouse cursor.
+    /// Supports InvokePattern, TogglePattern, SelectionItemPattern, and ExpandCollapsePattern for left-click actions.
+    /// </summary>
+    public static bool TryInvokeAtPoint(int screenX, int screenY, string button = "left")
+    {
+        if (!string.Equals(button, "left", StringComparison.OrdinalIgnoreCase))
+            return false;
+        try
+        {
+            var el = AutomationElement.FromPoint(new System.Windows.Point(screenX, screenY));
+            for (int depth = 0; el is not null && depth < 3; depth++)
+            {
+                if (el.TryGetCurrentPattern(InvokePattern.Pattern, out var invObj) && invObj is InvokePattern inv)
+                {
+                    inv.Invoke();
+                    return true;
+                }
+                if (el.TryGetCurrentPattern(TogglePattern.Pattern, out var togObj) && togObj is TogglePattern tog)
+                {
+                    tog.Toggle();
+                    return true;
+                }
+                if (el.TryGetCurrentPattern(SelectionItemPattern.Pattern, out var selObj) && selObj is SelectionItemPattern sel)
+                {
+                    sel.Select();
+                    return true;
+                }
+                if (el.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out var expObj) && expObj is ExpandCollapsePattern exp)
+                {
+                    if (exp.Current.ExpandCollapseState == ExpandCollapseState.Collapsed)
+                        exp.Expand();
+                    else
+                        exp.Collapse();
+                    return true;
+                }
+                el = TreeWalker.ControlViewWalker.GetParent(el);
+            }
+        }
+        catch { }
+        return false;
+    }
+
     public static UiControlResult ClickNamedControl(IntPtr targetWindowHwnd, string controlName)
     {
         if (targetWindowHwnd == IntPtr.Zero)

@@ -33,9 +33,31 @@ public static class BlenderStudioEngine
         {
             Path.Combine(AppContext.BaseDirectory, "tools", "blender_executor", "executor.py"),
             Path.Combine(Environment.CurrentDirectory, "tools", "blender_executor", "executor.py"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NexPilot", "tools", "blender_executor", "executor.py"),
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "freefall-win", "NexPilot", "tools", "blender_executor", "executor.py")
         };
-        return candidates.FirstOrDefault(File.Exists);
+        var existing = candidates.FirstOrDefault(File.Exists);
+        if (existing is not null) return existing;
+
+        // Auto-extract embedded executor.py so Blender works on ANY Windows laptop without repo checkout!
+        try
+        {
+            using var stream = typeof(BlenderStudioEngine).Assembly.GetManifestResourceStream("tools.blender_executor.executor.py");
+            if (stream is null) return null;
+            var dest = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "NexPilot", "tools", "blender_executor", "executor.py");
+            Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+            var tmp = dest + ".tmp";
+            using (var fs = File.Create(tmp))
+                stream.CopyTo(fs);
+            File.Move(tmp, dest, overwrite: true);
+            return File.Exists(dest) ? dest : null;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     public static async Task<BlenderStudioJobResult> RunPlanAsync(

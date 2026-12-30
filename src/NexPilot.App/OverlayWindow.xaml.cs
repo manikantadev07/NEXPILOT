@@ -35,6 +35,7 @@ public partial class OverlayWindow : Window
     public event Action<string>? ConfirmSendClicked;
     public event Action? CancelDraftClicked;
     public event Action<string>? SpeedModeChanged;
+    public event Action? ClearAnnotationsRequested;
 
     public OverlayWindow()
     {
@@ -110,7 +111,7 @@ public partial class OverlayWindow : Window
 
         double maxW = Math.Max(240, wa.Width - 24);
         Width = Math.Min(520, maxW);
-        ReadyBar.Width = Math.Min(196, maxW - 32);
+        ReadyBar.Width = Math.Min(236, maxW - 32);
         StatusPill.Width = Math.Min(448, maxW - 32);
         ReviewCard.Width = Math.Min(480, maxW - 32);
 
@@ -538,8 +539,15 @@ public partial class OverlayWindow : Window
         SpeedModeChanged?.Invoke(next);
         ShowTransientNote(next == "fastest" ? "Speed: Fastest" : "Speed: Default", 1800);
     }
+    private void CtxClearAnnotations_Click(object sender, RoutedEventArgs e) => ClearAnnotationsRequested?.Invoke();
     private void CtxSettings_Click(object sender, RoutedEventArgs e) => SettingsRequested?.Invoke();
     private void CtxQuit_Click(object sender, RoutedEventArgs e) => QuitRequested?.Invoke();
+
+    private void OrbCloseBtn_Click(object sender, RoutedEventArgs e)
+    {
+        StopClicked?.Invoke();
+        QuitRequested?.Invoke();
+    }
 
     private void CloseButton_Click(object sender, RoutedEventArgs e)
     {

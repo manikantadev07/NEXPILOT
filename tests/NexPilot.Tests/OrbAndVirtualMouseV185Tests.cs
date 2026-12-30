@@ -23,21 +23,14 @@ public sealed class OrbAndVirtualMouseV185Tests
         var root = FindRepoRoot();
         var xaml = File.ReadAllText(Path.Combine(root, "src", "NexPilot.App", "OverlayWindow.xaml"));
 
-        // Side cyan orbital arcs removed
-        Assert.DoesNotContain("M 8,36 A 38,38", xaml);
-        Assert.DoesNotContain("M 80,36 A 38,38", xaml);
-        Assert.DoesNotContain("M 10,44 A 46,46", xaml);
-        Assert.DoesNotContain("M 98,44 A 46,46", xaml);
-
-        // Smaller Orb (44x44) with breathing ScaleTransform preserved
-        Assert.Contains("x:Name=\"OrbButton\" Width=\"44\" Height=\"44\"", xaml);
+        // Calm medium-blue Orb (60x60) with no side arcs, hover-only × close, and glass chat bar
+        Assert.Contains("x:Name=\"OrbButton\" Width=\"60\" Height=\"60\"", xaml);
+        Assert.DoesNotContain("M 14,34 A 41,41", xaml);
         Assert.Contains("x:Name=\"OrbScale\"", xaml);
-
-        // Smaller chat bar (196x34) collapsed by default (appears on voice failure or explicit typing)
-        Assert.Contains("x:Name=\"ReadyBar\" Width=\"196\" Height=\"34\"", xaml);
+        Assert.Contains("x:Name=\"ReadyBar\" Width=\"236\" Height=\"40\"", xaml);
         Assert.Contains("PreviewMouseLeftButtonDown=\"ReadyBar_PreviewMouseLeftButtonDown\"", xaml);
         Assert.Contains("Visibility=\"Collapsed\"", xaml);
-        Assert.Contains("x:Name=\"MicButton\" Grid.Column=\"2\" Width=\"24\" Height=\"24\"", xaml);
+        Assert.Contains("x:Name=\"MicButton\" Grid.Column=\"2\" Width=\"30\" Height=\"30\"", xaml);
     }
 
     [Fact]
@@ -48,7 +41,7 @@ public sealed class OrbAndVirtualMouseV185Tests
 
         Assert.Contains("public void ShowVoiceFallbackBar(", cs);
         Assert.Contains("public void RestoreOrbOnlyMode()", cs);
-        Assert.Contains("ReadyBar.Width = Math.Min(196, maxW - 32);", cs);
+        Assert.Contains("ReadyBar.Width = Math.Min(236, maxW - 32);", cs);
         Assert.Contains("AssistantState.Listening or AssistantState.Speaking", cs);
         Assert.Contains("RestoreOrbOnlyMode();\n        MicClicked?.Invoke();", cs.Replace("\r\n", "\n"));
     }
@@ -61,7 +54,7 @@ public sealed class OrbAndVirtualMouseV185Tests
 
         var root = FindRepoRoot();
         var defaults = File.ReadAllText(Path.Combine(root, "runtime.defaults.json"));
-        Assert.Contains("\"version\": \"18.6.0\"", defaults);
+        Assert.Contains("\"version\": \"18.8.0\"", defaults);
         Assert.Contains("\"alwaysShowVirtualCursor\": true", defaults);
 
         var controller = File.ReadAllText(Path.Combine(root, "src", "NexPilot.App", "AssistantController.cs"));

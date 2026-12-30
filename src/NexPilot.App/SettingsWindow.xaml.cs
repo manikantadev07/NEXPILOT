@@ -31,6 +31,8 @@ public partial class SettingsWindow : Window
         StartWithWindowsToggle.IsChecked = settings.StartWithWindows;
         ShowOnDesktopToggle.IsChecked = settings.ShowOnDesktop;
         ListenOnLaunchToggle.IsChecked = settings.ListenOnLaunch;
+        VisualSharingCheck.IsChecked = settings.VisualSharingEnabled;
+        ScreenControlCheck.IsChecked = settings.ScreenControlPermissionGranted;
         ReducedMotionCheck.IsChecked = settings.ReducedMotion;
         PrivacyConsentCheck.IsChecked = settings.PrivacyConsentAccepted;
         BrowserChrome.IsChecked = settings.PreferredBrowser != "edge";
@@ -213,6 +215,8 @@ public partial class SettingsWindow : Window
         _settings.StartWithWindows = StartWithWindowsToggle.IsChecked == true;
         _settings.ShowOnDesktop = ShowOnDesktopToggle.IsChecked == true;
         _settings.ListenOnLaunch = ListenOnLaunchToggle.IsChecked == true;
+        _settings.VisualSharingEnabled = VisualSharingCheck.IsChecked == true;
+        _settings.ScreenControlPermissionGranted = ScreenControlCheck.IsChecked == true;
         _settings.ReducedMotion = ReducedMotionCheck.IsChecked == true;
         _settings.PrivacyConsentAccepted = PrivacyConsentCheck.IsChecked == true;
         _settings.PreferredBrowser = BrowserEdge.IsChecked == true ? "edge" : "chrome";

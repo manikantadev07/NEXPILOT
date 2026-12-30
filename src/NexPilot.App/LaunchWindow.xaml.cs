@@ -18,7 +18,6 @@ public partial class LaunchWindow : Window
     private readonly ICredentialStore _creds;
     private readonly FirebaseAuthClient _firebase = new();
     private readonly ResourceDownloadManager _downloader = new();
-    private readonly BlenderKnowledgeStore _blenderKb = new();
     private HardwareProfile? _detectedHw;
     private ResourceTierPlan? _currentTierPlan;
     private bool _dlUiInitialized;
@@ -40,11 +39,6 @@ public partial class LaunchWindow : Window
         InitializeComponent();
         _settings = settings;
         _creds = creds;
-
-        QuickProviderCombo.ItemsSource = AiProviderCatalog.All;
-        QuickProviderCombo.DisplayMemberPath = nameof(AiProviderProfile.DisplayName);
-        QuickProviderCombo.SelectedValuePath = nameof(AiProviderProfile.Id);
-        QuickProviderCombo.SelectedValue = AiProviderCatalog.GetOrDefault(settings.ActiveAiProvider).Id;
 
         _typeTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(42) };
         _typeTimer.Tick += (_, _) =>
@@ -76,6 +70,19 @@ public partial class LaunchWindow : Window
 
         Loaded += (_, _) =>
         {
+            if (OfflinePolicy.AllowsNetwork(_settings))
+            {
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        var (pUrl, _) = EmbeddedFirebaseConfig.LoadProxyAuth(_settings, _creds);
+                        using var gc = new GeminiClient();
+                        await gc.WarmUpProxyAsync(pUrl);
+                    }
+                    catch { }
+                });
+            }
             if (autoAdvanceSplash)
                 PlaySplashSequence();
         };
@@ -153,10 +160,12 @@ public partial class LaunchWindow : Window
         LoginScreen.Visibility = Visibility.Collapsed;
         StartScreen.Visibility = Visibility.Collapsed;
         InternalSettingsScreen.Visibility = Visibility.Collapsed;
+        DocsPoliciesScreen.Visibility = Visibility.Collapsed;
         OnboardingVideoScreen.Visibility = Visibility.Collapsed;
         DownloadingResourcesScreen.Visibility = Visibility.Collapsed;
         StopOnboardingVideo();
         PongGame.SetActive(false);
+        TopAccountChip.Visibility = Visibility.Collapsed;
         MoreMenuBtn.Visibility = Visibility.Collapsed;
         MoreMenuDivider.Visibility = Visibility.Collapsed;
         TopBrandLogo.Visibility = Visibility.Collapsed;
@@ -182,24 +191,39 @@ public partial class LaunchWindow : Window
                 break;
             case "downloads":
                 InitializeDownloadScreenUi();
+                RefreshTopAccountChip();
                 TopBrandLogo.Visibility = Visibility.Visible;
                 DownloadingResourcesScreen.Visibility = Visibility.Visible;
                 PongDrawer.Visibility = Visibility.Collapsed;
                 PongGame.SetActive(false);
+                TopAccountChip.Visibility = Visibility.Visible;
                 MoreMenuBtn.Visibility = Visibility.Visible;
                 MoreMenuDivider.Visibility = Visibility.Visible;
                 break;
             case "settings":
                 LoadInternalSettingsUi();
+                RefreshTopAccountChip();
                 TopBrandLogo.Visibility = Visibility.Visible;
                 StartScreen.Visibility = Visibility.Visible;
                 InternalSettingsScreen.Visibility = Visibility.Visible;
+                TopAccountChip.Visibility = Visibility.Visible;
+                MoreMenuBtn.Visibility = Visibility.Visible;
+                MoreMenuDivider.Visibility = Visibility.Visible;
+                break;
+            case "docs":
+                RefreshTopAccountChip();
+                TopBrandLogo.Visibility = Visibility.Visible;
+                StartScreen.Visibility = Visibility.Visible;
+                DocsPoliciesScreen.Visibility = Visibility.Visible;
+                TopAccountChip.Visibility = Visibility.Visible;
                 MoreMenuBtn.Visibility = Visibility.Visible;
                 MoreMenuDivider.Visibility = Visibility.Visible;
                 break;
             default:
+                RefreshTopAccountChip();
                 TopBrandLogo.Visibility = Visibility.Visible;
                 StartScreen.Visibility = Visibility.Visible;
+                TopAccountChip.Visibility = Visibility.Visible;
                 MoreMenuBtn.Visibility = Visibility.Visible;
                 MoreMenuDivider.Visibility = Visibility.Visible;
                 break;
@@ -233,6 +257,7 @@ public partial class LaunchWindow : Window
     public void OpenTutorialsForPreview()
     {
         ShowScreen("settings");
+        ShowSettingsSubPage("menu");
         _settings.CustomApiKeys =
         [
             new CustomApiKeyEntry { Id = "prev1", ProviderId = "groq", Label = "Fast Key 1" },
@@ -366,61 +391,143 @@ public partial class LaunchWindow : Window
         StartRequested?.Invoke();
     }
 
+    private void RefreshTopAccountChip()
+    {
+        var fbSessRaw = _creds.Read(WindowsCredentialStore.FirebaseSessionTarget);
+        var fbSess = string.IsNullOrWhiteSpace(fbSessRaw) ? null : FirebaseAuthClient.ParseAuthResponse(fbSessRaw);
+        if (fbSess is null)
+        {
+            TopAccountName.Text = "Account";
+            TopAccountInitial.Text = "N";
+            TopAccountAvatarEllipse.Visibility = Visibility.Collapsed;
+            return;
+        }
+        var display = !string.IsNullOrWhiteSpace(fbSess.DisplayName)
+            ? fbSess.DisplayName
+            : (!string.IsNullOrWhiteSpace(fbSess.Email) ? fbSess.Email.Split('@')[0] : "User");
+        TopAccountName.Text = !string.IsNullOrWhiteSpace(fbSess.Email) ? fbSess.Email : display;
+        TopAccountInitial.Text = display.Length > 0 ? display[..1].ToUpperInvariant() : "N";
+        if (!string.IsNullOrWhiteSpace(fbSess.PhotoUrl) &&
+            Uri.TryCreate(fbSess.PhotoUrl, UriKind.Absolute, out var photoUri) &&
+            photoUri.Scheme == Uri.UriSchemeHttps)
+        {
+            try
+            {
+                var bmp = new System.Windows.Media.Imaging.BitmapImage();
+                bmp.BeginInit();
+                bmp.UriSource = photoUri;
+                bmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+                bmp.EndInit();
+                TopAccountAvatarBrush.ImageSource = bmp;
+                TopAccountAvatarEllipse.Visibility = Visibility.Visible;
+            }
+            catch
+            {
+                TopAccountAvatarEllipse.Visibility = Visibility.Collapsed;
+            }
+        }
+        else
+        {
+            TopAccountAvatarEllipse.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void ShowSettingsSubPage(string page)
+    {
+        SettingsMenuPanel.Visibility = page == "menu" ? Visibility.Visible : Visibility.Collapsed;
+        SettingsShortcutsPanel.Visibility = page == "shortcuts" ? Visibility.Visible : Visibility.Collapsed;
+        SettingsApiPanel.Visibility = page == "api" ? Visibility.Visible : Visibility.Collapsed;
+        SettingsBackBtn.Visibility = page == "menu" ? Visibility.Collapsed : Visibility.Visible;
+        SettingsHeaderTitle.Text = page switch
+        {
+            "shortcuts" => "Shortcuts",
+            "api" => "Custom API Keys",
+            _ => "Settings"
+        };
+        SettingsHeaderSub.Text = page switch
+        {
+            "shortcuts" => "Customize your global voice and stop hotkeys",
+            "api" => "Optional — add your own key with auto-model detection",
+            _ => "Account, shortcuts, API keys & policies"
+        };
+    }
+
+    private void OpenShortcutsSub_Click(object sender, RoutedEventArgs e) => ShowSettingsSubPage("shortcuts");
+    private void OpenApiSub_Click(object sender, RoutedEventArgs e) => ShowSettingsSubPage("api");
+    private void SettingsBack_Click(object sender, RoutedEventArgs e) => ShowSettingsSubPage("menu");
+
+    private void OpenDocs_Click(object sender, RoutedEventArgs e)
+    {
+        DocsTitleText.Text = "NexPilot Docs & Policies";
+        ShowScreen("docs");
+        DocsScrollViewer.ScrollToHome();
+    }
+
+    private void OpenPolicies_Click(object sender, RoutedEventArgs e)
+    {
+        DocsTitleText.Text = "Privacy, Terms & Cookies";
+        ShowScreen("docs");
+        DocsScrollViewer.ScrollToHome();
+    }
+
+    private void CloseDocs_Click(object sender, RoutedEventArgs e) => ShowScreen("start");
+
     private void LoadInternalSettingsUi()
     {
-        SetStartWithWindows.IsChecked = _settings.StartWithWindows;
-        SetShowOnDesktop.IsChecked = _settings.ShowOnDesktop;
-        SetListenOnLaunch.IsChecked = _settings.ListenOnLaunch;
-        SetVisualSharing.IsChecked = _settings.VisualSharingEnabled;
-        SetAlwaysShowCursor.IsChecked = _settings.AlwaysShowVirtualCursor;
-        SetReducedMotion.IsChecked = _settings.ReducedMotion;
+        ShowSettingsSubPage("menu");
         SetVoiceShortcutBox.Text = _settings.VoiceShortcut;
         SetStopShortcutBox.Text = _settings.StopShortcut;
-        SetBrowserChrome.IsChecked = _settings.PreferredBrowser != "edge";
-        SetBrowserEdge.IsChecked = _settings.PreferredBrowser == "edge";
-        SetGmailVisible.IsChecked = _settings.GmailMode != "api";
-        SetGmailApi.IsChecked = _settings.GmailMode == "api";
-        SetLangTe.IsChecked = _settings.DefaultLanguage.StartsWith("te", StringComparison.OrdinalIgnoreCase);
-        SetLangEn.IsChecked = !SetLangTe.IsChecked.GetValueOrDefault();
-        SetAddressBookBox.Text = string.Join(Environment.NewLine, _settings.AddressBook.Select(kv => $"{kv.Key} = {kv.Value}"));
+        MenuShortcutsHint.Text = $"Voice: {_settings.VoiceShortcut} · Stop: {_settings.StopShortcut}";
+        MenuApiHint.Text = _settings.CustomApiKeys.Count > 0
+            ? $"{_settings.CustomApiKeys.Count} key(s) saved · Model: Auto"
+            : "Optional — default proxy active automatically";
 
         var fbSessRaw = _creds.Read(WindowsCredentialStore.FirebaseSessionTarget);
         var fbSess = string.IsNullOrWhiteSpace(fbSessRaw) ? null : FirebaseAuthClient.ParseAuthResponse(fbSessRaw);
-        InternalAccountText.Text = fbSess is not null
-            ? (string.IsNullOrWhiteSpace(fbSess.Email) ? fbSess.UserId : fbSess.Email)
-            : "Signed out";
+        if (fbSess is not null)
+        {
+            var display = !string.IsNullOrWhiteSpace(fbSess.DisplayName)
+                ? fbSess.DisplayName
+                : (!string.IsNullOrWhiteSpace(fbSess.Email) ? fbSess.Email.Split('@')[0] : "NexPilot User");
+            InternalAccountName.Text = display;
+            InternalAccountText.Text = string.IsNullOrWhiteSpace(fbSess.Email) ? fbSess.UserId : fbSess.Email;
+            AccountAvatarInitial.Text = display.Length > 0 ? display[..1].ToUpperInvariant() : "N";
+            if (!string.IsNullOrWhiteSpace(fbSess.PhotoUrl) &&
+                Uri.TryCreate(fbSess.PhotoUrl, UriKind.Absolute, out var photoUri) &&
+                photoUri.Scheme == Uri.UriSchemeHttps)
+            {
+                try
+                {
+                    var bmp = new System.Windows.Media.Imaging.BitmapImage();
+                    bmp.BeginInit();
+                    bmp.UriSource = photoUri;
+                    bmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+                    bmp.EndInit();
+                    AccountAvatarBrush.ImageSource = bmp;
+                    AccountAvatarImageEllipse.Visibility = Visibility.Visible;
+                }
+                catch
+                {
+                    AccountAvatarImageEllipse.Visibility = Visibility.Collapsed;
+                }
+            }
+            else
+            {
+                AccountAvatarImageEllipse.Visibility = Visibility.Collapsed;
+            }
+        }
+        else
+        {
+            InternalAccountName.Text = "Not signed in";
+            InternalAccountText.Text = "Signed out";
+            AccountAvatarInitial.Text = "N";
+            AccountAvatarImageEllipse.Visibility = Visibility.Collapsed;
+        }
 
-        var devices = AudioService.ListInputDevices();
-        SetMicCombo.ItemsSource = devices.Select(d => d.Name).ToList();
-        if (!string.IsNullOrEmpty(_settings.SelectedMicDevice) && SetMicCombo.Items.Contains(_settings.SelectedMicDevice))
-            SetMicCombo.SelectedItem = _settings.SelectedMicDevice;
-        else if (SetMicCombo.Items.Count > 0)
-            SetMicCombo.SelectedIndex = 0;
-
-        QuickProviderCombo.SelectedValue = AiProviderCatalog.GetOrDefault(_settings.ActiveAiProvider).Id;
-        var (pUrl, pTok) = EmbeddedFirebaseConfig.LoadProxyAuth(_settings, _creds);
-        ProxyStatusText.Text = !string.IsNullOrWhiteSpace(pUrl) && !string.IsNullOrWhiteSpace(pTok)
-            ? $"Connected: {new Uri(pUrl).Host} (ready)"
-            : "Proxy token missing — paste above.";
-        ProxyStatusText.Foreground = !string.IsNullOrWhiteSpace(pTok)
-            ? new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(74, 222, 128))
-            : new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(251, 191, 36));
         _revealedVaultIds.Clear();
         RenderVaultKeys();
-
-        SetLocalOnlyCheck.IsChecked = OfflinePolicy.IsLocalOnly(_settings);
-        SetLocalOnlyCheck.IsEnabled = !OfflinePolicy.IsCompileTimeLocalOnly;
-        OfflineLockBadge.Text = OfflinePolicy.IsCompileTimeLocalOnly ? "LOCKED LOCAL" : (OfflinePolicy.IsLocalOnly(_settings) ? "LOCAL-ONLY" : "Optional");
-        OfflineModelsDirBox.Text = OfflineManifest.ResolveModelsRoot(_settings.OfflineModelsDir);
-        var (tutCnt, stepCnt) = _blenderKb.GetCounts();
-        TutStatusText.Text = $"{tutCnt} tutorial(s) · {stepCnt} searchable step(s)";
-#if NEXPILOT_LOCAL_ONLY
-        TutImportLinkBtn.IsEnabled = false;
-        CloudProxyPanel.IsEnabled = false;
-        ProxyStatusText.Text = "Disabled in Local-Only offline build (no cloud credentials embedded).";
-        ProxyStatusText.Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(148, 163, 184));
-#endif
-
+        QuickDetectBadge.Text = "Model: Auto";
+        QuickApiStatus.Text = "";
         InternalSettingsStatus.Text = "";
     }
 
@@ -493,18 +600,23 @@ public partial class LaunchWindow : Window
             rowGrid.Children.Add(left);
 
             var entryId = entry.Id;
+            var eyeBorder = new Border
+            {
+                CornerRadius = new CornerRadius(12),
+                Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(22, 34, 53)),
+                BorderBrush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(65, 110, 175)),
+                BorderThickness = new Thickness(1)
+            };
             var eyeBtn = new System.Windows.Controls.Button
             {
                 Content = revealed ? "Hide" : "👁",
                 ToolTip = revealed ? "Hide key" : "View key",
-                MinWidth = 30,
-                Height = 24,
-                Padding = new Thickness(6, 0, 6, 0),
-                Margin = new Thickness(0, 0, 4, 0),
-                Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(22, 34, 53)),
+                MinWidth = 34,
+                Height = 26,
+                Padding = new Thickness(7, 0, 7, 0),
+                Background = System.Windows.Media.Brushes.Transparent,
                 Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(125, 211, 252)),
-                BorderBrush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(45, 64, 92)),
-                BorderThickness = new Thickness(1),
+                BorderThickness = new Thickness(0),
                 FontSize = 10.5,
                 Cursor = System.Windows.Input.Cursors.Hand
             };
@@ -514,34 +626,43 @@ public partial class LaunchWindow : Window
                     _revealedVaultIds.Remove(entryId);
                 RenderVaultKeys();
             };
-            Grid.SetColumn(eyeBtn, 1);
-            rowGrid.Children.Add(eyeBtn);
+            eyeBorder.Child = eyeBtn;
+            eyeBorder.Margin = new Thickness(0, 0, 6, 0);
+            Grid.SetColumn(eyeBorder, 1);
+            rowGrid.Children.Add(eyeBorder);
 
+            var delBorder = new Border
+            {
+                CornerRadius = new CornerRadius(12),
+                Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(56, 20, 30)),
+                BorderBrush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(165, 45, 65)),
+                BorderThickness = new Thickness(1)
+            };
             var delBtn = new System.Windows.Controls.Button
             {
                 Content = "🗑",
                 ToolTip = "Delete key",
-                Width = 28,
-                Height = 24,
-                Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(42, 19, 26)),
+                Width = 30,
+                Height = 26,
+                Background = System.Windows.Media.Brushes.Transparent,
                 Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(252, 165, 165)),
-                BorderBrush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(127, 29, 29)),
-                BorderThickness = new Thickness(1),
+                BorderThickness = new Thickness(0),
                 FontSize = 10.5,
                 Cursor = System.Windows.Input.Cursors.Hand
             };
             delBtn.Click += (_, _) => DeleteVaultKey(entryId);
-            Grid.SetColumn(delBtn, 2);
-            rowGrid.Children.Add(delBtn);
+            delBorder.Child = delBtn;
+            Grid.SetColumn(delBorder, 2);
+            rowGrid.Children.Add(delBorder);
 
             VaultKeysPanel.Children.Add(new Border
             {
-                Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(13, 20, 31)),
-                BorderBrush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(36, 50, 70)),
+                Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(10, 26, 58)),
+                BorderBrush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(56, 98, 164)),
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(7),
-                Padding = new Thickness(9, 6, 7, 6),
-                Margin = new Thickness(0, 0, 0, 5),
+                CornerRadius = new CornerRadius(13),
+                Padding = new Thickness(12, 7, 8, 7),
+                Margin = new Thickness(0, 0, 0, 6),
                 Child = rowGrid
             });
         }
@@ -591,7 +712,8 @@ public partial class LaunchWindow : Window
     {
         _settings.HasCompletedLogin = true;
         SettingsUpdated?.Invoke(_settings);
-        ShowScreen("start");
+        ShowScreen("downloads");
+        InitializeDownloadScreenUi();
     }
 
     private void TopBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -716,6 +838,19 @@ public partial class LaunchWindow : Window
             if (res.Ok && res.Session is not null)
             {
                 _creds.Write(WindowsCredentialStore.FirebaseSessionTarget, FirebaseAuthClient.SerializeSession(res.Session));
+                // Bring NexPilot right back to the foreground after browser sign-in!
+                Show();
+                if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+                Activate();
+                Topmost = true;
+                Topmost = false;
+                Focus();
+                try
+                {
+                    var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+                    if (hwnd != IntPtr.Zero) Win32Interop.ForceForegroundWindow(hwnd);
+                }
+                catch { }
                 CompleteLoginAndGoStart();
                 return;
             }
@@ -754,13 +889,28 @@ public partial class LaunchWindow : Window
 
     private void StartNexPilot_Click(object sender, RoutedEventArgs e)
     {
-        if (!OfflinePolicy.IsLocalOnly(_settings) && !_settings.HasCompletedFirstTutorial)
-        {
-            ShowScreen("onboarding");
-            return;
-        }
+        // Circular Start button launches the floating Orb and starts listening right away.
+        PongDrawer.Visibility = Visibility.Collapsed;
+        PongGame.SetActive(false);
         Hide();
         StartRequested?.Invoke();
+    }
+
+    private void DlStartDownloadNow_Click(object sender, RoutedEventArgs e)
+    {
+#if NEXPILOT_LOCAL_ONLY
+        DlStatusDetailText.Text = "Local-Only USB build: copy staged models via USB or continue offline.";
+#else
+        if (!_downloader.IsRunning)
+            _ = BeginBackgroundDownloadAsync();
+#endif
+    }
+
+    private void DlOpenCustomApi_Click(object sender, RoutedEventArgs e)
+    {
+        PongDrawer.Visibility = Visibility.Collapsed;
+        PongGame.SetActive(false);
+        ShowScreen("settings");
     }
 
     private void MoreMenuBtn_Click(object sender, RoutedEventArgs e)
@@ -773,21 +923,10 @@ public partial class LaunchWindow : Window
 
     private void CloseInternalSettings_Click(object sender, RoutedEventArgs e) => ShowScreen("start");
 
-    private void QuickProviderCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private AiProviderProfile ResolveProfileFromKey(string key)
     {
-        var p = QuickProviderCombo.SelectedItem as AiProviderProfile;
-        if (p is null) return;
-        QuickDetectBadge.Text = "Model: Auto";
-        QuickBaseUrlPanel.Visibility = p.EditableBaseUrl ? Visibility.Visible : Visibility.Collapsed;
-        if (p.EditableBaseUrl)
-        {
-            QuickBaseUrlBox.Text = _settings.ProviderBaseUrls.TryGetValue(p.Id, out var u) && !string.IsNullOrWhiteSpace(u)
-                ? u
-                : p.DefaultBaseUrl;
-        }
-        QuickApiStatus.Text = p.EditableBaseUrl
-            ? $"Enter HTTPS Base URL + key for {p.DisplayName}."
-            : $"Auto-selects best {p.DisplayName} model.";
+        var detectedId = AiProviderCatalog.DetectProviderIdFromKey(key);
+        return AiProviderCatalog.GetOrDefault(string.IsNullOrEmpty(detectedId) ? _settings.ActiveAiProvider : detectedId);
     }
 
     private void QuickApiKeyBox_PasswordChanged(object sender, RoutedEventArgs e)
@@ -795,7 +934,6 @@ public partial class LaunchWindow : Window
         var detectedId = AiProviderCatalog.DetectProviderIdFromKey(QuickApiKeyBox.Password);
         if (!string.IsNullOrEmpty(detectedId))
         {
-            QuickProviderCombo.SelectedValue = detectedId;
             var prof = AiProviderCatalog.GetOrDefault(detectedId);
             QuickDetectBadge.Text = $"Auto: {prof.DisplayName.Split(' ')[0]}";
         }
@@ -807,26 +945,13 @@ public partial class LaunchWindow : Window
 
     private void QuickSaveKey_Click(object sender, RoutedEventArgs e)
     {
-        var profile = QuickProviderCombo.SelectedItem as AiProviderProfile;
         var key = QuickApiKeyBox.Password.Trim();
-        if (profile is null) return;
+        var profile = ResolveProfileFromKey(key);
 
         if (profile.RequiresKey && string.IsNullOrWhiteSpace(key))
         {
             QuickApiStatus.Text = "Please paste your API key first.";
             return;
-        }
-        string? customUrl = null;
-        if (profile.EditableBaseUrl)
-        {
-            var baseUrl = QuickBaseUrlBox.Text.Trim();
-            if (!MultiProviderAiClient.IsValidProviderBaseUrl(baseUrl))
-            {
-                QuickApiStatus.Text = "Enter a valid https:// Base URL (or http://localhost).";
-                return;
-            }
-            customUrl = baseUrl;
-            _settings.ProviderBaseUrls[profile.Id] = baseUrl;
         }
 
         if (!string.IsNullOrWhiteSpace(key))
@@ -836,7 +961,7 @@ public partial class LaunchWindow : Window
                 Id = Guid.NewGuid().ToString("N")[..12],
                 ProviderId = profile.Id,
                 Label = QuickKeyLabelBox.Text.Trim(),
-                BaseUrl = customUrl,
+                BaseUrl = null,
                 Model = profile.DefaultModel,
                 CreatedAtUtc = DateTimeOffset.UtcNow
             };
@@ -853,7 +978,7 @@ public partial class LaunchWindow : Window
         QuickApiKeyBox.Clear();
         QuickKeyLabelBox.Clear();
         RenderVaultKeys();
-        QuickApiStatus.Text = $"Added to vault! Runs sequentially ({_settings.CustomApiKeys.Count} total).";
+        QuickApiStatus.Text = $"Added ({_settings.CustomApiKeys.Count} total).";
         AppLogger.Info("Settings", $"Added vault key provider={profile.Id} total={_settings.CustomApiKeys.Count}");
         SettingsUpdated?.Invoke(_settings);
     }
@@ -865,9 +990,8 @@ public partial class LaunchWindow : Window
             QuickApiStatus.Text = "Blocked in Local-Only offline mode (zero network calls).";
             return;
         }
-        var profile = QuickProviderCombo.SelectedItem as AiProviderProfile;
-        if (profile is null) return;
         var typedKey = QuickApiKeyBox.Password.Trim();
+        var profile = ResolveProfileFromKey(typedKey);
         var key = !string.IsNullOrEmpty(typedKey)
             ? typedKey
             : (!string.IsNullOrEmpty(profile.CredentialTarget) ? _creds.Read(profile.CredentialTarget) : null);
@@ -876,12 +1000,10 @@ public partial class LaunchWindow : Window
             QuickApiStatus.Text = "Paste or save an API key first to test.";
             return;
         }
-        var baseUrl = profile.EditableBaseUrl && !string.IsNullOrWhiteSpace(QuickBaseUrlBox.Text)
-            ? QuickBaseUrlBox.Text.Trim()
-            : (_settings.ProviderBaseUrls.TryGetValue(profile.Id, out var savedUrl) ? savedUrl : profile.DefaultBaseUrl);
+        var baseUrl = _settings.ProviderBaseUrls.TryGetValue(profile.Id, out var savedUrl) ? savedUrl : profile.DefaultBaseUrl;
 
         QuickTestKeyBtn.IsEnabled = false;
-        QuickApiStatus.Text = $"Testing {profile.DisplayName}...";
+        QuickApiStatus.Text = "Testing key...";
         var sw = System.Diagnostics.Stopwatch.StartNew();
         try
         {
@@ -898,7 +1020,7 @@ public partial class LaunchWindow : Window
             }
             sw.Stop();
             var msg = res.Ok
-                ? $"OK in {sw.ElapsedMilliseconds} ms ({profile.DisplayName})!"
+                ? $"OK in {sw.ElapsedMilliseconds} ms!"
                 : $"Failed ({sw.ElapsedMilliseconds} ms): {res.Error}";
             QuickApiStatus.Text = msg;
             AppLogger.Info("TestKey", $"{profile.Id} ok={res.Ok} ms={sw.ElapsedMilliseconds} err={res.Error}");
@@ -915,143 +1037,16 @@ public partial class LaunchWindow : Window
         }
     }
 
-    private void SaveProxyToken_Click(object sender, RoutedEventArgs e)
-    {
-        var tok = ProxyTokenBox.Password.Trim();
-        if (string.IsNullOrWhiteSpace(tok))
-        {
-            ProxyStatusText.Text = "Paste a proxy token first (or keep built-in).";
-            return;
-        }
-        _creds.Write(WindowsCredentialStore.ProxyTokenTarget, tok);
-        ProxyTokenBox.Clear();
-        ProxyStatusText.Text = "Proxy token saved securely! Click Test.";
-        ProxyStatusText.Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(74, 222, 128));
-        AppLogger.Info("Settings", "Updated ProxyToken override.");
-        SettingsUpdated?.Invoke(_settings);
-    }
-
-    private async void TestProxy_Click(object sender, RoutedEventArgs e)
-    {
-        if (OfflinePolicy.IsLocalOnly(_settings))
-        {
-            ProxyStatusText.Text = "Blocked in Local-Only offline mode (zero network calls).";
-            return;
-        }
-        var (pUrl, pTok) = EmbeddedFirebaseConfig.LoadProxyAuth(_settings, _creds);
-        var overrideTok = ProxyTokenBox.Password.Trim();
-        if (!string.IsNullOrEmpty(overrideTok)) pTok = overrideTok;
-        if (string.IsNullOrWhiteSpace(pUrl) || string.IsNullOrWhiteSpace(pTok))
-        {
-            ProxyStatusText.Text = "Proxy URL or token is missing.";
-            return;
-        }
-        TestProxyBtn.IsEnabled = false;
-        ProxyStatusText.Text = "Testing Vercel proxy...";
-        var sw = System.Diagnostics.Stopwatch.StartNew();
-        try
-        {
-            using var gc = new GeminiClient();
-            var res = await gc.GenerateTextViaProxyAsync(pUrl, pTok, "Reply with OK");
-            sw.Stop();
-            ProxyStatusText.Text = res.Ok
-                ? $"Proxy OK in {sw.ElapsedMilliseconds} ms!"
-                : $"Proxy failed ({sw.ElapsedMilliseconds} ms): {res.Error}";
-            ProxyStatusText.Foreground = res.Ok
-                ? new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(74, 222, 128))
-                : new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(252, 165, 165));
-        }
-        catch (Exception ex)
-        {
-            sw.Stop();
-            ProxyStatusText.Text = $"Proxy error: {ex.Message}";
-        }
-        finally
-        {
-            TestProxyBtn.IsEnabled = true;
-        }
-    }
-
     private void InternalSignOut_Click(object sender, RoutedEventArgs e)
     {
         _creds.Delete(WindowsCredentialStore.FirebaseSessionTarget);
         _settings.HasCompletedLogin = false;
+        InternalAccountName.Text = "Not signed in";
         InternalAccountText.Text = "Signed out";
+        AccountAvatarInitial.Text = "N";
+        AccountAvatarImageEllipse.Visibility = Visibility.Collapsed;
         SettingsUpdated?.Invoke(_settings);
         ShowScreen("login");
-    }
-
-    private void OpenLog_Click(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            AppLogger.Info("UI", "User opened diagnostic log.");
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("notepad.exe", $"\"{AppLogger.LogPath}\"") { UseShellExecute = true });
-        }
-        catch { }
-    }
-
-    private void BrowseOfflineModels_Click(object sender, RoutedEventArgs e)
-    {
-        using var dlg = new System.Windows.Forms.FolderBrowserDialog
-        {
-            Description = "Select folder containing ggml-small.bin and Qwen3-4B-Q4_K_M.gguf",
-            SelectedPath = Directory.Exists(OfflineModelsDirBox.Text) ? OfflineModelsDirBox.Text : OfflineManifest.DefaultModelsRoot
-        };
-        if (dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK && !string.IsNullOrWhiteSpace(dlg.SelectedPath))
-        {
-            OfflineModelsDirBox.Text = dlg.SelectedPath;
-            _settings.OfflineModelsDir = dlg.SelectedPath;
-        }
-    }
-
-    private async void OfflineProbe_Click(object sender, RoutedEventArgs e)
-    {
-        OfflineProbeBtn.IsEnabled = false;
-        var root = OfflineModelsDirBox.Text.Trim();
-        OfflineReadinessText.Text = "Running 6 offline probes + SHA-256 verification...";
-        try
-        {
-            var probes = await Task.Run(() => OfflineReadinessChecker.RunAllProbes(root, verifyFullSha256: true));
-            OfflineReadinessText.Text = string.Join(Environment.NewLine,
-                probes.Select(p => $"• {p.Subsystem}: {p.Status} ({p.Version}) — {p.ElapsedMs} ms"));
-        }
-        catch (Exception ex)
-        {
-            OfflineReadinessText.Text = $"Probe error: {ex.Message}";
-        }
-        finally
-        {
-            OfflineProbeBtn.IsEnabled = true;
-        }
-    }
-
-    private async void OfflineTestVoice_Click(object sender, RoutedEventArgs e)
-    {
-        OfflineReadinessText.Text = "Checking installed offline voices...";
-        try
-        {
-            var voices = await Task.Run(OfflineVoiceInventory.EnumerateInstalledVoices);
-            if (voices.Count == 0)
-            {
-                OfflineReadinessText.Text = "No local voices enumerated (on-screen replies remain active).";
-                return;
-            }
-            var hasTe = OfflineVoiceInventory.HasTeluguVoice(voices);
-            OfflineReadinessText.Text = $"Found {voices.Count} voice(s). Telugu installed: {(hasTe ? "Yes" : "No (install Windows Telugu pack or espeak-ng)")}.";
-            using var sp = new OfflineSpeechService();
-            sp.Speak(hasTe ? "నెక్స్ పైలట్ ఆఫ్‌లైన్ వాయిస్ సిద్ధంగా ఉంది." : "NexPilot offline voice check complete.");
-        }
-        catch (Exception ex)
-        {
-            OfflineReadinessText.Text = $"Voice check failed: {ex.Message}";
-        }
-    }
-
-    private void OpenDownloadResources_Click(object sender, RoutedEventArgs e)
-    {
-        ShowScreen("downloads");
-        DlLiquidRing.SetProgress(0);
     }
 
     private void StartDownloadSpinner(bool active)
@@ -1135,27 +1130,17 @@ public partial class LaunchWindow : Window
             UpdateDlProgressVisual(0);
             DlStatusDetailText.Text = !string.IsNullOrWhiteSpace(_currentTierPlan.Warning)
                 ? _currentTierPlan.Warning
-                : "Good at offline commands and local editing. Optional cloud AI helps with longer web tasks.";
-            DlStartBtn.Content = OfflinePolicy.IsCompileTimeLocalOnly ? "Continue offline" : "Continue while it downloads";
+                : "Choose Download Offline Model, Custom API, or continue with Proxy.";
+            DlStartBtn.Content = OfflinePolicy.IsCompileTimeLocalOnly ? "Continue offline" : "Skip — Use Proxy";
         }
     }
 
     private void DlPrimaryCta_Click(object sender, RoutedEventArgs e)
     {
-#if NEXPILOT_LOCAL_ONLY
+        // After skipping or downloading, present the circular Start screen to launch NexPilot.
         PongDrawer.Visibility = Visibility.Collapsed;
         PongGame.SetActive(false);
-        Hide();
-        StartRequested?.Invoke();
-#else
-        if (!_downloader.IsRunning)
-            _ = BeginBackgroundDownloadAsync();
-        // Let the user continue right away into the floating orb while downloading runs silently in background!
-        PongDrawer.Visibility = Visibility.Collapsed;
-        PongGame.SetActive(false);
-        Hide();
-        StartRequested?.Invoke();
-#endif
+        ShowScreen("start");
     }
 
     private async Task BeginBackgroundDownloadAsync()
@@ -1183,6 +1168,8 @@ public partial class LaunchWindow : Window
                 if (p.Step == "completed")
                 {
                     DlLiquidRing.SetProgress(100);
+                    StartStatusSubtitle.Text = "All resources downloaded";
+                    ShowScreen("start");
                 }
             });
         });
@@ -1239,72 +1226,20 @@ public partial class LaunchWindow : Window
         ShowScreen("settings");
     }
 
-    private async void TutImportLink_Click(object sender, RoutedEventArgs e)
-    {
-#if NEXPILOT_LOCAL_ONLY
-        await Task.CompletedTask;
-        TutStatusText.Text = "Offline USB build: use 'File' (.srt/.vtt/.txt/.mp4) instead.";
-#else
-        var url = TutUrlBox.Text.Trim();
-        if (string.IsNullOrWhiteSpace(url))
-        {
-            TutStatusText.Text = "Paste a YouTube tutorial link first.";
-            return;
-        }
-        TutImportLinkBtn.IsEnabled = false;
-        TutStatusText.Text = "Importing public captions into local RAG store...";
-        var res = await TutorialImportService.ImportYouTubeCaptionsAsync(url, _blenderKb);
-        TutImportLinkBtn.IsEnabled = true;
-        TutStatusText.Text = res.Message;
-        if (res.Ok) TutUrlBox.Clear();
-#endif
-    }
-
-    private async void TutImportFile_Click(object sender, RoutedEventArgs e)
-    {
-        var dlg = new Microsoft.Win32.OpenFileDialog
-        {
-            Title = "Import Blender Tutorial (.srt, .vtt, .txt, .md, .mp4)",
-            Filter = "Tutorial files|*.srt;*.vtt;*.txt;*.md;*.mp4;*.mkv;*.mov;*.wav;*.mp3|All files|*.*"
-        };
-        if (dlg.ShowDialog() != true) return;
-        TutStatusText.Text = $"Importing {Path.GetFileName(dlg.FileName)} locally...";
-        var res = await TutorialImportService.ImportLocalFileAsync(dlg.FileName, _blenderKb, _settings.OfflineModelsDir);
-        TutStatusText.Text = res.Message;
-    }
-
     private void SaveInternalSettings_Click(object sender, RoutedEventArgs e)
     {
-        _settings.StartWithWindows = SetStartWithWindows.IsChecked == true;
-        _settings.ShowOnDesktop = SetShowOnDesktop.IsChecked == true;
-        _settings.ListenOnLaunch = SetListenOnLaunch.IsChecked == true;
-        _settings.VisualSharingEnabled = SetVisualSharing.IsChecked == true;
-        _settings.AlwaysShowVirtualCursor = SetAlwaysShowCursor.IsChecked == true;
-        _settings.LocalOnly = OfflinePolicy.IsCompileTimeLocalOnly || SetLocalOnlyCheck.IsChecked == true;
-        if (!string.IsNullOrWhiteSpace(OfflineModelsDirBox.Text))
-            _settings.OfflineModelsDir = OfflineModelsDirBox.Text.Trim();
-        _settings.ReducedMotion = SetReducedMotion.IsChecked == true;
+        // Keep core background capabilities automatically active by default.
+        _settings.StartWithWindows = true;
+        _settings.ShowOnDesktop = true;
+        _settings.ListenOnLaunch = true;
+        _settings.VisualSharingEnabled = true;
+        _settings.ScreenControlPermissionGranted = true;
+        _settings.AlwaysShowVirtualCursor = true;
+        _settings.LocalOnly = OfflinePolicy.IsCompileTimeLocalOnly;
         if (!string.IsNullOrWhiteSpace(SetVoiceShortcutBox.Text))
             _settings.VoiceShortcut = SetVoiceShortcutBox.Text.Trim();
         if (!string.IsNullOrWhiteSpace(SetStopShortcutBox.Text))
             _settings.StopShortcut = SetStopShortcutBox.Text.Trim();
-        _settings.PreferredBrowser = SetBrowserEdge.IsChecked == true ? "edge" : "chrome";
-        _settings.GmailMode = SetGmailApi.IsChecked == true ? "api" : "visible";
-        _settings.DefaultLanguage = SetLangEn.IsChecked == true ? "en-US" : "te-IN";
-        _settings.SelectedMicDevice = SetMicCombo.SelectedItem as string;
-
-        var ab = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var line in SetAddressBookBox.Text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
-        {
-            var idx = line.IndexOf('=');
-            if (idx > 0)
-            {
-                var name = line[..idx].Trim();
-                var email = line[(idx + 1)..].Trim();
-                if (!string.IsNullOrEmpty(name) && email.Contains('@')) ab[name] = email;
-            }
-        }
-        _settings.AddressBook = ab;
 
         SettingsUpdated?.Invoke(_settings);
         InternalSettingsStatus.Text = "Saved!";

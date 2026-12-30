@@ -51,106 +51,30 @@
             <Ellipse.RenderTransform><ScaleTransform x:Name="RippleScale" ScaleX="0.25" ScaleY="0.25"/></Ellipse.RenderTransform>
         </Ellipse>
 
-        <!-- #18 Neural Feather Cursor (calm monochrome frosted-platinum edition; zero neon flash) -->
-        <Canvas x:Name="PointerCue" Width="60" Height="60" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Top">
+        <!-- Skydive-style bold rounded black pointer with crisp pure-white sticker outline (matches uploaded reference).
+             Hotspot is anchored strictly at (10,10); never modifies the user's global system cursor. -->
+        <Canvas x:Name="PointerCue" Width="48" Height="48" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Top">
             <Canvas.RenderTransform>
                 <ScaleTransform x:Name="PointerScale" CenterX="10" CenterY="10" ScaleX="1" ScaleY="1"/>
             </Canvas.RenderTransform>
 
-            <!-- Soft understated ambient shadow/halo (zero heavy neon glow) -->
-            <Ellipse Width="42" Height="42" Canvas.Left="-2" Canvas.Top="-2" Opacity="0.28">
-                <Ellipse.Fill>
-                    <RadialGradientBrush>
-                        <GradientStop Color="#44CBD5E1" Offset="0.0"/>
-                        <GradientStop Color="#1694A3B8" Offset="0.55"/>
-                        <GradientStop Color="#0064748B" Offset="1.0"/>
-                    </RadialGradientBrush>
-                </Ellipse.Fill>
-            </Ellipse>
-
-            <!-- Subtle frost-silver micro-spark motes trailing the feather wings -->
-            <Ellipse Width="2.4" Height="2.4" Canvas.Left="41" Canvas.Top="14" Fill="#66E2E8F0"/>
-            <Ellipse Width="2.0" Height="2.0" Canvas.Left="47" Canvas.Top="24" Fill="#55CBD5E1"/>
-            <Ellipse Width="1.8" Height="1.8" Canvas.Left="37" Canvas.Top="43" Fill="#66CBD5E1"/>
-            <Ellipse Width="2.2" Height="2.2" Canvas.Left="24" Canvas.Top="47" Fill="#4DE2E8F0"/>
-            <Ellipse Width="1.6" Height="1.6" Canvas.Left="15" Canvas.Top="36" Fill="#55CBD5E1"/>
-            <Ellipse Width="1.8" Height="1.8" Canvas.Left="33" Canvas.Top="12" Fill="#4DF1F5F9"/>
-
-            <!-- Dark graphite outer feather silhouette for clear contrast on BOTH dark & light UI -->
-            <Path Data="M19,17 L30.5,20.5 L29.2,23.2 L38.5,26 L42.5,28.8 L34.2,32.5 L44.2,43.2 L40.5,46.8 L30.0,36.2 L25.6,44.0 L22.5,39.8 L22.0,31.2 L19.2,32.2 L17.0,21.0 Z"
-                  Stroke="#1F2937" StrokeThickness="1.9" StrokeLineJoin="Round" Fill="#D81F2937"/>
-
-            <!-- Quiet frosted slate-pearl -> silver-ice -> muted graphite feather-vane body -->
-            <Path Data="M19,17 L30.5,20.5 L29.2,23.2 L38.5,26 L42.5,28.8 L34.2,32.5 L44.2,43.2 L40.5,46.8 L30.0,36.2 L25.6,44.0 L22.5,39.8 L22.0,31.2 L19.2,32.2 L17.0,21.0 Z"
-                  Stroke="#99F8FAFC" StrokeThickness="0.9" StrokeLineJoin="Round">
-                <Path.Fill>
-                    <LinearGradientBrush StartPoint="0.0,0.0" EndPoint="1.0,1.0">
-                        <GradientStop Color="#E8E2E8F0" Offset="0.0"/>
-                        <GradientStop Color="#E694A3B8" Offset="0.45"/>
-                        <GradientStop Color="#E664748B" Offset="0.78"/>
-                        <GradientStop Color="#E6334155" Offset="1.0"/>
-                    </LinearGradientBrush>
-                </Path.Fill>
+            <!-- Soft understated ambient shadow keeps white sticker border crisp on pure-white light apps too -->
+            <Path Data="M 10.6,10.6 C 12.2,9.2 15.2,9.8 18.4,11.1 L 34.4,17.8 C 38.6,19.6 39.2,24.4 35.1,26.6 L 33.4,27.3 C 28.0,28.8 25.4,31.2 23.8,36.2 L 23.0,37.8 C 20.6,41.4 15.6,40.4 14.3,36.0 L 10.0,16.8 C 9.4,13.8 9.6,11.6 10.6,10.6 Z"
+                  Fill="#0A0A0A" Stroke="#FFFFFF" StrokeThickness="3.2" StrokeLineJoin="Round">
+                <Path.Effect>
+                    <DropShadowEffect Color="#000000" BlurRadius="5" ShadowDepth="1.2" Direction="295" Opacity="0.30"/>
+                </Path.Effect>
             </Path>
-
-            <!-- Inner translucent upper wing highlight -->
-            <Path Data="M19.8,19.4 L30.2,21.4 L28.2,23.8 L39.8,28.2 L32.2,31.6 L21.0,20.8 Z" Opacity="0.45">
-                <Path.Fill>
-                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,0.8">
-                        <GradientStop Color="#FFFFFF" Offset="0.0"/>
-                        <GradientStop Color="#88E2E8F0" Offset="0.55"/>
-                        <GradientStop Color="#2294A3B8" Offset="1.0"/>
-                    </LinearGradientBrush>
-                </Path.Fill>
-            </Path>
-
-            <!-- Lower slate wing inner facet -->
-            <Path Data="M21.0,22.2 L29.2,33.0 L25.4,41.6 L22.8,37.8 L22.6,30.2 L20.0,30.8 Z" Opacity="0.38">
-                <Path.Fill>
-                    <LinearGradientBrush StartPoint="0,0" EndPoint="0.6,1">
-                        <GradientStop Color="#CBD5E1" Offset="0.0"/>
-                        <GradientStop Color="#64748B" Offset="0.65"/>
-                        <GradientStop Color="#334155" Offset="1.0"/>
-                    </LinearGradientBrush>
-                </Path.Fill>
-            </Path>
-
-            <!-- Delicate silver central feather midrib spine -->
-            <Path Data="M19.5,19.2 L41.8,44.4" Stroke="#CCF8FAFC" StrokeThickness="1.15" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Opacity="0.88"/>
-            <Path Data="M24.2,25.0 L32.6,27.0 M26.5,27.8 L24.6,35.6 M28.8,30.2 L36.6,30.4" Stroke="#77F1F5F9" StrokeThickness="0.65" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
-
-            <!-- Detached faceted silver-crystal nib / arrowhead click-tip anchored strictly at (10,10) -->
-            <Path Data="M10,10 L21.2,13.6 L18.2,16.8 L14.2,19.8 Z" Stroke="#1F2937" StrokeThickness="1.6" StrokeLineJoin="Round" Fill="#1F2937"/>
-            <!-- Upper icy-white crystal facet -->
-            <Path Data="M10,10 L21.2,13.6 L17.4,16.4 Z" Stroke="#FFFFFF" StrokeThickness="0.6" StrokeLineJoin="Round">
-                <Path.Fill>
-                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                        <GradientStop Color="#FFFFFF" Offset="0.0"/>
-                        <GradientStop Color="#F1F5F9" Offset="0.6"/>
-                        <GradientStop Color="#CBD5E1" Offset="1.0"/>
-                    </LinearGradientBrush>
-                </Path.Fill>
-            </Path>
-            <!-- Lower cool slate crystal facet -->
-            <Path Data="M10,10 L17.4,16.4 L14.2,19.8 Z" Stroke="#E2E8F0" StrokeThickness="0.6" StrokeLineJoin="Round">
-                <Path.Fill>
-                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                        <GradientStop Color="#CBD5E1" Offset="0.0"/>
-                        <GradientStop Color="#94A3B8" Offset="0.6"/>
-                        <GradientStop Color="#475569" Offset="1.0"/>
-                    </LinearGradientBrush>
-                </Path.Fill>
-            </Path>
-
-            <!-- Razor-crisp bright tip pinpoint dot centered strictly on hotspot (10,10) -->
-            <Ellipse Width="2.2" Height="2.2" Canvas.Left="8.9" Canvas.Top="8.9" Fill="#FFFFFF"/>
         </Canvas>
 
-        <!-- Minimal calm frosted action / teaching label pill (hidden when no label supplied) -->
+        <!-- Calm toned-down rounded label pill paired with the bold black-and-white pointer -->
         <Border x:Name="GuideBadge" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Top"
-                Padding="10,4" CornerRadius="10"
-                Background="#E014171C" BorderBrush="#34FFFFFF" BorderThickness="1">
-            <TextBlock x:Name="GuideText" FontSize="11.5" FontWeight="Medium" Foreground="#F3F4F6" TextTrimming="CharacterEllipsis" MaxWidth="220"/>
+                Padding="11,4" CornerRadius="12"
+                Background="#D80D2147" BorderBrush="#667CA8E0" BorderThickness="1">
+            <Border.Effect>
+                <DropShadowEffect Color="#000000" BlurRadius="6" ShadowDepth="1" Opacity="0.28"/>
+            </Border.Effect>
+            <TextBlock x:Name="GuideText" FontSize="11.5" FontWeight="Medium" Foreground="#F1F5F9" TextTrimming="CharacterEllipsis" MaxWidth="220"/>
         </Border>
     </Grid>
 </Window>

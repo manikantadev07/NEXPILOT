@@ -146,13 +146,13 @@ public sealed class ComputerUseV183Tests
             var settingsPath = Path.Combine(tempDir, "settings.json");
             var store = new SettingsStore(settingsPath, Path.Combine(tempDir, "none.json"));
             var s = store.Load();
-            Assert.False(s.ScreenControlPermissionGranted);
+            Assert.True(s.ScreenControlPermissionGranted);
 
-            s.ScreenControlPermissionGranted = true;
+            s.ScreenControlPermissionGranted = false;
             store.Save(s);
 
             var reloaded = store.Load();
-            Assert.True(reloaded.ScreenControlPermissionGranted);
+            Assert.False(reloaded.ScreenControlPermissionGranted);
         }
         finally
         {

@@ -17,15 +17,36 @@ public static class VideoAutomation
     private static readonly string[] AudioExts = [".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac"];
     private static readonly string[] ImageExts = [".png", ".jpg", ".jpeg", ".webp"];
 
-    public static string OutputRoot => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.MyVideos),
-        "NexPilotEdits");
+    public static string OutputRoot => SafeFilePreservation.ResolveWritableOutputDir(
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "NexPilotEdits"),
+        "Videos");
 
     public static string? FindFfmpegExecutable() => FindMediaTool("ffmpeg.exe");
     public static string? FindFfprobeExecutable() => FindMediaTool("ffprobe.exe");
 
     private static string? FindMediaTool(string exeName)
     {
+        var portableRoots = new[]
+        {
+            Path.Combine(AppContext.BaseDirectory, "tools"),
+            AppContext.BaseDirectory,
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "NexPilot", "tools"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NexPilot", "tools"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "FFmpeg", "bin"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "FFmpeg", "bin"),
+            @"C:\ffmpeg\bin"
+        };
+        foreach (var dir in portableRoots)
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(dir)) continue;
+                var candidate = Path.Combine(dir, exeName);
+                if (File.Exists(candidate)) return candidate;
+            }
+            catch { }
+        }
+
         var pathEnv = Environment.GetEnvironmentVariable("PATH") ?? "";
         foreach (var dir in pathEnv.Split(';', StringSplitOptions.RemoveEmptyEntries))
         {
@@ -54,8 +75,7 @@ public static class VideoAutomation
             catch { }
         }
 
-        var fallback = Path.Combine(@"C:\ffmpeg\bin", exeName);
-        return File.Exists(fallback) ? fallback : null;
+        return null;
     }
 
     public static string? FindLatestLocalVideo(string? nameHint = null) =>

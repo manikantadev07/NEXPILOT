@@ -140,7 +140,8 @@ public static class SafetyGuard
     public static string FrameUntrustedScreenText(string? text, int maxLen = 2500)
     {
         if (string.IsNullOrWhiteSpace(text)) return "";
-        var clean = text.Replace("</UNTRUSTED_SCREEN_TEXT>", "", StringComparison.OrdinalIgnoreCase).Trim();
+        var redacted = PrivacyRedactor.RedactSensitiveText(text);
+        var clean = redacted.Replace("</UNTRUSTED_SCREEN_TEXT>", "", StringComparison.OrdinalIgnoreCase).Trim();
         if (clean.Length > maxLen) clean = clean[..maxLen];
         return $"<UNTRUSTED_SCREEN_TEXT>\n{clean}\n</UNTRUSTED_SCREEN_TEXT>";
     }

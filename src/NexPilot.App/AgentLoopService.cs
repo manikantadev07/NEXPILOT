@@ -191,6 +191,7 @@ public sealed class AgentLoopService
         }
         finally
         {
+            Win32Interop.ReleaseAllHeldInputs();
             _control.EndRun();
         }
     }

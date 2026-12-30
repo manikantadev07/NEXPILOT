@@ -25,17 +25,37 @@ public static class BlenderAutomation
 {
     private static readonly string[] AssetExtensions = [".glb", ".gltf", ".fbx", ".obj", ".blend"];
 
-    public static string ProjectsRoot => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
-        "NexPilot",
+    public static string ProjectsRoot => SafeFilePreservation.ResolveWritableOutputDir(
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "NexPilot", "BlenderProjects"),
         "BlenderProjects");
 
     public static string? FindBlenderExecutable()
     {
         var candidates = new List<string>();
+        // 0. Bundled Blender extracted by NexPilot-Setup.exe (works offline on ANY Windows laptop!)
+        foreach (var bundledRoot in new[]
+                 {
+                     Path.Combine(AppContext.BaseDirectory, "tools"),
+                     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "NexPilot", "tools"),
+                     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NexPilot", "tools")
+                 })
+        {
+            if (string.IsNullOrWhiteSpace(bundledRoot) || !Directory.Exists(bundledRoot)) continue;
+            try
+            {
+                foreach (var dir in Directory.GetDirectories(bundledRoot, "Blender*").OrderByDescending(d => d))
+                {
+                    var exe = Path.Combine(dir, "blender.exe");
+                    if (File.Exists(exe)) candidates.Add(exe);
+                }
+            }
+            catch { }
+        }
         foreach (var pf in new[]
                  {
                      Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                     Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+                     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs"),
                      @"D:\Program Files",
                      @"E:\Program Files"
                  })
@@ -52,6 +72,17 @@ public static class BlenderAutomation
                 }
             }
             catch { }
+        }
+        // Check Steam & Scoop installs common on other laptops
+        foreach (var extra in new[]
+                 {
+                     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), @"Steam\steamapps\common\Blender\blender.exe"),
+                     @"D:\SteamLibrary\steamapps\common\Blender\blender.exe",
+                     @"E:\SteamLibrary\steamapps\common\Blender\blender.exe",
+                     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), @"scoop\apps\blender\current\blender.exe")
+                 })
+        {
+            try { if (File.Exists(extra)) candidates.Add(extra); } catch { }
         }
         var pathEnv = Environment.GetEnvironmentVariable("PATH") ?? "";
         foreach (var dir in pathEnv.Split(';', StringSplitOptions.RemoveEmptyEntries))
@@ -460,7 +491,7 @@ public static class BlenderAutomation
                     # Deep midnight-navy cinematic studio world (#020713)
                     if scene.world is None:
                         scene.world = bpy.data.worlds.new("EpicWorld")
-                    scene.world.use_nodes = True
+                    enable_nodes(scene.world)
                     bg = scene.world.node_tree.nodes.get("Background")
                     if bg:
                         bg.inputs[0].default_value = (0.002, 0.006, 0.022, 1.0)
