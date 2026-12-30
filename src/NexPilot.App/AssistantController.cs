@@ -48,6 +48,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
     public ActionDispatcher Dispatcher { get; }
     public ComputerUseControlState ControlState { get; } = new();
     public event Action<NexPilotSettings>? SettingsChanged;
+    private bool IsFastestSpeed => string.Equals(_settings.SpeedMode, "fastest", StringComparison.OrdinalIgnoreCase);
 
     public AssistantController(
         NexPilotSettings settings,
@@ -1240,7 +1241,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             return await _gemini.GenerateTextViaProxyAsync(gemAuth.ProxyUrl!, gemAuth.ProxyToken!, $"{sys}\n\n{prompt}", token);
         }
 
-        var agent = new AgentLoopService(Dispatcher, AskPlanner, (st, msg) => _overlay.SetState(st, msg), _settings.MaxAgentSteps, ControlState);
+        var agent = new AgentLoopService(Dispatcher, AskPlanner, (st, msg) => _overlay.SetState(st, msg), _settings.MaxAgentSteps, ControlState, () => IsFastestSpeed);
         var run = await agent.RunGoalAsync(goal, Dispatcher.CurrentGeneration, ct);
 
         // Optional private task history sync to Supabase (ONLY when user signed in + opted in)
@@ -1857,15 +1858,19 @@ public sealed class AssistantController : IActionExecutor, IDisposable
 
     private async Task<bool> MoveHoverAndClickAsync(int px, int py, Rect highlightRect, string button, CancellationToken ct, int steps = 8, string? label = null)
     {
-        // Always glide the #18 Neural Feather Cursor visibly onto the target & pop concentric tip ripples (ZERO rectangle box!);
-        // when AlwaysShowVirtualCursor is false, it hides automatically 850ms after clicking so idle screen stays single-cursor.
+        // Always glide the calm #18 Neural Feather Cursor visibly onto the target & pop delicate ripples (zero rectangle box);
+        // in Fastest mode, trim non-essential glide steps/dwell while preserving the 45px manual-mouse takeover safety check.
+        bool fast = IsFastestSpeed;
+        int effSteps = fast ? Math.Max(3, steps / 2) : steps;
+        int stepDelay = fast ? 2 : 6;
+        int dwellMs = fast ? 35 : 110;
         Action<int, int> onStep = (cx, cy) => _cue.FollowCursorAt(cx, cy);
-        await Win32Interop.MoveMouseSmoothAsync(px, py, ct, steps: steps, stepDelayMs: 6, onStep: onStep);
+        await Win32Interop.MoveMouseSmoothAsync(px, py, ct, steps: effSteps, stepDelayMs: stepDelay, onStep: onStep);
         var verb = button switch { "double" => "Double-clicking", "right" => "Right-clicking", _ => "Clicking" };
         var shortLabel = string.IsNullOrWhiteSpace(label) ? $"{verb}..." : $"{verb} {(label.Length > 30 ? label[..30] + "..." : label)}";
         _cue.ShowCursorClickAt(px, py, shortLabel, button);
-        _overlay.ShowTransientNote(shortLabel, 450);
-        await Task.Delay(110, ct);
+        _overlay.ShowTransientNote(shortLabel, fast ? 320 : 450);
+        await Task.Delay(dwellMs, ct);
         if (Win32Interop.GetCursorPos(out var actual) && SafetyGuard.DidUserMoveMouseManually(px, py, actual.X, actual.Y, tolerancePx: 45))
         {
             _overlay.ShowTransientNote("Click cancelled — you moved the mouse.", 1400);
@@ -2092,13 +2097,15 @@ public sealed class AssistantController : IActionExecutor, IDisposable
     public async Task<ActionResult> ExecuteMoveMouseToTargetAsync(string targetDescription, ExecutionContextSnapshot ctx, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
+        int mvSteps = IsFastestSpeed ? 5 : 12;
+        int mvDelay = IsFastestSpeed ? 2 : 6;
         var uia = UiAutomationHelper.FindNamedControlBounds(ctx.ActiveWindowHandle, targetDescription);
         if (uia.Ok && uia.Bounds is not null)
         {
             var r = uia.Bounds.Value;
             int ux = (int)Math.Round(r.Left + r.Width / 2.0);
             int uy = (int)Math.Round(r.Top + r.Height / 2.0);
-            await Win32Interop.MoveMouseSmoothAsync(ux, uy, ct, steps: 12, stepDelayMs: 6, onStep: (cx, cy) => _cue.FollowCursorAt(cx, cy));
+            await Win32Interop.MoveMouseSmoothAsync(ux, uy, ct, steps: mvSteps, stepDelayMs: mvDelay, onStep: (cx, cy) => _cue.FollowCursorAt(cx, cy));
             _cue.ShowPointerAt(r);
             return new ActionResult(true, AssistantState.Done, uia.Message.Replace("Found ", "Moved pointer to "));
         }
@@ -2114,9 +2121,77 @@ public sealed class AssistantController : IActionExecutor, IDisposable
 
         int px = shot.ScreenBounds.Left + (int)Math.Round(vision.XNorm * shot.ScreenBounds.Width);
         int py = shot.ScreenBounds.Top + (int)Math.Round(vision.YNorm * shot.ScreenBounds.Height);
-        await Win32Interop.MoveMouseSmoothAsync(px, py, ct, steps: 12, stepDelayMs: 6, onStep: (cx, cy) => _cue.FollowCursorAt(cx, cy));
+        await Win32Interop.MoveMouseSmoothAsync(px, py, ct, steps: mvSteps, stepDelayMs: mvDelay, onStep: (cx, cy) => _cue.FollowCursorAt(cx, cy));
         _cue.ShowPointerAt(new Rect(px - 10, py - 10, 20, 20));
         return new ActionResult(true, AssistantState.Done, $"Moved pointer to {(string.IsNullOrWhiteSpace(vision.Label) ? targetDescription : vision.Label)}.");
+    }
+
+    public async Task<ActionResult> ExecuteHighlightTargetAsync(string targetDescription, string? appHint, ExecutionContextSnapshot ctx, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var activeHwnd = ctx.ActiveWindowHandle;
+        if (!string.IsNullOrWhiteSpace(appHint))
+        {
+            var curTitle = Win32Interop.GetWindowTitle(activeHwnd);
+            var curProc = Win32Interop.GetWindowProcessName(activeHwnd) ?? "";
+            if (!curTitle.Contains(appHint, StringComparison.OrdinalIgnoreCase) &&
+                !curProc.Contains(appHint, StringComparison.OrdinalIgnoreCase) &&
+                _apps.TryFocusExistingWindow(appHint))
+            {
+                await Task.Delay(IsFastestSpeed ? 90 : 180, ct);
+                activeHwnd = Win32Interop.GetForegroundWindow();
+            }
+        }
+
+        int mvSteps = IsFastestSpeed ? 5 : 10;
+        int mvDelay = IsFastestSpeed ? 2 : 5;
+
+        // 1. UI Automation lookup -> point & show click-through teaching ring WITHOUT clicking!
+        var uia = UiAutomationHelper.FindNamedControlBounds(activeHwnd, targetDescription);
+        if (uia.Ok && uia.Bounds is not null)
+        {
+            var r = uia.Bounds.Value;
+            int ux = (int)Math.Round(r.Left + r.Width / 2.0);
+            int uy = (int)Math.Round(r.Top + r.Height / 2.0);
+            await Win32Interop.MoveMouseSmoothAsync(ux, uy, ct, steps: mvSteps, stepDelayMs: mvDelay, onStep: (cx, cy) => _cue.FollowCursorAt(cx, cy));
+            _cue.ShowTeachingAnnotation(r, $"{targetDescription} — here", autoHideMs: 4200);
+            return new ActionResult(true, AssistantState.Done, $"Highlighted {targetDescription} on screen.");
+        }
+
+        // 2. Local Windows.Media.Ocr lookup (handles dark Qt/GPU apps like VN, CapCut, DaVinci, Blender!)
+        var ocrShot = ScreenHelper.CaptureActiveScreen();
+        if (ocrShot is not null)
+        {
+            var ocrCapRect = new Rect(ocrShot.ScreenBounds.Left, ocrShot.ScreenBounds.Top, ocrShot.ScreenBounds.Width, ocrShot.ScreenBounds.Height);
+            var ocrHit = await ScreenHelper.FindTextBoundsWithWindowsOcrAsync(ocrShot.JpegBytes, targetDescription, ocrCapRect, ct);
+            if (ocrHit.Found && ocrHit.ScreenRect is not null)
+            {
+                var or = ocrHit.ScreenRect.Value;
+                int ox = (int)Math.Round(or.Left + or.Width / 2.0);
+                int oy = (int)Math.Round(or.Top + or.Height / 2.0);
+                await Win32Interop.MoveMouseSmoothAsync(ox, oy, ct, steps: mvSteps, stepDelayMs: mvDelay, onStep: (cx, cy) => _cue.FollowCursorAt(cx, cy));
+                _cue.ShowTeachingAnnotation(or, $"{ocrHit.MatchedText} — here", autoHideMs: 4200);
+                return new ActionResult(true, AssistantState.Done, $"Highlighted {ocrHit.MatchedText} on screen.");
+            }
+        }
+
+        // 3. Vision fallback
+        if (ocrShot is not null && HasAnyVisionAuth())
+        {
+            var vision = await FindTargetWithAuthAsync(ocrShot.JpegBytes, EnrichVisionTargetDescription(targetDescription), ct);
+            if (vision.Ok && vision.Found)
+            {
+                int px = ocrShot.ScreenBounds.Left + (int)Math.Round(vision.XNorm * ocrShot.ScreenBounds.Width);
+                int py = ocrShot.ScreenBounds.Top + (int)Math.Round(vision.YNorm * ocrShot.ScreenBounds.Height);
+                var label = string.IsNullOrWhiteSpace(vision.Label) ? targetDescription : vision.Label;
+                var rect = new Rect(px - 28, py - 20, 56, 40);
+                await Win32Interop.MoveMouseSmoothAsync(px, py, ct, steps: mvSteps, stepDelayMs: mvDelay, onStep: (cx, cy) => _cue.FollowCursorAt(cx, cy));
+                _cue.ShowTeachingAnnotation(rect, $"{label} — here", autoHideMs: 4200);
+                return new ActionResult(true, AssistantState.Done, $"Highlighted {label} on screen.");
+            }
+        }
+
+        return new ActionResult(false, AssistantState.Error, $"Could not locate '{targetDescription}' on screen to highlight.");
     }
 
     public async Task<ActionResult> ExecuteDragMouseBetweenTargetsAsync(string fromDescription, string toDescription, ExecutionContextSnapshot ctx, CancellationToken ct)
@@ -2219,7 +2294,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             var cb = caretBounds.Value;
             int tx = (int)Math.Round(cb.Left + Math.Min(cb.Width / 2.0, 120));
             int ty = (int)Math.Round(cb.Top + cb.Height / 2.0);
-            await Win32Interop.MoveMouseSmoothAsync(tx, ty, ct, steps: 6, stepDelayMs: 5, onStep: (cx, cy) => _cue.FollowCursorAt(cx, cy));
+            await Win32Interop.MoveMouseSmoothAsync(tx, ty, ct, steps: IsFastestSpeed ? 3 : 6, stepDelayMs: IsFastestSpeed ? 2 : 5, onStep: (cx, cy) => _cue.FollowCursorAt(cx, cy));
             _cue.ShowPointerAt(caretBounds);
         }
         try
@@ -2497,7 +2572,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
                         if (bodyField.Bounds is not null)
                         {
                             var br = bodyField.Bounds.Value;
-                            await Win32Interop.MoveMouseSmoothAsync((int)Math.Round(br.Left + Math.Min(br.Width / 2.0, 120)), (int)Math.Round(br.Top + br.Height / 2.0), ct, steps: 6, stepDelayMs: 5, onStep: (cx, cy) => _cue.FollowCursorAt(cx, cy));
+                            await Win32Interop.MoveMouseSmoothAsync((int)Math.Round(br.Left + Math.Min(br.Width / 2.0, 120)), (int)Math.Round(br.Top + br.Height / 2.0), ct, steps: IsFastestSpeed ? 3 : 6, stepDelayMs: IsFastestSpeed ? 2 : 5, onStep: (cx, cy) => _cue.FollowCursorAt(cx, cy));
                             _cue.ShowPointerAt(bodyField.Bounds);
                         }
                         await Task.Delay(20, ct);

@@ -39,6 +39,7 @@ public enum ActionType
     DoubleClickScreenTarget,
     RightClickScreenTarget,
     MoveMouseToTarget,
+    HighlightTarget,
     DragMouseBetweenTargets,
     SystemVolume,
     SystemBrightness,
@@ -154,6 +155,7 @@ public sealed class NexPilotSettings
     public bool ListenOnLaunch { get; set; }
     public bool AlwaysListening { get; set; } = true;
     public bool AlwaysShowVirtualCursor { get; set; } = true;
+    public string SpeedMode { get; set; } = "default"; // "default" | "fastest"
     public bool LocalOnly { get; set; } = OfflinePolicy.IsCompileTimeLocalOnly;
     public string? OfflineModelsDir { get; set; }
     public string OfflineLanguage { get; set; } = "auto"; // "auto" | "te" | "en" | "hi"

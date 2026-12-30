@@ -18,6 +18,7 @@ public sealed class AgentLoopService
     private readonly Action<AssistantState, string> _setState;
     private readonly ComputerUseControlState _control;
     private readonly int _maxSteps;
+    private readonly Func<bool> _isFastestMode;
     private byte[]? _lastLumaHash;
 
     public AgentLoopService(
@@ -25,13 +26,15 @@ public sealed class AgentLoopService
         Func<string, string, CancellationToken, Task<GeminiTextResult>> askPlannerAsync,
         Action<AssistantState, string> setState,
         int maxSteps = 12,
-        ComputerUseControlState? controlState = null)
+        ComputerUseControlState? controlState = null,
+        Func<bool>? isFastestMode = null)
     {
         _dispatcher = dispatcher;
         _askPlannerAsync = askPlannerAsync;
         _setState = setState;
         _maxSteps = Math.Clamp(maxSteps, 3, 25);
         _control = controlState ?? new ComputerUseControlState();
+        _isFastestMode = isFastestMode ?? (() => false);
     }
 
     public async Task<AgentRunResult> RunGoalAsync(string goal, long generation, CancellationToken ct)
@@ -93,7 +96,7 @@ public sealed class AgentLoopService
                   switch_tab (direction: next|prev|index|name, target, amount),
                   click_named_control (target — exact UI Automation control first), click_screen_target (target — OCR/vision fallback),
                   double_click_target (target), right_click_target (target),
-                  move_mouse (target), drag_mouse (target, targetTo),
+                  move_mouse (target), highlight_target (target — point & teach without clicking), drag_mouse (target, targetTo),
                   type_text (text, clearExisting, pressEnter), press_key (target),
                   scroll (direction: up|down|left|right, amount), system_volume (direction, amount),
                   system_brightness (direction, amount), battery_status, read_screen_text, verify_screen,
@@ -163,8 +166,8 @@ public sealed class AgentLoopService
                 lastCursorY = afterPos.Y;
             }
 
-            // Brief settle & verify screen change after meaningful desktop interactions
-            await Task.Delay(180, ct);
+            // Brief settle & verify screen change (40ms in Fastest mode, 180ms in Default mode)
+            await Task.Delay(_isFastestMode() ? 40 : 180, ct);
             var afterShot = ScreenHelper.CaptureActiveScreen(maxWidth: 640, jpegQuality: 60);
             bool changed = afterShot is not null && ScreenChangeDetector.DidScreenChangeMeaningfully(_lastLumaHash, afterShot.LumaHash);
             if (afterShot is not null) _lastLumaHash = afterShot.LumaHash;
@@ -208,10 +211,10 @@ public sealed class AgentLoopService
         bool changed = shot is not null && ScreenChangeDetector.DidScreenChangeMeaningfully(_lastLumaHash, shot.LumaHash);
         if (shot is not null) _lastLumaHash = shot.LumaHash;
 
-        // Run fast local Windows OCR only when the screen actually changed meaningfully (avoids wasted CPU!)
+        // Run fast local Windows OCR only when the screen actually changed meaningfully (skipped in Fastest mode to trim latency)
         string ocrText = "";
         long ocrMs = 0;
-        if (shot is not null && changed && !isHung)
+        if (shot is not null && changed && !isHung && !_isFastestMode())
         {
             var ocr = await ScreenHelper.ReadTextWithWindowsOcrAsync(shot.JpegBytes, ct);
             ocrText = ocr.Text;
@@ -321,6 +324,7 @@ public sealed class AgentLoopService
             "double_click_target" => new ActionProposal(cid, ActionType.DoubleClickScreenTarget, gen, Target: d.Target),
             "right_click_target" => new ActionProposal(cid, ActionType.RightClickScreenTarget, gen, Target: d.Target),
             "move_mouse" => new ActionProposal(cid, ActionType.MoveMouseToTarget, gen, Target: d.Target),
+            "highlight_target" => new ActionProposal(cid, ActionType.HighlightTarget, gen, Target: d.Target),
             "drag_mouse" => new ActionProposal(cid, ActionType.DragMouseBetweenTargets, gen, Target: d.Target, TargetTo: d.TargetTo),
             "type_text" => new ActionProposal(cid, ActionType.TypeText, gen, Text: d.Text, ClearExisting: d.ClearExisting, PressEnter: d.PressEnter),
             "press_key" => new ActionProposal(cid, ActionType.PressKey, gen, Target: d.Target),

@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
 
@@ -6,8 +7,8 @@ namespace NexPilot.App;
 
 /// <summary>
 /// Click-through, non-activating, Alt+Tab-hidden, capture-excluded cue window.
-/// Shows the blue angled pointer + glow, click ripple, and target outline ONLY when
-/// the actual caret/control location is known — never fakes a caret or doubles the user's cursor.
+/// Shows the calm #18 Neural Feather Cursor + subtle click ripples on actions,
+/// AND a click-through spotlight ring + pointer + label badge for visual teaching annotations (zero click!).
 /// </summary>
 public partial class CueWindow : Window
 {
@@ -46,10 +47,7 @@ public partial class CueWindow : Window
                 Height = 64;
                 Left = Math.Max(0, px - 10);
                 Top = Math.Max(0, py - 10);
-                TargetOutline.Visibility = Visibility.Collapsed;
-                Ripple.Visibility = Visibility.Collapsed;
-                RippleOuter.Visibility = Visibility.Collapsed;
-                GuideBadge.Visibility = Visibility.Collapsed;
+                HideFeedbackElements();
                 PointerCue.Margin = new Thickness(0, 0, 0, 0);
                 PointerCue.Visibility = Visibility.Visible;
                 Show();
@@ -66,13 +64,24 @@ public partial class CueWindow : Window
                 HideAll();
                 return;
             }
-            TargetOutline.Visibility = Visibility.Collapsed;
-            Ripple.Visibility = Visibility.Collapsed;
-            RippleOuter.Visibility = Visibility.Collapsed;
-            GuideBadge.Visibility = Visibility.Collapsed;
+            HideFeedbackElements();
             PointerCue.Visibility = Visibility.Visible;
             if (!IsVisible) Show();
         });
+    }
+
+    private void HideFeedbackElements()
+    {
+        TargetOutline.Visibility = Visibility.Collapsed;
+        AnnotationRingHalo.Visibility = Visibility.Collapsed;
+        AnnotationRing.Visibility = Visibility.Collapsed;
+        AnnotationArrowHalo.Visibility = Visibility.Collapsed;
+        AnnotationArrow.Visibility = Visibility.Collapsed;
+        Ripple.Visibility = Visibility.Collapsed;
+        RippleOuter.Visibility = Visibility.Collapsed;
+        GuideBadge.Visibility = Visibility.Collapsed;
+        GuideBadge.VerticalAlignment = System.Windows.VerticalAlignment.Top;
+        GuideBadge.HorizontalAlignment = System.Windows.HorizontalAlignment.Left;
     }
 
     private void Window_Loaded(object sender, RoutedEventArgs e)
@@ -113,10 +122,7 @@ public partial class CueWindow : Window
             Height = 64;
             Left = Math.Max(0, r.Left - 10);
             Top = Math.Max(0, r.Top - 10);
-            TargetOutline.Visibility = Visibility.Collapsed;
-            Ripple.Visibility = Visibility.Collapsed;
-            RippleOuter.Visibility = Visibility.Collapsed;
-            GuideBadge.Visibility = Visibility.Collapsed;
+            HideFeedbackElements();
             PointerCue.Margin = new Thickness(0, 0, 0, 0);
             PointerCue.Visibility = Visibility.Visible;
             if (!IsVisible) Show();
@@ -135,56 +141,137 @@ public partial class CueWindow : Window
             const double tipOffsetX = 30.0;
             const double tipOffsetY = 30.0;
 
-            Width = hasLabel ? 210 : 88;
+            Width = hasLabel ? 220 : 88;
             Height = hasLabel ? 112 : 88;
             Left = Math.Max(0, r.Left - tipOffsetX);
             Top = Math.Max(0, r.Top - tipOffsetY);
 
-            // NEVER draw a rectangle box on clicks — keep Aurora Halo cursor visible right on the target!
-            TargetOutline.Visibility = Visibility.Collapsed;
+            HideFeedbackElements();
             PointerCue.Margin = new Thickness(tipOffsetX - 10, tipOffsetY - 10, 0, 0);
             PointerCue.Visibility = Visibility.Visible;
 
-            // Concentric emerald-cyan dual ripples expand outward directly from the exact cursor tip hotspot (10,10)
-            Ripple.Margin = new Thickness(tipOffsetX - 17, tipOffsetY - 17, 0, 0);
+            // Quiet silver-white dual ripples expand outward directly from exact cursor tip hotspot (10,10)
+            Ripple.Margin = new Thickness(tipOffsetX - 16, tipOffsetY - 16, 0, 0);
             Ripple.Visibility = Visibility.Visible;
-            Ripple.Opacity = 0.95;
-            RippleOuter.Margin = new Thickness(tipOffsetX - 23, tipOffsetY - 23, 0, 0);
+            Ripple.Opacity = 0.85;
+            RippleOuter.Margin = new Thickness(tipOffsetX - 22, tipOffsetY - 22, 0, 0);
             RippleOuter.Visibility = Visibility.Visible;
-            RippleOuter.Opacity = 0.75;
+            RippleOuter.Opacity = 0.6;
 
             if (hasLabel)
             {
                 GuideText.Text = calloutLabel!.Trim();
                 GuideBadge.HorizontalAlignment = System.Windows.HorizontalAlignment.Left;
+                GuideBadge.VerticalAlignment = System.Windows.VerticalAlignment.Bottom;
                 GuideBadge.Margin = new Thickness(12, 0, 0, 4);
                 GuideBadge.Visibility = Visibility.Visible;
-            }
-            else
-            {
-                GuideBadge.Visibility = Visibility.Collapsed;
             }
 
             if (!IsVisible) Show();
 
-            // Subtle tactile press animation on the Neural Feather Cursor itself
-            double pressedScale = button == "double" ? 0.80 : 0.86;
-            var pressAnim = new DoubleAnimationUsingKeyFrames { Duration = TimeSpan.FromMilliseconds(220) };
+            double pressedScale = button == "double" ? 0.82 : 0.88;
+            var pressAnim = new DoubleAnimationUsingKeyFrames { Duration = TimeSpan.FromMilliseconds(200) };
             pressAnim.KeyFrames.Add(new LinearDoubleKeyFrame(1.0, KeyTime.FromPercent(0)));
             pressAnim.KeyFrames.Add(new LinearDoubleKeyFrame(pressedScale, KeyTime.FromPercent(0.45)));
             pressAnim.KeyFrames.Add(new LinearDoubleKeyFrame(1.0, KeyTime.FromPercent(1.0)));
-            PointerScale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleXProperty, pressAnim);
-            PointerScale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleYProperty, pressAnim);
+            PointerScale.BeginAnimation(ScaleTransform.ScaleXProperty, pressAnim);
+            PointerScale.BeginAnimation(ScaleTransform.ScaleYProperty, pressAnim);
 
-            var ripDur = TimeSpan.FromMilliseconds(540);
-            RippleScale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleXProperty, new DoubleAnimation(0.25, 1.50, ripDur));
-            RippleScale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleYProperty, new DoubleAnimation(0.25, 1.50, ripDur));
-            Ripple.BeginAnimation(OpacityProperty, new DoubleAnimation(0.95, 0, ripDur));
-            RippleOuterScale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleXProperty, new DoubleAnimation(0.22, 1.65, TimeSpan.FromMilliseconds(660)));
-            RippleOuterScale.BeginAnimation(System.Windows.Media.ScaleTransform.ScaleYProperty, new DoubleAnimation(0.22, 1.65, TimeSpan.FromMilliseconds(660)));
-            RippleOuter.BeginAnimation(OpacityProperty, new DoubleAnimation(0.75, 0, TimeSpan.FromMilliseconds(660)));
+            var ripDur = TimeSpan.FromMilliseconds(480);
+            RippleScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.25, 1.45, ripDur));
+            RippleScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.25, 1.45, ripDur));
+            Ripple.BeginAnimation(OpacityProperty, new DoubleAnimation(0.85, 0, ripDur));
+            RippleOuterScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.22, 1.55, TimeSpan.FromMilliseconds(580)));
+            RippleOuterScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.22, 1.55, TimeSpan.FromMilliseconds(580)));
+            RippleOuter.BeginAnimation(OpacityProperty, new DoubleAnimation(0.6, 0, TimeSpan.FromMilliseconds(580)));
 
-            _hideTimer.Interval = TimeSpan.FromMilliseconds(850);
+            _hideTimer.Interval = TimeSpan.FromMilliseconds(820);
+            _hideTimer.Stop();
+            _hideTimer.Start();
+        });
+    }
+
+    /// <summary>
+    /// On-screen visual teaching / annotation overlay: draws a calm click-through spotlight ring,
+    /// slender pointer arrow, and short frosted label next to a control WITHOUT clicking it.
+    /// Automatically fades after autoHideMs and clears immediately on Stop / Escape.
+    /// </summary>
+    public void ShowTeachingAnnotation(Rect targetPhysicalBounds, string label, int autoHideMs = 4200)
+    {
+        Dispatcher.Invoke(() =>
+        {
+            var r = ToDips(targetPhysicalBounds);
+            double ringSize = Math.Clamp(Math.Max(r.Width, r.Height) + 18, 48, 96);
+            double cx = r.Left + r.Width / 2.0;
+            double cy = r.Top + r.Height / 2.0;
+
+            const double winW = 280;
+            const double winH = 148;
+            var wa = SystemParameters.WorkArea;
+            double winLeft = Math.Clamp(cx - 56, wa.Left + 4, Math.Max(wa.Left + 4, wa.Right - winW - 4));
+            double winTop = Math.Clamp(cy - 54, wa.Top + 4, Math.Max(wa.Top + 4, wa.Bottom - winH - 4));
+
+            Width = winW;
+            Height = winH;
+            Left = winLeft;
+            Top = winTop;
+
+            double localCx = Math.Clamp(cx - winLeft, ringSize / 2.0 + 4, winW - ringSize / 2.0 - 4);
+            double localCy = Math.Clamp(cy - winTop, ringSize / 2.0 + 4, winH - ringSize / 2.0 - 4);
+
+            HideFeedbackElements();
+
+            // Soft spotlight ring centered on target (dual contrast halo visible on dark & light windows)
+            AnnotationRingHalo.Width = ringSize + 2;
+            AnnotationRingHalo.Height = ringSize + 2;
+            AnnotationRingHalo.Margin = new Thickness(localCx - (ringSize + 2) / 2.0, localCy - (ringSize + 2) / 2.0, 0, 0);
+            AnnotationRingHalo.Opacity = 0.85;
+            AnnotationRingHalo.Visibility = Visibility.Visible;
+            AnnotationRing.Width = ringSize;
+            AnnotationRing.Height = ringSize;
+            AnnotationRing.Margin = new Thickness(localCx - ringSize / 2.0, localCy - ringSize / 2.0, 0, 0);
+            AnnotationRing.Opacity = 0.96;
+            AnnotationRing.Visibility = Visibility.Visible;
+
+            // Calm cursor pointing directly at target edge
+            PointerCue.Margin = new Thickness(localCx - 10, localCy - 10, 0, 0);
+            PointerCue.Visibility = Visibility.Visible;
+
+            // Position badge beside ring (right if space permits, else left)
+            bool badgeOnRight = localCx + ringSize / 2.0 + 135 <= winW;
+            double badgeLeft = badgeOnRight ? localCx + ringSize / 2.0 + 18 : Math.Max(6, localCx - ringSize / 2.0 - 150);
+            double badgeTop = Math.Clamp(localCy - 14, 8, winH - 36);
+
+            GuideText.Text = string.IsNullOrWhiteSpace(label) ? "Here" : label.Trim();
+            GuideBadge.HorizontalAlignment = System.Windows.HorizontalAlignment.Left;
+            GuideBadge.VerticalAlignment = System.Windows.VerticalAlignment.Top;
+            GuideBadge.Margin = new Thickness(badgeLeft, badgeTop, 0, 0);
+            GuideBadge.Visibility = Visibility.Visible;
+
+            // Slender connecting pointer line between badge edge and spotlight ring
+            double ax1 = badgeOnRight ? badgeLeft - 2 : badgeLeft + 110;
+            double ay1 = badgeTop + 12;
+            double ax2 = badgeOnRight ? localCx + ringSize / 2.0 + 2 : localCx - ringSize / 2.0 - 2;
+            double ay2 = localCy;
+            var arrowGeo = Geometry.Parse($"M {ax1:F1},{ay1:F1} L {ax2:F1},{ay2:F1}");
+            AnnotationArrowHalo.Data = arrowGeo;
+            AnnotationArrowHalo.Visibility = Visibility.Visible;
+            AnnotationArrow.Data = arrowGeo;
+            AnnotationArrow.Visibility = Visibility.Visible;
+
+            if (!IsVisible) Show();
+
+            var pulse = new DoubleAnimation(0.92, 1.08, TimeSpan.FromMilliseconds(720))
+            {
+                AutoReverse = true,
+                RepeatBehavior = new RepeatBehavior(2)
+            };
+            AnnotationRingHaloScale.BeginAnimation(ScaleTransform.ScaleXProperty, pulse);
+            AnnotationRingHaloScale.BeginAnimation(ScaleTransform.ScaleYProperty, pulse);
+            AnnotationRingScale.BeginAnimation(ScaleTransform.ScaleXProperty, pulse);
+            AnnotationRingScale.BeginAnimation(ScaleTransform.ScaleYProperty, pulse);
+
+            _hideTimer.Interval = TimeSpan.FromMilliseconds(Math.Clamp(autoHideMs, 1000, 10000));
             _hideTimer.Stop();
             _hideTimer.Start();
         });
@@ -194,25 +281,69 @@ public partial class CueWindow : Window
     {
         Dispatcher.Invoke(() =>
         {
-            Width = 170;
+            Width = 176;
             Height = 104;
-            TargetOutline.Visibility = Visibility.Collapsed;
-            PointerCue.Margin = new Thickness(56, 16, 0, 0);
+            HideFeedbackElements();
+            PointerCue.Margin = new Thickness(58, 16, 0, 0);
             PointerCue.Visibility = Visibility.Visible;
-            Ripple.Margin = new Thickness(49, 9, 0, 0);
-            Ripple.Opacity = 0.85;
+            Ripple.Margin = new Thickness(52, 10, 0, 0);
+            Ripple.Opacity = 0.78;
             RippleScale.ScaleX = 1.05;
             RippleScale.ScaleY = 1.05;
             Ripple.Visibility = Visibility.Visible;
-            RippleOuter.Margin = new Thickness(43, 3, 0, 0);
-            RippleOuter.Opacity = 0.65;
+            RippleOuter.Margin = new Thickness(46, 4, 0, 0);
+            RippleOuter.Opacity = 0.5;
             RippleOuterScale.ScaleX = 1.15;
             RippleOuterScale.ScaleY = 1.15;
             RippleOuter.Visibility = Visibility.Visible;
             GuideText.Text = "Neural Feather Click";
             GuideBadge.HorizontalAlignment = System.Windows.HorizontalAlignment.Center;
+            GuideBadge.VerticalAlignment = System.Windows.VerticalAlignment.Bottom;
             GuideBadge.Margin = new Thickness(0, 0, 0, 4);
             GuideBadge.Visibility = Visibility.Visible;
+            Show();
+        });
+    }
+
+    public void ShowTeachingPreviewForTest(string label = "Export — click here")
+    {
+        Dispatcher.Invoke(() =>
+        {
+            Width = 280;
+            Height = 148;
+            HideFeedbackElements();
+
+            const double localCx = 56;
+            const double localCy = 64;
+            const double ringSize = 62;
+
+            AnnotationRingHalo.Width = ringSize + 2;
+            AnnotationRingHalo.Height = ringSize + 2;
+            AnnotationRingHalo.Margin = new Thickness(localCx - (ringSize + 2) / 2.0, localCy - (ringSize + 2) / 2.0, 0, 0);
+            AnnotationRingHalo.Opacity = 0.85;
+            AnnotationRingHalo.Visibility = Visibility.Visible;
+            AnnotationRing.Width = ringSize;
+            AnnotationRing.Height = ringSize;
+            AnnotationRing.Margin = new Thickness(localCx - ringSize / 2.0, localCy - ringSize / 2.0, 0, 0);
+            AnnotationRing.Opacity = 0.96;
+            AnnotationRing.Visibility = Visibility.Visible;
+
+            PointerCue.Margin = new Thickness(localCx - 10, localCy - 10, 0, 0);
+            PointerCue.Visibility = Visibility.Visible;
+
+            double badgeLeft = localCx + ringSize / 2.0 + 20;
+            double badgeTop = localCy - 13;
+            GuideText.Text = label;
+            GuideBadge.HorizontalAlignment = System.Windows.HorizontalAlignment.Left;
+            GuideBadge.VerticalAlignment = System.Windows.VerticalAlignment.Top;
+            GuideBadge.Margin = new Thickness(badgeLeft, badgeTop, 0, 0);
+            GuideBadge.Visibility = Visibility.Visible;
+
+            var arrowGeo = Geometry.Parse($"M {badgeLeft - 2:F1},{badgeTop + 12:F1} L {localCx + ringSize / 2.0 + 2:F1},{localCy:F1}");
+            AnnotationArrowHalo.Data = arrowGeo;
+            AnnotationArrowHalo.Visibility = Visibility.Visible;
+            AnnotationArrow.Data = arrowGeo;
+            AnnotationArrow.Visibility = Visibility.Visible;
             Show();
         });
     }
@@ -227,13 +358,12 @@ public partial class CueWindow : Window
                 return;
             }
             var r = ToDips(targetBounds.Value);
-            // Position near the target/caret bottom-right without covering text
             Width = 54;
             Height = 54;
             Left = Math.Max(0, r.Right + 2);
             Top = Math.Max(0, r.Bottom - 20);
-            TargetOutline.Visibility = Visibility.Collapsed;
-            Ripple.Visibility = Visibility.Collapsed;
+            HideFeedbackElements();
+            PointerCue.Margin = new Thickness(0, 0, 0, 0);
             PointerCue.Visibility = Visibility.Visible;
             Show();
             _hideTimer.Interval = TimeSpan.FromSeconds(1.8);
@@ -244,7 +374,6 @@ public partial class CueWindow : Window
 
     public void ShowHighlightAndRipple(Rect targetBounds, string? calloutLabel = null, bool showBox = false)
     {
-        // Always glide and click with our #18 Neural Feather Cursor directly at the target center (NEVER draw a rectangle box!)
         int cx = (int)Math.Round(targetBounds.Left + targetBounds.Width / 2.0);
         int cy = (int)Math.Round(targetBounds.Top + targetBounds.Height / 2.0);
         ShowCursorClickAt(cx, cy, calloutLabel);
@@ -254,11 +383,8 @@ public partial class CueWindow : Window
     {
         Dispatcher.Invoke(() =>
         {
-            TargetOutline.Visibility = Visibility.Collapsed;
-            Ripple.Visibility = Visibility.Collapsed;
-            RippleOuter.Visibility = Visibility.Collapsed;
+            HideFeedbackElements();
             PointerCue.Visibility = Visibility.Collapsed;
-            GuideBadge.Visibility = Visibility.Collapsed;
             Hide();
         });
     }

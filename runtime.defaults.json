@@ -1,6 +1,6 @@
 {
   "appName": "NexPilot",
-  "version": "18.5.0",
+  "version": "18.6.0",
   "liveModel": "gemini-live-1",
   "textModel": "gemini-helium",
   "proxyUrl": "https://nexpilot-proxy.vercel.app",
@@ -20,6 +20,7 @@
   "listenOnLaunch": false,
   "alwaysListening": true,
   "alwaysShowVirtualCursor": true,
+  "speedMode": "default",
   "localOnly": false,
   "offlineLanguage": "auto",
   "offlineWakeWordEnabled": false,

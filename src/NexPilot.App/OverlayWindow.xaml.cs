@@ -34,6 +34,7 @@ public partial class OverlayWindow : Window
     public event Action? QuitRequested;
     public event Action<string>? ConfirmSendClicked;
     public event Action? CancelDraftClicked;
+    public event Action<string>? SpeedModeChanged;
 
     public OverlayWindow()
     {
@@ -66,6 +67,14 @@ public partial class OverlayWindow : Window
     }
 
     public void SetReducedMotion(bool reduced) => _reducedMotion = reduced;
+
+    public void SetSpeedMode(string? mode)
+    {
+        Dispatcher.Invoke(() =>
+        {
+            CtxFastestMode.IsChecked = string.Equals(mode, "fastest", StringComparison.OrdinalIgnoreCase);
+        });
+    }
 
     public void SetAlwaysListening(bool active)
     {
@@ -147,7 +156,7 @@ public partial class OverlayWindow : Window
             _lastStatusDetail = string.IsNullOrWhiteSpace(errorDetail)
                 ? "Voice control unavailable — type below or click mic to retry."
                 : errorDetail;
-            StatusDotBtn.Foreground = new SolidColorBrush(Color.FromRgb(239, 68, 68));
+            StatusDotBtn.Foreground = new SolidColorBrush(Color.FromRgb(217, 112, 112));
             StatusDotBtn.ToolTip = _lastStatusDetail;
             ReadyBar.BeginAnimation(OpacityProperty, null);
             ReadyBar.Opacity = 1;
@@ -257,7 +266,7 @@ public partial class OverlayWindow : Window
                 PauseResumeButton.Content = phase == ComputerUsePhase.Paused ? "Resume" : "Pause";
                 ActiveControlDot.Fill = new SolidColorBrush(phase == ComputerUsePhase.Paused
                     ? Color.FromRgb(148, 163, 184)
-                    : Color.FromRgb(245, 158, 11));
+                    : Color.FromRgb(212, 165, 90));
                 StatusPill.Visibility = Visibility.Visible;
             }
             else
@@ -297,14 +306,14 @@ public partial class OverlayWindow : Window
                 NotePill.Visibility = Visibility.Collapsed;
             }
 
-            // Update tiny Live Status Dot so user ALWAYS sees Ready / Listening / Working / Error cause!
+            // Update calm Live Status Dot so user always sees Ready / Listening / Working / Error cause!
             var dotColor = state switch
             {
-                AssistantState.Listening or AssistantState.Speaking => Color.FromRgb(56, 189, 248), // Cyan: active voice
-                AssistantState.Thinking or AssistantState.Opening or AssistantState.Typing or AssistantState.Scrolling or AssistantState.WaitingConfirmation => Color.FromRgb(245, 158, 11), // Amber: working/waiting
-                AssistantState.Error => Color.FromRgb(239, 68, 68), // Red: error (click dot for cause!)
+                AssistantState.Listening or AssistantState.Speaking => Color.FromRgb(147, 197, 253), // Soft sky-slate: active voice
+                AssistantState.Thinking or AssistantState.Opening or AssistantState.Typing or AssistantState.Scrolling or AssistantState.WaitingConfirmation => Color.FromRgb(212, 165, 90), // Soft warm amber: working/waiting
+                AssistantState.Error => Color.FromRgb(217, 112, 112), // Muted coral: error (click dot for cause!)
                 AssistantState.Interrupted => Color.FromRgb(148, 163, 184), // Muted slate: stopped/paused
-                _ => Color.FromRgb(34, 197, 94) // Green: ready/done
+                _ => Color.FromRgb(109, 187, 139) // Calm sage green: ready/done
             };
             StatusDotBtn.Foreground = new SolidColorBrush(dotColor);
             _lastStatusDetail = !string.IsNullOrWhiteSpace(message)
@@ -523,6 +532,12 @@ public partial class OverlayWindow : Window
     }
 
     private void CtxShowTyping_Click(object sender, RoutedEventArgs e) => ShowAndFocusInput();
+    private void CtxToggleSpeedMode_Click(object sender, RoutedEventArgs e)
+    {
+        var next = CtxFastestMode.IsChecked ? "fastest" : "default";
+        SpeedModeChanged?.Invoke(next);
+        ShowTransientNote(next == "fastest" ? "Speed: Fastest" : "Speed: Default", 1800);
+    }
     private void CtxSettings_Click(object sender, RoutedEventArgs e) => SettingsRequested?.Invoke();
     private void CtxQuit_Click(object sender, RoutedEventArgs e) => QuitRequested?.Invoke();
 

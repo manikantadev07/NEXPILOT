@@ -13,6 +13,8 @@ public interface IActionExecutor
     Task<ActionResult> ExecuteClickScreenTargetInAppAsync(string targetDescription, string? appHint, ExecutionContextSnapshot ctx, CancellationToken ct, string button = "left") =>
         ExecuteClickScreenTargetAsync(targetDescription, ctx, ct, button);
     Task<ActionResult> ExecuteMoveMouseToTargetAsync(string targetDescription, ExecutionContextSnapshot ctx, CancellationToken ct);
+    Task<ActionResult> ExecuteHighlightTargetAsync(string targetDescription, string? appHint, ExecutionContextSnapshot ctx, CancellationToken ct) =>
+        ExecuteMoveMouseToTargetAsync(targetDescription, ctx, ct);
     Task<ActionResult> ExecuteDragMouseBetweenTargetsAsync(string fromDescription, string toDescription, ExecutionContextSnapshot ctx, CancellationToken ct);
     Task<ActionResult> ExecuteSystemVolumeAsync(string action, int amount, CancellationToken ct);
     Task<ActionResult> ExecuteSystemBrightnessAsync(string action, int amount, CancellationToken ct);
@@ -96,6 +98,7 @@ public sealed class ActionDispatcher
         ActionType.DoubleClickScreenTarget => "double_click_target",
         ActionType.RightClickScreenTarget => "right_click_target",
         ActionType.MoveMouseToTarget => "move_mouse",
+        ActionType.HighlightTarget => "highlight_target",
         ActionType.DragMouseBetweenTargets => "drag_mouse",
         ActionType.SystemVolume => "system_volume",
         ActionType.SystemBrightness => "system_brightness",
@@ -265,6 +268,7 @@ public sealed class ActionDispatcher
                 return null;
 
             case ActionType.MoveMouseToTarget:
+            case ActionType.HighlightTarget:
                 if (string.IsNullOrWhiteSpace(p.Target) || p.Target.Length > 160)
                     return "Invalid mouse target.";
                 return null;
@@ -445,7 +449,7 @@ public sealed class ActionDispatcher
             return new ActionResult(true, AssistantState.Ready, msg);
         }
 
-        bool needsContext = proposal.Type is ActionType.TypeText or ActionType.SwitchTab or ActionType.ClickNamedControl or ActionType.ClickScreenTarget or ActionType.DoubleClickScreenTarget or ActionType.RightClickScreenTarget or ActionType.MoveMouseToTarget or ActionType.DragMouseBetweenTargets or ActionType.Scroll or ActionType.PressKey or ActionType.SearchYouTube or ActionType.PlayYouTubeVideo or ActionType.ReadScreenText or ActionType.RequestSendReview;
+        bool needsContext = proposal.Type is ActionType.TypeText or ActionType.SwitchTab or ActionType.ClickNamedControl or ActionType.ClickScreenTarget or ActionType.DoubleClickScreenTarget or ActionType.RightClickScreenTarget or ActionType.MoveMouseToTarget or ActionType.HighlightTarget or ActionType.DragMouseBetweenTargets or ActionType.Scroll or ActionType.PressKey or ActionType.SearchYouTube or ActionType.PlayYouTubeVideo or ActionType.ReadScreenText or ActionType.RequestSendReview;
         var ctx = needsContext
             ? _executor.GetContextSnapshot(proposal.Generation)
             : new ExecutionContextSnapshot { Generation = proposal.Generation };
@@ -534,6 +538,12 @@ public sealed class ActionDispatcher
                     var mvRes = await _executor.ExecuteMoveMouseToTargetAsync(proposal.Target!, ctx, ct);
                     StateChanged?.Invoke(mvRes.State, mvRes.Message);
                     return mvRes;
+
+                case ActionType.HighlightTarget:
+                    StateChanged?.Invoke(AssistantState.Opening, $"Showing {proposal.Target}");
+                    var hlRes = await _executor.ExecuteHighlightTargetAsync(proposal.Target!, proposal.Reason, ctx, ct);
+                    StateChanged?.Invoke(hlRes.State, hlRes.Message);
+                    return hlRes;
 
                 case ActionType.DragMouseBetweenTargets:
                     StateChanged?.Invoke(AssistantState.Opening, $"Dragging {proposal.Target} to {proposal.TargetTo}");

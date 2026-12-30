@@ -257,11 +257,30 @@ public static partial class CommandParser
         var ytBtn = TryParseYouTubeButton(id, lower, generation);
         if (ytBtn is not null) return ytBtn;
 
-        // Key presses / safe shortcuts
+        // Key presses / safe navigation shortcuts (including voice "back" / "వెనక్కి వెళ్ళు"!)
         if (Regex.IsMatch(lower, @"^(?:press\s+)?enter$", RegexOptions.IgnoreCase) ||
             lower.Equals("ఎంటర్", StringComparison.OrdinalIgnoreCase) ||
             lower.Equals("ఎంటర్ నొక్కు", StringComparison.OrdinalIgnoreCase))
             return new ActionProposal(id, ActionType.PressKey, generation, Target: "enter");
+
+        if (Regex.IsMatch(lower, @"^(?:go\s+back|navigate\s+back|back)$", RegexOptions.IgnoreCase) ||
+            lower.Equals("వెనక్కి", StringComparison.OrdinalIgnoreCase) ||
+            lower.Equals("వెనక్కి వెళ్ళు", StringComparison.OrdinalIgnoreCase) ||
+            lower.Equals("వెనుకకు", StringComparison.OrdinalIgnoreCase) ||
+            lower.Equals("వెనుకకు వెళ్ళు", StringComparison.OrdinalIgnoreCase) ||
+            lower.Equals("వెనక్కు", StringComparison.OrdinalIgnoreCase) ||
+            lower.Equals("బ్యాక్", StringComparison.OrdinalIgnoreCase) ||
+            lower.Equals("బ్యాక్ కి వెళ్ళు", StringComparison.OrdinalIgnoreCase))
+            return new ActionProposal(id, ActionType.PressKey, generation, Target: "alt+left", Reason: "navigate back");
+
+        if (Regex.IsMatch(lower, @"^(?:go\s+forward|navigate\s+forward|forward)$", RegexOptions.IgnoreCase) ||
+            lower.Equals("ముందుకు వెళ్ళు", StringComparison.OrdinalIgnoreCase) ||
+            lower.Equals("ఫార్వర్డ్", StringComparison.OrdinalIgnoreCase))
+            return new ActionProposal(id, ActionType.PressKey, generation, Target: "alt+right", Reason: "navigate forward");
+
+        if (Regex.IsMatch(lower, @"^(?:press\s+)?escape$", RegexOptions.IgnoreCase) ||
+            lower.Equals("ఎస్కేప్", StringComparison.OrdinalIgnoreCase))
+            return new ActionProposal(id, ActionType.PressKey, generation, Target: "escape");
 
         // Real Windows system volume control (English & Telugu)
         var vol = TryParseSystemVolume(id, lower, generation);
@@ -295,6 +314,11 @@ public static partial class CommandParser
             var text = Unquote(typeMatch.Groups[1].Value.Trim());
             return new ActionProposal(id, ActionType.TypeText, generation, Text: text);
         }
+
+        // On-screen visual teaching / annotation ("where is Export?", "show me New Project in VN", "ఎక్స్‌పోర్ట్ ఎక్కడ ఉంది")
+        // Runs BEFORE TryParseClickCommand so teaching requests point WITHOUT clicking!
+        var teachAction = TryParseTeachingAnnotationCommand(id, raw, lower, generation);
+        if (teachAction is not null) return teachAction;
 
         // Click / double-click / right-click / tap / move mouse (English, Telugu, Romanized Telugu — prefix & suffix!)
         // Runs BEFORE VideoIntentParser so "VN లో New Project క్లిక్ చెయ్" clicks the button instead of routing to EditVideo!
@@ -374,6 +398,52 @@ public static partial class CommandParser
             "సెలెక్ట్" or "select" => "Select",
             _ => s
         };
+    }
+
+    private static ActionProposal? TryParseTeachingAnnotationCommand(string id, string raw, string lower, long generation)
+    {
+        // Exclude system listing / battery / generic prose questions
+        if (lower.Contains("open apps") || lower.Contains("running apps") || lower.Contains("running windows") ||
+            lower.Contains("taskbar") || lower.Contains("battery") || lower.Contains("charge") ||
+            lower.Contains("how to ") || lower.Contains("how do i "))
+            return null;
+
+        string? appHint = null;
+        string body = lower;
+
+        var leadApp = Regex.Match(raw, @"^(?<app>vn(?:\s+editor)?|capcut|premiere(?:\s+pro)?|davinci(?:\s+resolve)?|resolve|blender|unity|photoshop|chrome|edge|notepad|settings|explorer)\s*(?:లో|లొ|lo|inside|in)\s+(?<rest>.+)$", RegexOptions.IgnoreCase);
+        if (leadApp.Success)
+        {
+            appHint = NormalizeAppAlias(leadApp.Groups["app"].Value.Trim());
+            body = leadApp.Groups["rest"].Value.TrimEnd('.', '!', '?').Trim();
+        }
+        else
+        {
+            var trailApp = Regex.Match(raw, @"^(?<rest>.+?)\s+(?:in|inside|on)\s+(?<app>vn(?:\s+editor)?|capcut|premiere(?:\s+pro)?|davinci(?:\s+resolve)?|resolve|blender|unity|photoshop|chrome|edge|notepad|settings)$", RegexOptions.IgnoreCase);
+            if (trailApp.Success && (lower.Contains("where is") || lower.Contains("show me") || lower.Contains("point to") || lower.Contains("highlight") || lower.Contains("annotate") || lower.Contains("ఎక్కడ")))
+            {
+                appHint = NormalizeAppAlias(trailApp.Groups["app"].Value.Trim());
+                body = trailApp.Groups["rest"].Value.TrimEnd('.', '!', '?').Trim();
+            }
+        }
+
+        var enTeach = Regex.Match(body, @"^(?:please\s+)?(?:where\s+is|show\s+me(?:\s+where)?|point\s+(?:to|at)|highlight|annotate|circle|locate)\s+(?:the\s+)?(.+?)(?:\s+(?:button|option|icon|tab|is))?$", RegexOptions.IgnoreCase);
+        if (enTeach.Success)
+        {
+            var target = NormalizeClickTargetLabel(enTeach.Groups[1].Value);
+            if (!string.IsNullOrWhiteSpace(target) && target.Length <= 120)
+                return new ActionProposal(id, ActionType.HighlightTarget, generation, Target: target, Reason: appHint);
+        }
+
+        var teTeach = Regex.Match(body, @"^(.+?)\s*(?:బటన్|ఆప్షన్|ఐకాన్|ట్యాబ్)?\s*(?:ఎక్కడ\s*ఉంది|ఎక్కడుంది|ఎక్కడ|చూపించు|చూపించండి|హైలైట్\s*చేయి|హైలైట్\s*చెయ్|ఎక్కడో\s*చూపించు)$", RegexOptions.IgnoreCase);
+        if (teTeach.Success)
+        {
+            var target = NormalizeClickTargetLabel(teTeach.Groups[1].Value);
+            if (!string.IsNullOrWhiteSpace(target) && target.Length <= 120)
+                return new ActionProposal(id, ActionType.HighlightTarget, generation, Target: target, Reason: appHint);
+        }
+
+        return null;
     }
 
     private static ActionProposal? TryParseClickCommand(string id, string raw, string lower, long generation)

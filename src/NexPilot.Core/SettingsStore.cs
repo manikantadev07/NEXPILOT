@@ -69,6 +69,7 @@ public sealed class SettingsStore
             target.ListenOnLaunch = loaded.ListenOnLaunch;
             target.AlwaysListening = loaded.AlwaysListening;
             target.AlwaysShowVirtualCursor = loaded.AlwaysShowVirtualCursor;
+            if (!string.IsNullOrWhiteSpace(loaded.SpeedMode)) target.SpeedMode = loaded.SpeedMode.Trim().ToLowerInvariant();
             target.LocalOnly = OfflinePolicy.IsCompileTimeLocalOnly || loaded.LocalOnly;
             if (!string.IsNullOrWhiteSpace(loaded.OfflineModelsDir)) target.OfflineModelsDir = loaded.OfflineModelsDir.Trim();
             if (loaded.OfflineLanguage is "auto" or "te" or "en" or "hi") target.OfflineLanguage = loaded.OfflineLanguage;
@@ -135,6 +136,8 @@ public sealed class SettingsStore
         s.AppName = "NexPilot";
         if (s.GmailMode is not ("visible" or "api")) s.GmailMode = "visible";
         if (s.PreferredBrowser is not ("chrome" or "edge")) s.PreferredBrowser = "chrome";
+        s.SpeedMode = (s.SpeedMode ?? "default").Trim().ToLowerInvariant();
+        if (s.SpeedMode is not ("default" or "fastest")) s.SpeedMode = "default";
         s.IdleMicTimeoutSeconds = Math.Clamp(s.IdleMicTimeoutSeconds, 10, 300);
         s.ConfirmationTimeoutSeconds = Math.Clamp(s.ConfirmationTimeoutSeconds, 15, 180);
         s.MaxAgentSteps = Math.Clamp(s.MaxAgentSteps, 3, 25);

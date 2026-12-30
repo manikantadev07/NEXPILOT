@@ -85,6 +85,7 @@ public partial class App : System.Windows.Application
         _speech = new OfflineSpeechService();
         _overlay = new OverlayWindow();
         _overlay.SetReducedMotion(_settings.ReducedMotion);
+        _overlay.SetSpeedMode(_settings.SpeedMode);
         _cue = new CueWindow();
         _controller = new AssistantController(_settings, _creds, _audio, _speech, _overlay, _cue);
         _controller.SettingsChanged += updated =>
@@ -101,6 +102,11 @@ public partial class App : System.Windows.Application
         _overlay.QuitRequested += Shutdown;
         _overlay.ConfirmSendClicked += async id => await _controller.Dispatcher.ConfirmSendAsync(id, isFreshUserConsent: true);
         _overlay.CancelDraftClicked += () => _controller.Dispatcher.InvalidatePendingDraft("Email draft cancelled");
+        _overlay.SpeedModeChanged += mode =>
+        {
+            _settings.SpeedMode = string.Equals(mode, "fastest", StringComparison.OrdinalIgnoreCase) ? "fastest" : "default";
+            _settingsStore.Save(_settings);
+        };
 
         SetupTrayIcon();
         RegisterHotkeys();
@@ -127,6 +133,7 @@ public partial class App : System.Windows.Application
             _speech.AllowOnlineTtsFallback = !OfflinePolicy.IsLocalOnly(_settings);
             _settingsStore.Save(_settings);
             _overlay.SetReducedMotion(_settings.ReducedMotion);
+            _overlay.SetSpeedMode(_settings.SpeedMode);
             if (_overlay.IsVisible)
                 _cue.SetPersistentMode(_settings.AlwaysShowVirtualCursor);
             var exe = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "NexPilot.exe");
@@ -202,6 +209,7 @@ public partial class App : System.Windows.Application
             _settings = updated;
             _settingsStore.Save(_settings);
             _overlay.SetReducedMotion(_settings.ReducedMotion);
+            _overlay.SetSpeedMode(_settings.SpeedMode);
             if (_overlay.IsVisible)
                 _cue.SetPersistentMode(_settings.AlwaysShowVirtualCursor);
             var exe = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "NexPilot.exe");
