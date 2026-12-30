@@ -20,29 +20,26 @@
 
     <Grid x:Name="RootGrid" Width="760" HorizontalAlignment="Center" Background="Transparent" ClipToBounds="False">
         <Grid.RowDefinitions>
-            <RowDefinition Height="14"/>
-            <RowDefinition Height="78"/>
-            <RowDefinition Height="8"/>
+            <RowDefinition Height="10"/>
+            <RowDefinition Height="58"/>
+            <RowDefinition Height="6"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <!-- ── Crystal Liquid-Glass Orb + Delicate Concentric Cyan Arcs (compact Skydive proportions) ── -->
-        <Grid Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" Width="88" Height="88">
-            <Ellipse x:Name="OuterRing" Width="86" Height="86" Stroke="#2860C8FF" StrokeThickness="1" IsHitTestVisible="False">
+        <!-- ── Compact Crystal Liquid-Glass Orb (no side blue arcs; breathing animation preserved) ── -->
+        <Grid Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" Width="64" Height="64">
+            <Ellipse x:Name="OuterRing" Width="62" Height="62" Stroke="#2860C8FF" StrokeThickness="1" IsHitTestVisible="False" Visibility="Collapsed">
                 <Ellipse.RenderTransform><ScaleTransform x:Name="OuterRingScale" ScaleX="1" ScaleY="1"/></Ellipse.RenderTransform>
             </Ellipse>
-            <Ellipse x:Name="InnerRing" Width="72" Height="72" Stroke="#4538BDF8" StrokeThickness="1" IsHitTestVisible="False">
+            <Ellipse x:Name="InnerRing" Width="52" Height="52" Stroke="#4538BDF8" StrokeThickness="1" IsHitTestVisible="False" Visibility="Collapsed">
                 <Ellipse.RenderTransform><ScaleTransform x:Name="InnerRingScale" ScaleX="1" ScaleY="1"/></Ellipse.RenderTransform>
             </Ellipse>
-            <!-- Symmetric delicate cyan orbital arcs -->
-            <Path Data="M 8,36 A 38,38 0 0 0 9,52" Stroke="#CC38BDF8" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" IsHitTestVisible="False"/>
-            <Path Data="M 80,36 A 38,38 0 0 1 79,52" Stroke="#CC38BDF8" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" IsHitTestVisible="False"/>
 
-            <!-- Actual Orb Button (left-click: toggle listening, right-click: menu) -->
-            <Button x:Name="OrbButton" Width="56" Height="56" Cursor="Hand" Click="OrbButton_Click"
+            <!-- Actual Orb Button (left-click: voice mode / hide chat bar, right-click: menu) -->
+            <Button x:Name="OrbButton" Width="44" Height="44" Cursor="Hand" Click="OrbButton_Click"
                     RenderTransformOrigin="0.5,0.5"
-                    Background="Transparent" BorderThickness="0" ToolTip="NexPilot (Click to listen, Right-click for menu)">
+                    Background="Transparent" BorderThickness="0" ToolTip="NexPilot (Click to listen, Right-click to type or Settings)">
                 <Button.RenderTransform>
                     <ScaleTransform x:Name="OrbScale" ScaleX="1.0" ScaleY="1.0"/>
                 </Button.RenderTransform>
@@ -57,12 +54,12 @@
                 </Button.ContextMenu>
                 <Button.Template>
                     <ControlTemplate TargetType="Button">
-                        <Grid Width="56" Height="56" Effect="{StaticResource OrbShadow}">
+                        <Grid Width="44" Height="44" Effect="{StaticResource OrbShadow}">
                             <Image Source="pack://application:,,,/NexPilot;component/Assets/nexpilot-orb.png"
                                    RenderOptions.BitmapScalingMode="HighQuality"
                                    Stretch="Uniform"/>
-                            <!-- Crisp crystal glass sphere rim hugging orb edge (ratio 0.90) -->
-                            <Ellipse x:Name="OrbAccentRing" Width="50.5" Height="50.5" StrokeThickness="1.5" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <!-- Crisp crystal glass sphere rim hugging orb edge -->
+                            <Ellipse x:Name="OrbAccentRing" Width="40" Height="40" StrokeThickness="1.35" HorizontalAlignment="Center" VerticalAlignment="Center">
                                 <Ellipse.Stroke>
                                     <LinearGradientBrush StartPoint="0.1,0.05" EndPoint="0.9,0.95">
                                         <GradientStop Color="#EEFFFFFF" Offset="0.0"/>
@@ -77,15 +74,15 @@
             </Button>
         </Grid>
 
-        <!-- ── Compact Glowing Frosted Liquid-Glass Capsule (Skydive-sized, instant click-to-type) ── -->
+        <!-- ── Mini Frosted Liquid-Glass Fallback Capsule (hidden during voice; shown only on voice failure or explicit type) ── -->
         <StackPanel Grid.Row="3" HorizontalAlignment="Center">
 
-            <Border x:Name="ReadyBar" Width="220" Height="38" Margin="0,1,0,0"
-                    CornerRadius="19"
-                    BorderThickness="1.15"
+            <Border x:Name="ReadyBar" Width="196" Height="34" Margin="0,1,0,0"
+                    CornerRadius="17"
+                    BorderThickness="1.1"
                     Effect="{StaticResource CapsuleShadow}"
                     PreviewMouseLeftButtonDown="ReadyBar_PreviewMouseLeftButtonDown"
-                    Visibility="Visible">
+                    Visibility="Collapsed">
                 <Border.Background>
                     <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
                         <GradientStop Color="#C80D2B63" Offset="0.0"/>
@@ -101,23 +98,23 @@
                         <GradientStop Color="#DDD8F2FF" Offset="1.0"/>
                     </LinearGradientBrush>
                 </Border.BorderBrush>
-                <Grid Margin="11,0,5,0">
+                <Grid Margin="9,0,4,0">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
 
-                    <!-- Live status dot aligned neatly beside compact input & mic controls (Click for details) -->
-                    <Button x:Name="StatusDotBtn" Grid.Column="0" Width="12" Height="12" Margin="0,0,6,0"
+                    <!-- Live status dot aligned neatly beside compact input & mic controls -->
+                    <Button x:Name="StatusDotBtn" Grid.Column="0" Width="11" Height="11" Margin="0,0,5,0"
                             VerticalAlignment="Center" HorizontalAlignment="Center"
                             Background="Transparent" BorderThickness="0" Cursor="Hand"
                             Click="StatusDotBtn_Click" ToolTip="Ready (click for status details)">
                         <Button.Template>
                             <ControlTemplate TargetType="Button">
                                 <Grid Background="Transparent" VerticalAlignment="Center" HorizontalAlignment="Center">
-                                    <Ellipse Width="11" Height="11" Fill="{TemplateBinding Foreground}" Opacity="0.28" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                    <Ellipse x:Name="Dot" Width="7" Height="7" Fill="{TemplateBinding Foreground}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    <Ellipse Width="10" Height="10" Fill="{TemplateBinding Foreground}" Opacity="0.28" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    <Ellipse x:Name="Dot" Width="6" Height="6" Fill="{TemplateBinding Foreground}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                 </Grid>
                             </ControlTemplate>
                         </Button.Template>
@@ -126,20 +123,20 @@
                         </Button.Foreground>
                     </Button>
 
-                    <!-- Ask NexPilot... compact editable input (activates window automatically on click!) -->
+                    <!-- Ask NexPilot... mini editable input (activates window automatically on click!) -->
                     <Grid Grid.Column="1" VerticalAlignment="Center">
                         <TextBlock x:Name="PlaceholderText" Text="Ask NexPilot..."
-                                   FontSize="12.2" FontWeight="Medium" Foreground="#DCEBFF"
+                                   FontSize="11.6" FontWeight="Medium" Foreground="#DCEBFF"
                                    IsHitTestVisible="False" VerticalAlignment="Center"/>
                         <TextBox x:Name="CommandBox"
                                  Background="Transparent" BorderThickness="0"
-                                 FontSize="12.2" Foreground="#FFFFFF"
+                                 FontSize="11.6" Foreground="#FFFFFF"
                                  CaretBrush="#7DD3FC"
                                  Cursor="IBeam"
                                  Focusable="True"
                                  IsReadOnly="False"
                                  IsHitTestVisible="True"
-                                 Padding="0,0,4,0"
+                                 Padding="0,0,3,0"
                                  VerticalContentAlignment="Center"
                                  PreviewMouseLeftButtonDown="CommandBox_PreviewMouseLeftButtonDown"
                                  GotFocus="CommandBox_GotFocus"
@@ -148,12 +145,12 @@
                                  KeyDown="CommandBox_KeyDown"/>
                     </Grid>
 
-                    <!-- Glowing blue liquid-glass circular Mic button -->
-                    <Button x:Name="MicButton" Grid.Column="2" Width="28" Height="28"
-                            Cursor="Hand" Click="MicButton_Click" ToolTip="Speak (Ctrl+Alt+Space)">
+                    <!-- Glowing blue liquid-glass circular Mic button (restores Orb voice mode!) -->
+                    <Button x:Name="MicButton" Grid.Column="2" Width="24" Height="24"
+                            Cursor="Hand" Click="MicButton_Click" ToolTip="Switch to voice Orb (Ctrl+Alt+Space)">
                         <Button.Template>
                             <ControlTemplate TargetType="Button">
-                                <Border x:Name="Bg" CornerRadius="14" BorderThickness="1.1">
+                                <Border x:Name="Bg" CornerRadius="12" BorderThickness="1.0">
                                     <Border.Background>
                                         <RadialGradientBrush GradientOrigin="0.35,0.25" Center="0.5,0.5" RadiusX="0.72" RadiusY="0.72">
                                             <GradientStop Color="#FF38BDF8" Offset="0.0"/>
@@ -167,12 +164,12 @@
                                             <GradientStop Color="#AA66CCFF" Offset="1.0"/>
                                         </LinearGradientBrush>
                                     </Border.BorderBrush>
-                                    <Canvas Width="14" Height="16" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                        <Rectangle Canvas.Left="4.3" Canvas.Top="1" Width="5.4" Height="7.8" RadiusX="2.7" RadiusY="2.7"
-                                                   Stroke="#FFFFFF" StrokeThickness="1.45" Fill="Transparent"/>
-                                        <Path Data="M2.5,7.2 A4.5,4.5 0 0 0 11.5,7.2" Stroke="#FFFFFF" StrokeThickness="1.45" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
-                                        <Line X1="7" Y1="11.7" X2="7" Y2="14.3" Stroke="#FFFFFF" StrokeThickness="1.45" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
-                                        <Line X1="4.7" Y1="14.3" X2="9.3" Y2="14.3" Stroke="#FFFFFF" StrokeThickness="1.45" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                    <Canvas Width="12" Height="14" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                        <Rectangle Canvas.Left="3.7" Canvas.Top="1" Width="4.6" Height="6.6" RadiusX="2.3" RadiusY="2.3"
+                                                   Stroke="#FFFFFF" StrokeThickness="1.35" Fill="Transparent"/>
+                                        <Path Data="M2.2,6.2 A3.8,3.8 0 0 0 9.8,6.2" Stroke="#FFFFFF" StrokeThickness="1.35" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                        <Line X1="6" Y1="10" X2="6" Y2="12.2" Stroke="#FFFFFF" StrokeThickness="1.35" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                        <Line X1="4.0" Y1="12.2" X2="8.0" Y2="12.2" Stroke="#FFFFFF" StrokeThickness="1.35" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
                                     </Canvas>
                                 </Border>
                                 <ControlTemplate.Triggers>

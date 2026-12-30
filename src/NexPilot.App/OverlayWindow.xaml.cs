@@ -18,6 +18,8 @@ public partial class OverlayWindow : Window
     private double _wavePhase;
     private bool _reducedMotion;
     private bool _alwaysListening;
+    private bool _voiceFailed;
+    private bool _manualTypingOpen;
     private IntPtr _previousForegroundWindow;
     private EmailReviewDraft? _currentDraft;
     private AssistantState _state = AssistantState.Ready;
@@ -97,9 +99,9 @@ public partial class OverlayWindow : Window
             wa = new Rect(screen.WorkingArea.Left * sx, screen.WorkingArea.Top * sy, screen.WorkingArea.Width * sx, screen.WorkingArea.Height * sy);
         }
 
-        double maxW = Math.Max(260, wa.Width - 24);
+        double maxW = Math.Max(240, wa.Width - 24);
         Width = Math.Min(520, maxW);
-        ReadyBar.Width = Math.Min(220, maxW - 32);
+        ReadyBar.Width = Math.Min(196, maxW - 32);
         StatusPill.Width = Math.Min(448, maxW - 32);
         ReviewCard.Width = Math.Min(480, maxW - 32);
 
@@ -114,6 +116,7 @@ public partial class OverlayWindow : Window
         if (fg != IntPtr.Zero && fg != myHwnd)
             _previousForegroundWindow = fg;
 
+        _manualTypingOpen = true;
         PositionOnCurrentMonitor();
         Win32Interop.SetNonActivating(this, false);
         Show();
@@ -128,6 +131,44 @@ public partial class OverlayWindow : Window
         {
             CommandBox.Focus();
             Keyboard.Focus(CommandBox);
+        });
+    }
+
+    /// <summary>
+    /// Shows the compact typing bar automatically ONLY when voice control fails so the user can type instead.
+    /// Clicking voice (MicButton or OrbButton) hides the bar and restores the animated Orb.
+    /// </summary>
+    public void ShowVoiceFallbackBar(string errorDetail)
+    {
+        Dispatcher.Invoke(() =>
+        {
+            _voiceFailed = true;
+            _manualTypingOpen = false;
+            _lastStatusDetail = string.IsNullOrWhiteSpace(errorDetail)
+                ? "Voice control unavailable — type below or click mic to retry."
+                : errorDetail;
+            StatusDotBtn.Foreground = new SolidColorBrush(Color.FromRgb(239, 68, 68));
+            StatusDotBtn.ToolTip = _lastStatusDetail;
+            ReadyBar.BeginAnimation(OpacityProperty, null);
+            ReadyBar.Opacity = 1;
+            ReadyBar.Visibility = Visibility.Visible;
+            ListeningPill.Visibility = Visibility.Collapsed;
+        });
+    }
+
+    /// <summary>
+    /// Hides the fallback typing bar and restores the compact voice-first animated Orb.
+    /// </summary>
+    public void RestoreOrbOnlyMode()
+    {
+        Dispatcher.Invoke(() =>
+        {
+            _voiceFailed = false;
+            _manualTypingOpen = false;
+            ReadyBar.BeginAnimation(OpacityProperty, null);
+            ReadyBar.Visibility = Visibility.Collapsed;
+            ListeningPill.Visibility = Visibility.Collapsed;
+            Win32Interop.SetNonActivating(this, true);
         });
     }
 
@@ -233,10 +274,18 @@ public partial class OverlayWindow : Window
             _state = state;
             _autoResetTimer.Stop();
 
-            // Compact Orb + mini input + mic bar (StatusPill appears only during active computer-use control!)
+            // Voice-first Orb behavior: chat bar stays HIDDEN during voice interactions & normal Orb mode,
+            // and appears ONLY when voice control fails (ShowVoiceFallbackBar) or user explicitly opens typing!
+            if (state is AssistantState.Listening or AssistantState.Speaking)
+            {
+                _voiceFailed = false;
+                _manualTypingOpen = false;
+            }
+            bool showChatBar = (_voiceFailed || _manualTypingOpen) &&
+                               state is not (AssistantState.Listening or AssistantState.Speaking);
             ReadyBar.BeginAnimation(OpacityProperty, null);
             ReadyBar.Opacity = 1;
-            ReadyBar.Visibility = Visibility.Visible;
+            ReadyBar.Visibility = showChatBar ? Visibility.Visible : Visibility.Collapsed;
             ListeningPill.Visibility = Visibility.Collapsed;
             if (_controlPhase is not (ComputerUsePhase.Running or ComputerUsePhase.Paused))
                 StatusPill.Visibility = Visibility.Collapsed;
@@ -422,6 +471,7 @@ public partial class OverlayWindow : Window
             if (!string.IsNullOrEmpty(text))
             {
                 CommandBox.Clear();
+                Win32Interop.SetNonActivating(this, true);
                 // Restore focus to previous window before executing typed actions
                 if (_previousForegroundWindow != IntPtr.Zero)
                     Win32Interop.SetForegroundWindow(_previousForegroundWindow);
@@ -442,11 +492,14 @@ public partial class OverlayWindow : Window
 
     private void OrbButton_Click(object sender, RoutedEventArgs e)
     {
+        RestoreOrbOnlyMode();
         MicClicked?.Invoke();
     }
 
     private void MicButton_Click(object sender, RoutedEventArgs e)
     {
+        // Clicking voice on the fallback bar hides the chat bar and restores the animated Orb!
+        RestoreOrbOnlyMode();
         MicClicked?.Invoke();
     }
 
@@ -465,6 +518,7 @@ public partial class OverlayWindow : Window
 
     private void CtxToggleVoice_Click(object sender, RoutedEventArgs e)
     {
+        RestoreOrbOnlyMode();
         MicClicked?.Invoke();
     }
 

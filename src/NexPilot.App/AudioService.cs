@@ -400,7 +400,7 @@ public sealed class OfflineSpeechService : IDisposable
                 ct.ThrowIfCancellationRequested();
                 var url = $"https://translate.googleapis.com/translate_tts?ie=UTF-8&tl=te&client=tw-ob&q={Uri.EscapeDataString(chunk)}";
                 using var req = new HttpRequestMessage(HttpMethod.Get, url);
-                req.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) NexPilot/18.4");
+                req.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) NexPilot/18.5");
                 using var resp = await TtsHttp.SendAsync(req, ct);
                 if (!resp.IsSuccessStatusCode)
                 {

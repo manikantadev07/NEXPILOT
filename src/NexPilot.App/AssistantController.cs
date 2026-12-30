@@ -80,6 +80,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             _alwaysListening = false;
             _overlay.SetAlwaysListening(false);
             StopAll(err);
+            _overlay.ShowVoiceFallbackBar(err);
             _overlay.SetState(AssistantState.Error, err);
             _speech.Speak(err);
         };
@@ -414,6 +415,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
                 _overlay.SetAlwaysListening(false);
                 var msg = "ఆఫ్‌లైన్ వాయిస్ కోసం whisper-cli.exe మరియు ggml-small.bin ఇంకా లేవు. Settings > Offline Setup లో మోడల్ ఫోల్డర్ ఎంచుకోండి.";
                 AppLogger.Warn("OfflineVoice", msg);
+                _overlay.ShowVoiceFallbackBar(msg);
                 _overlay.SetState(AssistantState.Error, msg);
                 _speech.Speak(msg);
                 return;
@@ -423,6 +425,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             {
                 _overlay.SetAlwaysListening(false);
                 var msg = oMicErr ?? "Microphone unavailable.";
+                _overlay.ShowVoiceFallbackBar(msg);
                 _overlay.SetState(AssistantState.Error, msg);
                 _speech.Speak(msg);
                 return;
@@ -447,6 +450,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
                 ? "Groq works for fast typed answers. For live voice, add a Gemini key or Proxy token in Settings."
                 : "Please add a Gemini key or Proxy token in Settings for live voice.";
             AppLogger.Warn("Voice", msg);
+            _overlay.ShowVoiceFallbackBar(msg);
             _overlay.SetState(AssistantState.Error, msg);
             _speech.Speak(msg);
             return;
@@ -458,6 +462,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             _overlay.SetAlwaysListening(false);
             var msg = micErr ?? "Microphone unavailable.";
             AppLogger.Error("Mic", msg);
+            _overlay.ShowVoiceFallbackBar(msg);
             _overlay.SetState(AssistantState.Error, msg);
             _speech.Speak(msg);
             return;
@@ -467,6 +472,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         _reconnectAttempts = 0;
         _alwaysListening = _settings.AlwaysListening;
         _overlay.SetAlwaysListening(_alwaysListening);
+        _overlay.RestoreOrbOnlyMode();
 
         Dispatcher.BeginNewRequest();
         _overlay.SetState(AssistantState.Thinking, "Connecting voice...");
@@ -480,6 +486,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             _audio.StopCapture();
             var msg = liveErr ?? "Gemini Live unavailable.";
             AppLogger.Error("Voice", msg);
+            _overlay.ShowVoiceFallbackBar(msg);
             _overlay.SetState(AssistantState.Error, msg);
             _speech.Speak(msg);
             return;
@@ -520,6 +527,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
                         _alwaysListening = false;
                         _overlay.SetAlwaysListening(false);
                         _audio.StopCapture();
+                        _overlay.ShowVoiceFallbackBar("Gemini API key or Proxy token missing.");
                         _overlay.SetState(AssistantState.Error, "Gemini API key or Proxy token missing.");
                         return;
                     }
@@ -1818,6 +1826,8 @@ public sealed class AssistantController : IActionExecutor, IDisposable
     {
         if (continuous)
         {
+            if (Win32Interop.GetCursorPos(out var sp))
+                _cue.FollowCursorAt(sp.X, sp.Y);
             while (!ct.IsCancellationRequested)
             {
                 Win32Interop.SendScroll(direction, 2);
@@ -1825,6 +1835,8 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             }
             return new ActionResult(true, AssistantState.Interrupted, "Scrolling stopped.");
         }
+        if (Win32Interop.GetCursorPos(out var p))
+            _cue.FollowCursorAt(p.X, p.Y);
         Win32Interop.SendScroll(direction, amount);
         return new ActionResult(true, AssistantState.Done, $"Scrolled {direction}.");
     }
@@ -2202,7 +2214,14 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             return new ActionResult(false, AssistantState.Error, $"No editable text box is focused in '{title}'. Click the input box first so I can type visibly.", "no_editable_focus");
 
         var caretBounds = UiAutomationHelper.GetFocusedCaretOrElementBounds();
-        if (caretBounds is not null) _cue.ShowPointerAt(caretBounds);
+        if (caretBounds is not null)
+        {
+            var cb = caretBounds.Value;
+            int tx = (int)Math.Round(cb.Left + Math.Min(cb.Width / 2.0, 120));
+            int ty = (int)Math.Round(cb.Top + cb.Height / 2.0);
+            await Win32Interop.MoveMouseSmoothAsync(tx, ty, ct, steps: 6, stepDelayMs: 5, onStep: (cx, cy) => _cue.FollowCursorAt(cx, cy));
+            _cue.ShowPointerAt(caretBounds);
+        }
         try
         {
             var shortTitle = title.Length > 36 ? title[..36] + "..." : title;
@@ -2475,7 +2494,12 @@ public sealed class AssistantController : IActionExecutor, IDisposable
                     var bodyField = UiAutomationHelper.FindAndFocusEditByName(gmailHwnd, "Message Body", "Body");
                     if (bodyField.Ok)
                     {
-                        if (bodyField.Bounds is not null) _cue.ShowPointerAt(bodyField.Bounds);
+                        if (bodyField.Bounds is not null)
+                        {
+                            var br = bodyField.Bounds.Value;
+                            await Win32Interop.MoveMouseSmoothAsync((int)Math.Round(br.Left + Math.Min(br.Width / 2.0, 120)), (int)Math.Round(br.Top + br.Height / 2.0), ct, steps: 6, stepDelayMs: 5, onStep: (cx, cy) => _cue.FollowCursorAt(cx, cy));
+                            _cue.ShowPointerAt(bodyField.Bounds);
+                        }
                         await Task.Delay(20, ct);
                         await Win32Interop.TypeUnicodeByGraphemeAsync(body, _ => { }, ct);
                         _cue.HideActionFeedbackKeepCursor();
@@ -2511,8 +2535,18 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             return new ActionResult(ok, ok ? AssistantState.Done : AssistantState.Error, msg);
         }
 
-        // Visible Gmail mode: verify active window and click Gmail Send button via UI Automation
+        // Visible Gmail mode: verify active window and click Gmail Send button via visible virtual mouse!
         var ctx = GetContextSnapshot(Dispatcher.CurrentGeneration);
+        var sendBounds = UiAutomationHelper.FindNamedControlBounds(ctx.ActiveWindowHandle, "Send");
+        if (sendBounds.Ok && sendBounds.Bounds is not null)
+        {
+            var sr = sendBounds.Bounds.Value;
+            int sx = (int)Math.Round(sr.Left + sr.Width / 2.0);
+            int sy = (int)Math.Round(sr.Top + sr.Height / 2.0);
+            if (!await MoveHoverAndClickAsync(sx, sy, sr, "left", ct, label: "Send"))
+                return new ActionResult(false, AssistantState.Interrupted, "Send cancelled because you moved the mouse.");
+            return new ActionResult(true, AssistantState.Done, "Clicked Send in Gmail.");
+        }
         var click = UiAutomationHelper.ClickNamedControl(ctx.ActiveWindowHandle, "Send");
         if (click.Bounds is not null) _cue.ShowHighlightAndRipple(click.Bounds.Value);
         return new ActionResult(click.Ok, click.Ok ? AssistantState.Done : AssistantState.Error,

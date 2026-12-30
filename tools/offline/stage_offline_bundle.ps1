@@ -76,7 +76,7 @@ foreach ($m in $models) {
 }
 
 $manifest = @{
-    appVersion = "18.4.0"
+    appVersion = "18.5.0"
     mode       = "LocalOnly"
     stagedUtc  = (Get-Date).ToUniversalTime().ToString("o")
     notes      = "Contains ZERO API keys, tokens, or cloud credentials. Place whisper-cli.exe in runtime_whisper\ and llama-cli.exe in runtime_llama\."
