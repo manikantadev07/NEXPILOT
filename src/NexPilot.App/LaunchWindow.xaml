@@ -813,7 +813,7 @@
                                 <Image Source="pack://application:,,,/NexPilot;component/Assets/nexpilot-orb.png" Width="36" Height="36" Margin="0,0,10,0" RenderOptions.BitmapScalingMode="HighQuality"/>
                                 <StackPanel>
                                     <TextBlock x:Name="DocsTitleText" Text="NexPilot Docs &amp; Policies" FontSize="19" FontWeight="Bold" Foreground="#FFFFFF"/>
-                                    <TextBlock Text="Version 18.8.0 — Guide, Privacy, Terms of Use &amp; Local Storage" FontSize="11" Foreground="#B4CCF5"/>
+                                    <TextBlock Text="Version 18.9.0 — Guide, Privacy, Terms of Use &amp; Local Storage" FontSize="11" Foreground="#B4CCF5"/>
                                 </StackPanel>
                             </StackPanel>
                             <Button HorizontalAlignment="Right" VerticalAlignment="Top" Width="34" Height="34"

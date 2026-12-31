@@ -9,7 +9,7 @@ namespace NexPilot.Installer;
 internal static class Program
 {
     private const string AppName = "NexPilot";
-    private const string Version = "18.8.0";
+    private const string Version = "18.9.0";
     private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\NexPilot";
 
     [STAThread]
@@ -45,35 +45,41 @@ internal static class Program
 
         try
         {
-            foreach (var p in Process.GetProcessesByName("NexPilot"))
-            {
-                try { p.Kill(); p.WaitForExit(3000); } catch { }
-            }
-
-            Directory.CreateDirectory(installDir);
-            Directory.CreateDirectory(Path.Combine(installDir, "Assets"));
-
-            ExtractResource("NexPilot.exe", exePath);
-            ExtractResource("nexpilot.ico", iconPath);
-            ExtractResource("runtime.defaults.json", Path.Combine(installDir, "runtime.defaults.json"));
-
-            // Extract bundled FFmpeg & Blender offline directly into installDir\tools\ (zero extra downloads!)
+            bool bundledFfmpegOk = false;
+            bool bundledBlenderOk = false;
             var toolsDir = Path.Combine(installDir, "tools");
-            Directory.CreateDirectory(toolsDir);
-            bool bundledFfmpegOk = TryExtractBundledZip("ffmpeg.zip", toolsDir);
-            bool bundledBlenderOk = TryExtractBundledZip("blender.zip", Path.Combine(toolsDir, "Blender 5.3"));
-
-            // Copy installer itself as uninstaller helper
             var selfSrc = Environment.ProcessPath;
             var uninstPath = Path.Combine(installDir, "Uninstall-NexPilot.exe");
-            if (!string.IsNullOrEmpty(selfSrc) && File.Exists(selfSrc) && !selfSrc.Equals(uninstPath, StringComparison.OrdinalIgnoreCase))
-                File.Copy(selfSrc, uninstPath, overwrite: true);
 
-            CreateShortcut(startLnk, exePath, iconPath);
-            CreateShortcut(desktopLnk, exePath, iconPath);
-
-            using (var key = Registry.CurrentUser.CreateSubKey(UninstallKey))
+            void RunInstallCore(Action<string>? report)
             {
+                foreach (var p in Process.GetProcessesByName("NexPilot"))
+                {
+                    try { p.Kill(); p.WaitForExit(3000); } catch { }
+                }
+
+                Directory.CreateDirectory(installDir);
+                Directory.CreateDirectory(Path.Combine(installDir, "Assets"));
+
+                report?.Invoke("Extracting NexPilot v" + Version + "...");
+                ExtractResource("NexPilot.exe", exePath);
+                ExtractResource("nexpilot.ico", iconPath);
+                ExtractResource("runtime.defaults.json", Path.Combine(installDir, "runtime.defaults.json"));
+
+                Directory.CreateDirectory(toolsDir);
+                report?.Invoke("Extracting FFmpeg & ffprobe...");
+                bundledFfmpegOk = TryExtractBundledZip("ffmpeg.zip", toolsDir);
+                report?.Invoke("Extracting Blender 5.3 (please wait)...");
+                bundledBlenderOk = TryExtractBundledZip("blender.zip", Path.Combine(toolsDir, "Blender 5.3"));
+
+                report?.Invoke("Finishing setup & creating shortcuts...");
+                if (!string.IsNullOrEmpty(selfSrc) && File.Exists(selfSrc) && !selfSrc.Equals(uninstPath, StringComparison.OrdinalIgnoreCase))
+                    File.Copy(selfSrc, uninstPath, overwrite: true);
+
+                CreateShortcut(startLnk, exePath, iconPath);
+                CreateShortcut(desktopLnk, exePath, iconPath);
+
+                using var key = Registry.CurrentUser.CreateSubKey(UninstallKey);
                 key.SetValue("DisplayName", AppName);
                 key.SetValue("DisplayVersion", Version);
                 key.SetValue("Publisher", AppName);
@@ -82,6 +88,68 @@ internal static class Program
                 key.SetValue("UninstallString", $"\"{uninstPath}\" --uninstall");
                 key.SetValue("NoModify", 1, RegistryValueKind.DWord);
                 key.SetValue("NoRepair", 1, RegistryValueKind.DWord);
+            }
+
+            if (silent)
+            {
+                RunInstallCore(null);
+            }
+            else
+            {
+                Exception? installErr = null;
+                using var progressForm = new Form
+                {
+                    Text = "NexPilot v" + Version + " Setup",
+                    Width = 440,
+                    Height = 148,
+                    FormBorderStyle = FormBorderStyle.FixedDialog,
+                    MaximizeBox = false,
+                    MinimizeBox = false,
+                    ControlBox = false,
+                    StartPosition = FormStartPosition.CenterScreen,
+                    BackColor = System.Drawing.Color.FromArgb(245, 248, 252)
+                };
+                var statusLabel = new Label
+                {
+                    Text = "Preparing installation...",
+                    Left = 20,
+                    Top = 22,
+                    Width = 385,
+                    Height = 26,
+                    Font = new System.Drawing.Font("Segoe UI", 9.5f),
+                    ForeColor = System.Drawing.Color.FromArgb(20, 32, 54)
+                };
+                var bar = new ProgressBar
+                {
+                    Left = 20,
+                    Top = 58,
+                    Width = 385,
+                    Height = 20,
+                    Style = ProgressBarStyle.Marquee,
+                    MarqueeAnimationSpeed = 24
+                };
+                progressForm.Controls.Add(statusLabel);
+                progressForm.Controls.Add(bar);
+                progressForm.Shown += async (_, _) =>
+                {
+                    try
+                    {
+                        await Task.Run(() => RunInstallCore(msg =>
+                        {
+                            try { progressForm.BeginInvoke(() => statusLabel.Text = msg); } catch { }
+                        }));
+                    }
+                    catch (Exception ex)
+                    {
+                        installErr = ex;
+                    }
+                    finally
+                    {
+                        progressForm.Close();
+                    }
+                };
+                Application.Run(progressForm);
+                if (installErr is not null) throw installErr;
             }
 
             if (!silent)

@@ -654,7 +654,10 @@ public static partial class CommandParser
             lower.Equals("న్యూ ట్యాబ్", StringComparison.OrdinalIgnoreCase) ||
             lower.Equals("కొత్త ట్యాబ్", StringComparison.OrdinalIgnoreCase) ||
             lower.Contains("న్యూ ట్యాబ్ ఓపెన్", StringComparison.OrdinalIgnoreCase) ||
-            lower.Contains("కొత్త ట్యాబ్ ఓపెన్", StringComparison.OrdinalIgnoreCase))
+            lower.Contains("కొత్త ట్యాబ్ ఓపెన్", StringComparison.OrdinalIgnoreCase) ||
+            lower.Contains("న్యూ ట్యాబ్ తెరువు", StringComparison.OrdinalIgnoreCase) ||
+            lower.Contains("కొత్త ట్యాబ్ తెరువు", StringComparison.OrdinalIgnoreCase) ||
+            lower.Equals("ట్యాబ్ ఓపెన్ చేయి", StringComparison.OrdinalIgnoreCase))
             return new ActionProposal(id, ActionType.PressKey, generation, Target: "ctrl+t");
 
         if (Regex.IsMatch(lower, @"^reopen\s+(?:the\s+)?(?:last\s+|closed\s+)?tab$", RegexOptions.IgnoreCase) ||
@@ -669,7 +672,9 @@ public static partial class CommandParser
             return new ActionProposal(id, ActionType.PressKey, generation, Target: "ctrl+shift+w");
 
         if (lower.Contains("ట్యాబ్ క్లోజ్", StringComparison.OrdinalIgnoreCase) ||
-            lower.Contains("ఈ ట్యాబ్ మూసివేయి", StringComparison.OrdinalIgnoreCase))
+            lower.Contains("ఈ ట్యాబ్ మూసివేయి", StringComparison.OrdinalIgnoreCase) ||
+            lower.Contains("ట్యాబ్ మూసివేయి", StringComparison.OrdinalIgnoreCase) ||
+            lower.Contains("ట్యాబ్ మూసేయ్", StringComparison.OrdinalIgnoreCase))
             return new ActionProposal(id, ActionType.PressKey, generation, Target: "ctrl+w");
 
         // Safe software install / download search (Microsoft Store + official web download + winget hint — NEVER silent install!)

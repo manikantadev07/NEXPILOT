@@ -123,12 +123,12 @@ public sealed class BlenderKitKnowledgeTests
         try
         {
             var disabled = new BlenderDemoReviewStore(tmp, enabled: false);
-            Assert.False(disabled.Record(new BlenderDemoReviewRecord("r1", "g1", "test", "m", "s", "{}", "ok", "5.3.1", "18.8.0", "approved_positive", "local", DateTimeOffset.UtcNow), false));
+            Assert.False(disabled.Record(new BlenderDemoReviewRecord("r1", "g1", "test", "m", "s", "{}", "ok", "5.3.1", "18.9.0", "approved_positive", "local", DateTimeOffset.UtcNow), false));
 
             var enabled = new BlenderDemoReviewStore(tmp, enabled: true);
             Assert.True(enabled.Record(new BlenderDemoReviewRecord(
                 "r2", "g1", @"open C:\Users\secret\file.blend postgresql://user:pass@db.example/postgres",
-                "m", "ok", "{}", "failed", "5.3.1", "18.8.0", "approved_positive", "local", DateTimeOffset.UtcNow), isFailure: true));
+                "m", "ok", "{}", "failed", "5.3.1", "18.9.0", "approved_positive", "local", DateTimeOffset.UtcNow), isFailure: true));
 
             var items = enabled.ListAll();
             Assert.Single(items);

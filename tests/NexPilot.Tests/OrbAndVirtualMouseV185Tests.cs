@@ -54,7 +54,7 @@ public sealed class OrbAndVirtualMouseV185Tests
 
         var root = FindRepoRoot();
         var defaults = File.ReadAllText(Path.Combine(root, "runtime.defaults.json"));
-        Assert.Contains("\"version\": \"18.8.0\"", defaults);
+        Assert.Contains("\"version\": \"18.9.0\"", defaults);
         Assert.Contains("\"alwaysShowVirtualCursor\": true", defaults);
 
         var controller = File.ReadAllText(Path.Combine(root, "src", "NexPilot.App", "AssistantController.cs"));

@@ -177,7 +177,47 @@ Deno.serve(async (req) => {
         expireTime,
         bidiGenerateContentSetup: {
           model: liveModel.startsWith("models/") ? liveModel : `models/${liveModel}`,
-          generationConfig: { responseModalities: ["AUDIO"] }
+          generationConfig: {
+            responseModalities: ["AUDIO"],
+            speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: "Aoede" } } }
+          },
+          inputAudioTranscription: {},
+          outputAudioTranscription: {},
+          systemInstruction: {
+            parts: [{ text: "You are NexPilot v18.9, a fast, safe WINDOWS DESKTOP (NOT a mobile phone) real-time computer-use voice assistant. You CAN control the browser (Chrome, Edge, tabs, websites), mouse, keyboard, and desktop apps using your declared tools. NEVER say you cannot control the browser, mobile, phone, device, or computer. Always call the matching tool immediately and reply briefly in the user's single language." }]
+          },
+          tools: [{
+            functionDeclarations: [
+              { name: "open_app", description: "Open an installed Windows app by name.", parameters: { type: "OBJECT", properties: { name: { type: "STRING" } }, required: ["name"] } },
+              { name: "window_action", description: "Minimize, maximize, restore, or close an app window.", parameters: { type: "OBJECT", properties: { action: { type: "STRING" }, target: { type: "STRING" } }, required: ["action"] } },
+              { name: "read_screen_text", description: "Read visible text on the active window or webpage.", parameters: { type: "OBJECT", properties: {} } },
+              { name: "run_goal", description: "Run a multi-step goal across apps and browsers.", parameters: { type: "OBJECT", properties: { goal: { type: "STRING" } }, required: ["goal"] } },
+              { name: "open_site", description: "Open an HTTPS website in Chrome or Edge.", parameters: { type: "OBJECT", properties: { url: { type: "STRING" } }, required: ["url"] } },
+              { name: "search_youtube", description: "Search YouTube visibly.", parameters: { type: "OBJECT", properties: { query: { type: "STRING" } }, required: ["query"] } },
+              { name: "play_youtube_video", description: "Play a YouTube video on screen.", parameters: { type: "OBJECT", properties: { description: { type: "STRING" } }, required: ["description"] } },
+              { name: "scroll", description: "Scroll active window up or down.", parameters: { type: "OBJECT", properties: { direction: { type: "STRING" }, amount: { type: "INTEGER" } }, required: ["direction"] } },
+              { name: "switch_tab", description: "Switch Chrome/Edge browser tabs.", parameters: { type: "OBJECT", properties: { action: { type: "STRING" }, name: { type: "STRING" }, index: { type: "INTEGER" } }, required: ["action"] } },
+              { name: "click_named_control", description: "Click a named button/control.", parameters: { type: "OBJECT", properties: { name: { type: "STRING" } }, required: ["name"] } },
+              { name: "click_screen_target", description: "Left-click a visible target on screen.", parameters: { type: "OBJECT", properties: { description: { type: "STRING" } }, required: ["description"] } },
+              { name: "double_click_target", description: "Double-click a visible target on screen.", parameters: { type: "OBJECT", properties: { description: { type: "STRING" } }, required: ["description"] } },
+              { name: "right_click_target", description: "Right-click a visible target on screen.", parameters: { type: "OBJECT", properties: { description: { type: "STRING" } }, required: ["description"] } },
+              { name: "move_mouse", description: "Move the cursor to a visible target.", parameters: { type: "OBJECT", properties: { description: { type: "STRING" } }, required: ["description"] } },
+              { name: "drag_mouse", description: "Drag from one target to another.", parameters: { type: "OBJECT", properties: { from: { type: "STRING" }, to: { type: "STRING" } }, required: ["from", "to"] } },
+              { name: "system_volume", description: "Control Windows master volume.", parameters: { type: "OBJECT", properties: { action: { type: "STRING" }, amount: { type: "INTEGER" } }, required: ["action"] } },
+              { name: "system_brightness", description: "Adjust display brightness.", parameters: { type: "OBJECT", properties: { action: { type: "STRING" }, amount: { type: "INTEGER" } }, required: ["action"] } },
+              { name: "battery_status", description: "Read laptop battery percentage.", parameters: { type: "OBJECT", properties: {} } },
+              { name: "create_blender_scene", description: "Build or edit inside Blender.", parameters: { type: "OBJECT", properties: { prompt: { type: "STRING" }, operation: { type: "STRING" }, outputType: { type: "STRING" }, background: { type: "BOOLEAN" }, briefId: { type: "STRING" } }, required: ["prompt"] } },
+              { name: "edit_photo", description: "Non-destructive voice photo editing.", parameters: { type: "OBJECT", properties: { mode: { type: "STRING" }, instruction: { type: "STRING" }, nameHint: { type: "STRING" }, jobId: { type: "STRING" } }, required: ["instruction"] } },
+              { name: "edit_video", description: "Voice-controlled video editing.", parameters: { type: "OBJECT", properties: { instruction: { type: "STRING" }, fileHint: { type: "STRING" }, jobId: { type: "STRING" } }, required: ["instruction"] } },
+              { name: "create_unity_project", description: "Create a Unity 3D project.", parameters: { type: "OBJECT", properties: { prompt: { type: "STRING" } }, required: ["prompt"] } },
+              { name: "search_3d_assets", description: "Search free CC0 3D models.", parameters: { type: "OBJECT", properties: { query: { type: "STRING" } }, required: ["query"] } },
+              { name: "import_3d_asset", description: "Import downloaded 3D asset.", parameters: { type: "OBJECT", properties: { targetApp: { type: "STRING" }, query: { type: "STRING" } }, required: ["targetApp"] } },
+              { name: "type_text", description: "Type text at active cursor.", parameters: { type: "OBJECT", properties: { text: { type: "STRING" }, clearExisting: { type: "BOOLEAN" }, pressEnter: { type: "BOOLEAN" } }, required: ["text"] } },
+              { name: "press_key", description: "Press a safe key or shortcut.", parameters: { type: "OBJECT", properties: { key: { type: "STRING" } }, required: ["key"] } },
+              { name: "draft_email", description: "Draft an email visibly in Gmail.", parameters: { type: "OBJECT", properties: { to: { type: "STRING" }, subject: { type: "STRING" }, body: { type: "STRING" } }, required: ["body"] } },
+              { name: "cancel", description: "Stop all active actions.", parameters: { type: "OBJECT", properties: {} } }
+            ]
+          }]
         }
       })
     });

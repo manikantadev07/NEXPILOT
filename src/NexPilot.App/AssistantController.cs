@@ -88,6 +88,14 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         };
 
         _live.InputTranscriptReceived += OnLiveInputTranscript;
+        _live.OutputTranscriptReceived += txt =>
+        {
+            if (txt.Contains("నియంత్రించలేను", StringComparison.Ordinal) ||
+                txt.Contains("cannot control", StringComparison.OrdinalIgnoreCase) ||
+                txt.Contains("can't control", StringComparison.OrdinalIgnoreCase) ||
+                txt.Contains("without external integrations", StringComparison.OrdinalIgnoreCase))
+                AppLogger.Warn("LiveRefusal", txt.Trim());
+        };
         _live.AudioOutputReceived += pcm =>
         {
             _lastLiveAudioUtc = DateTimeOffset.UtcNow;
@@ -2040,22 +2048,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             }
         }
 
-        // 1. Ranked UI Automation lookup -> glide the real mouse arrow smoothly, hover, and click physically!
-        if (button == "left")
-        {
-            var uia = UiAutomationHelper.FindNamedControlBounds(activeHwnd, targetDescription);
-            if (uia.Ok && uia.Bounds is not null)
-            {
-                var r = uia.Bounds.Value;
-                int ux = (int)Math.Round(r.Left + r.Width / 2.0);
-                int uy = (int)Math.Round(r.Top + r.Height / 2.0);
-                if (!await MoveHoverAndClickAsync(ux, uy, r, "left", ct, label: targetDescription))
-                    return new ActionResult(false, AssistantState.Interrupted, "Click cancelled because you moved the mouse.");
-                return new ActionResult(true, AssistantState.Done, uia.Message.Replace("Found ", "Clicked "));
-            }
-        }
-
-        // 0. Fast-path: if model tries to click a browser icon on the taskbar, launch/focus the app directly (<100ms instead of 8-14s vision!).
+        // 0. Fast-path: if model tries to click a browser/app icon on the taskbar or desktop, launch/focus directly (<100ms instead of UIA/vision!).
         var lowTarget = targetDescription.ToLowerInvariant();
         if (lowTarget.Contains("taskbar") || lowTarget.Contains("desktop icon"))
         {
@@ -2068,6 +2061,21 @@ public sealed class AssistantController : IActionExecutor, IDisposable
                 lowTarget.Contains("whatsapp") ? "WhatsApp" : null;
             if (quickApp is not null)
                 return await ExecuteOpenAppAsync(quickApp, ct);
+        }
+
+        // 1. Ranked UI Automation lookup -> glide the digital cursor smoothly, hover, and click!
+        if (button == "left")
+        {
+            var uia = UiAutomationHelper.FindNamedControlBounds(activeHwnd, targetDescription);
+            if (uia.Ok && uia.Bounds is not null)
+            {
+                var r = uia.Bounds.Value;
+                int ux = (int)Math.Round(r.Left + r.Width / 2.0);
+                int uy = (int)Math.Round(r.Top + r.Height / 2.0);
+                if (!await MoveHoverAndClickAsync(ux, uy, r, "left", ct, label: targetDescription))
+                    return new ActionResult(false, AssistantState.Interrupted, "Click cancelled because you moved the mouse.");
+                return new ActionResult(true, AssistantState.Done, uia.Message.Replace("Found ", "Clicked "));
+            }
         }
 
         // 2. Fast local Windows.Media.Ocr bounding-box match (ALWAYS runs BEFORE cloud vision!
@@ -2707,22 +2715,34 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         bool looksLikeDeviceRefusal =
             low.Contains("cannot control your") ||
             low.Contains("can't control your") ||
+            low.Contains("cannot control the browser") ||
+            low.Contains("can't control the browser") ||
             low.Contains("cannot control the device") ||
             low.Contains("cannot control mobile") ||
             low.Contains("cannot control your mobile") ||
             low.Contains("cannot control your phone") ||
             low.Contains("don't have access to your device") ||
             low.Contains("do not have access to your device") ||
+            low.Contains("don't have access to your browser") ||
+            low.Contains("do not have access to your browser") ||
+            low.Contains("without external integrations") ||
+            low.Contains("specific tools enabled") ||
             low.Contains("i cannot open apps") ||
             low.Contains("i can't open apps") ||
             low.Contains("మొబైల్‌ని కంట్రోల్ చేయలేను") ||
             low.Contains("మొబైల్ని కంట్రోల్ చేయలేను") ||
             low.Contains("మొబైల్ కంట్రోల్ చేయలేను") ||
+            low.Contains("బ్రౌజర్‌ని నియంత్రించలేను") ||
+            low.Contains("బ్రౌజర్‌ను నియంత్రించలేను") ||
+            low.Contains("బ్రౌజర్ నియంత్రించలేను") ||
             low.Contains("డివైజ్‌ను కంట్రోల్ చేయలేను") ||
             low.Contains("డివైజ్ కంట్రోల్ చేయలేను") ||
             low.Contains("ఫోన్‌ని కంట్రోల్ చేయలేను") ||
             low.Contains("ఫోన్ కంట్రోల్ చేయలేను") ||
             low.Contains("ల్యాప్‌టాప్‌ను కంట్రోల్ చేయలేను") ||
+            low.Contains("నియంత్రించలేకపోతున్నాను") ||
+            low.Contains("కంట్రోల్ చేయలేకపోతున్నాను") ||
+            low.Contains("నియంత్రించలేను") ||
             low.Contains("కంట్రోల్ చేయలేను");
 
         if (!looksLikeDeviceRefusal) return r;

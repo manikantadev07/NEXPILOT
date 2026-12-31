@@ -259,6 +259,48 @@ public sealed class DesktopAssistantAuditTests
 
         var text = File.ReadAllText(Path.Combine(root, "proxy", "api", "text.js"));
         Assert.Contains("NOT a mobile phone", text);
+
+        var token = File.ReadAllText(Path.Combine(root, "proxy", "api", "token.js"));
+        Assert.Contains("bidiGenerateContentSetup", token);
+        Assert.Contains("systemInstruction", token);
+        Assert.Contains("functionDeclarations", token);
+        Assert.Contains("inputAudioTranscription", token);
+        Assert.Contains("outputAudioTranscription", token);
+        Assert.Contains("\"open_app\"", token);
+        Assert.Contains("\"switch_tab\"", token);
+        Assert.Contains("\"open_site\"", token);
+
+        var aiBrain = File.ReadAllText(Path.Combine(root, "supabase", "functions", "ai-brain", "index.ts"));
+        Assert.Contains("systemInstruction", aiBrain);
+        Assert.Contains("functionDeclarations", aiBrain);
+        Assert.Contains("నియంత్రించలేను", controller);
+        Assert.Contains("cannot control the browser", controller);
+    }
+
+    [Fact]
+    public void ParseToolCall_HandlesPrefixedToolNameAndAppNameFallback()
+    {
+        using var d1 = System.Text.Json.JsonDocument.Parse("{\"name\":\"Google Chrome\"}");
+        var p1 = GeminiLiveSession.ParseToolCall("c1", "open_app", d1.RootElement, 1);
+        Assert.NotNull(p1);
+        Assert.Equal(ActionType.OpenApp, p1!.Type);
+        Assert.Equal("Google Chrome", p1.Target);
+
+        using var d2 = System.Text.Json.JsonDocument.Parse("{\"app_name\":\"Chrome\"}");
+        var p2 = GeminiLiveSession.ParseToolCall("c2", "default_api:open_app", d2.RootElement, 1);
+        Assert.NotNull(p2);
+        Assert.Equal(ActionType.OpenApp, p2!.Type);
+        Assert.Equal("Chrome", p2.Target);
+
+        var t1 = CommandParser.TryParseLocal("న్యూ ట్యాబ్ తెరువు", 1);
+        Assert.NotNull(t1);
+        Assert.Equal(ActionType.PressKey, t1!.Type);
+        Assert.Equal("ctrl+t", t1.Target);
+
+        var t2 = CommandParser.TryParseLocal("ట్యాబ్ మూసేయ్", 1);
+        Assert.NotNull(t2);
+        Assert.Equal(ActionType.PressKey, t2!.Type);
+        Assert.Equal("ctrl+w", t2.Target);
     }
 
     [Fact]
@@ -289,7 +331,7 @@ public sealed class DesktopAssistantAuditTests
         Assert.Contains("ResolveWritableOutputDir", File.ReadAllText(Path.Combine(root, "src", "NexPilot.App", "BlenderAutomation.cs")));
 
         var manifest = File.ReadAllText(Path.Combine(root, "packaging", "msix", "AppxManifest.xml"));
-        Assert.Contains("Version=\"18.8.0.0\"", manifest);
+        Assert.Contains("Version=\"18.9.0.0\"", manifest);
         Assert.Contains("REPLACE_WITH_STORE_IDENTITY_NAME", manifest);
         Assert.DoesNotContain("AIza", manifest);
 
@@ -340,7 +382,7 @@ public sealed class DesktopAssistantAuditTests
         Assert.Contains("Skip — Use Proxy", lwXaml);
 
         var gemini = File.ReadAllText(Path.Combine(root, "src", "NexPilot.Core", "GeminiClient.cs"));
-        Assert.Contains("TimeSpan.FromSeconds(7)", gemini);
+        Assert.Contains("TimeSpan.FromSeconds(12)", gemini);
         Assert.Contains("TimeSpan.FromSeconds(5.5)", gemini);
         var fb = File.ReadAllText(Path.Combine(root, "src", "NexPilot.Core", "FirebaseAuthClient.cs"));
         Assert.Contains("photoUrl", fb);
