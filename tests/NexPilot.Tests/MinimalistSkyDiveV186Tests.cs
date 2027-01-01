@@ -31,8 +31,9 @@ public sealed class MinimalistSkyDiveV186Tests
         Assert.Contains("x:Name=\"ReadyBar\" Width=\"236\" Height=\"40\"", xaml);
         Assert.Contains("Text=\"Message NexPilot...\"", xaml);
         Assert.Contains("x:Name=\"OrbCloseBtn\"", xaml);
-        Assert.Contains("x:Name=\"CtxFastestMode\"", xaml);
         Assert.Contains("Visibility=\"Collapsed\"", xaml);
+        var lwXaml = File.ReadAllText(Path.Combine(root, "src", "NexPilot.App", "LaunchWindow.xaml"));
+        Assert.Contains("x:Name=\"MenuFastestMode\"", lwXaml);
     }
 
     [Fact]

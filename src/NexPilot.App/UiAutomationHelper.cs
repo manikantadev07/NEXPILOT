@@ -268,13 +268,13 @@ public static class UiAutomationHelper
                     int score = 0;
                     var nLow = needle.ToLowerInvariant();
                     if (nmLower.Equals(nLow, StringComparison.Ordinal))
-                        score = 100;
+                        score = 120;
                     else if (nmLower.StartsWith(nLow + " ", StringComparison.Ordinal) || nmLower.StartsWith(nLow + ",", StringComparison.Ordinal))
-                        score = 80;
-                    else if (nmLower.Contains(" " + nLow + " ", StringComparison.Ordinal) || nmLower.EndsWith(" " + nLow, StringComparison.Ordinal))
-                        score = 55;
-                    else if (!wantLike && !wantSubscribe && nmLower.Contains(nLow, StringComparison.Ordinal))
-                        score = 35;
+                        score = 88;
+                    else if (System.Text.RegularExpressions.Regex.IsMatch(nmLower, $@"(?<!\w){System.Text.RegularExpressions.Regex.Escape(nLow)}(?!\w)"))
+                        score = 72;
+                    else if (!wantLike && !wantSubscribe && nLow.Length >= 4 && nmLower.Contains(nLow, StringComparison.Ordinal))
+                        score = 25;
 
                     if (score == 0) continue;
                     if (isInteractive) score += 50;
@@ -282,21 +282,23 @@ public static class UiAutomationHelper
                     if (wantSubscribe && ct == ControlType.Button && nmLower.StartsWith("subscribe", StringComparison.Ordinal)) score += 45;
 
                     var r = cand.Current.BoundingRectangle;
-                    bool hasBounds = !r.IsEmpty && !double.IsNaN(r.X) && r.Width >= 8 && r.Height >= 8;
-                    if (hasBounds) score += 20;
+                    bool hasBounds = !r.IsEmpty && !double.IsNaN(r.X) && r.Width >= 12 && r.Height >= 12;
+                    if (!hasBounds) continue;
+                    score += 20;
 
                     if (score > bestScore)
                     {
                         bestScore = score;
                         bestEl = cand;
                         bestName = nm;
-                        bestBounds = hasBounds ? new Rect(r.X, r.Y, r.Width, r.Height) : null;
+                        bestBounds = new Rect(r.X, r.Y, r.Width, r.Height);
                     }
                 }
                 catch { }
             }
 
-            if (bestEl is null || bestScore < 60)
+            // Strict threshold >= 115 ensures loose substring hits inside unrelated controls never mis-click!
+            if (bestEl is null || bestScore < 115)
                 return new UiControlResult(false, $"Control '{controlName}' was not found in the active window.");
 
             return new UiControlResult(true, $"Found '{bestName}'.", bestBounds);
@@ -483,8 +485,12 @@ public static class UiAutomationHelper
         try
         {
             var el = AutomationElement.FromPoint(new System.Windows.Point(screenX, screenY));
-            for (int depth = 0; el is not null && depth < 3; depth++)
+            for (int depth = 0; el is not null && depth < 2; depth++)
             {
+                // Never invoke a parent ToolBar/Pane/List container when clicking inside an editor like VN or Chrome!
+                var ct = el.Current.ControlType;
+                if (depth > 0 && ct != ControlType.Button && ct != ControlType.TabItem && ct != ControlType.MenuItem && ct != ControlType.Hyperlink)
+                    break;
                 if (el.TryGetCurrentPattern(InvokePattern.Pattern, out var invObj) && invObj is InvokePattern inv)
                 {
                     inv.Invoke();

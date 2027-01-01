@@ -69,12 +69,11 @@ public partial class OverlayWindow : Window
 
     public void SetReducedMotion(bool reduced) => _reducedMotion = reduced;
 
+    private bool _fastestMode;
+
     public void SetSpeedMode(string? mode)
     {
-        Dispatcher.Invoke(() =>
-        {
-            CtxFastestMode.IsChecked = string.Equals(mode, "fastest", StringComparison.OrdinalIgnoreCase);
-        });
+        _fastestMode = string.Equals(mode, "fastest", StringComparison.OrdinalIgnoreCase);
     }
 
     public void SetAlwaysListening(bool active)
@@ -409,13 +408,14 @@ public partial class OverlayWindow : Window
             return;
         }
 
-        // Clean Orb breathing pulse ONLY (gently grows & shrinks — zero outer wave rings!)
+        // Clean Orb breathing pulse synced distinctly with Listening / Thinking / Speaking states (zero outer side arcs!)
         double orbTargetScale = _state switch
         {
-            AssistantState.Listening => 0.90 + breathe * 0.14 + lv * 0.12,
-            AssistantState.Speaking => 0.92 + breathe * 0.16,
-            AssistantState.Error => 0.94 + breathe * 0.08,
-            _ => 0.92 + breathe * 0.12
+            AssistantState.Listening => 0.92 + breathe * 0.10 + lv * 0.14,
+            AssistantState.Thinking => 0.93 + (Math.Sin(_wavePhase * 1.45) * 0.5 + 0.5) * 0.09,
+            AssistantState.Speaking => 0.93 + (Math.Abs(Math.Sin(_wavePhase * 1.85)) * 0.14 + Math.Sin(_wavePhase * 0.7) * 0.03),
+            AssistantState.Error => 0.94 + breathe * 0.07,
+            _ => 0.94 + breathe * 0.08
         };
         OrbScale.ScaleX = OrbScale.ScaleY = Math.Clamp(orbTargetScale, 0.88, 1.18);
     }
@@ -535,7 +535,8 @@ public partial class OverlayWindow : Window
     private void CtxShowTyping_Click(object sender, RoutedEventArgs e) => ShowAndFocusInput();
     private void CtxToggleSpeedMode_Click(object sender, RoutedEventArgs e)
     {
-        var next = CtxFastestMode.IsChecked ? "fastest" : "default";
+        _fastestMode = !_fastestMode;
+        var next = _fastestMode ? "fastest" : "default";
         SpeedModeChanged?.Invoke(next);
         ShowTransientNote(next == "fastest" ? "Speed: Fastest" : "Speed: Default", 1800);
     }

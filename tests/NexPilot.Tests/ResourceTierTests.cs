@@ -45,7 +45,7 @@ public sealed class ResourceTierTests
         var hw = new HardwareProfile(TotalRamGb: 15.7, FreeDiskGb: 132.0, CpuCores: 16, GpuName: "NVIDIA GeForce RTX 3050 6GB Laptop GPU", GpuVramGb: 6.0);
         var plan = ResourceTierPlanner.SelectBestTier(hw, LocalEngineChoice.OllamaLocal);
         Assert.Equal(ResourceTierId.Balanced, plan.TierId);
-        Assert.Equal("qwen3:4b", plan.OllamaModelTag);
+        Assert.Equal("gemma4:e4b", plan.OllamaModelTag);
     }
 
     [Fact]
@@ -73,7 +73,7 @@ public sealed class ResourceTierTests
         var hw = new HardwareProfile(TotalRamGb: 16.0, FreeDiskGb: 80.0, CpuCores: 8);
         var plan = ResourceTierPlanner.SelectBestTier(hw, LocalEngineChoice.OllamaLocal);
         Assert.Contains(plan.Items, i => i.Role == "ollama_installer" && i.DownloadUrl == ResourceTierPlanner.OllamaOfficialInstallerUrl);
-        Assert.Contains(plan.Items, i => i.Role == "ollama_model" && i.FileName == "qwen3:8b");
+        Assert.Contains(plan.Items, i => i.Role == "ollama_model" && i.FileName == "gemma3:1b");
     }
 
     [Fact]

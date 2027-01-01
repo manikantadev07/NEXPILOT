@@ -21,6 +21,46 @@ public static class ScreenHelper
     /// </summary>
     public static ScreenCaptureResult? CaptureLiveStreamFrame() => CaptureActiveScreen(maxWidth: 640, jpegQuality: 52);
 
+    private static readonly object ShotCacheLock = new();
+    private static ScreenCaptureResult? _cachedShot;
+    private static DateTimeOffset _cachedShotUtc = DateTimeOffset.MinValue;
+    private static int _cachedShotMaxW;
+
+    /// <summary>
+    /// Returns a recent downscaled screenshot (<= maxAgeMs) if still fresh, otherwise captures anew.
+    /// Avoids duplicate screen captures during back-to-back OCR/vision/parallel intent steps.
+    /// </summary>
+    public static ScreenCaptureResult? CaptureCachedOrFresh(int maxWidth = 960, long jpegQuality = 72, int maxAgeMs = 1500)
+    {
+        lock (ShotCacheLock)
+        {
+            if (_cachedShot is not null &&
+                _cachedShotMaxW >= maxWidth &&
+                (DateTimeOffset.UtcNow - _cachedShotUtc).TotalMilliseconds <= maxAgeMs)
+                return _cachedShot;
+        }
+        var fresh = CaptureActiveScreen(maxWidth, jpegQuality);
+        if (fresh is not null)
+        {
+            lock (ShotCacheLock)
+            {
+                _cachedShot = fresh;
+                _cachedShotUtc = DateTimeOffset.UtcNow;
+                _cachedShotMaxW = maxWidth;
+            }
+        }
+        return fresh;
+    }
+
+    public static void InvalidateScreenCache()
+    {
+        lock (ShotCacheLock)
+        {
+            _cachedShot = null;
+            _cachedShotUtc = DateTimeOffset.MinValue;
+        }
+    }
+
     public static ScreenCaptureResult? CaptureActiveScreen(int maxWidth = 1280, long jpegQuality = 82)
     {
         var sw = Stopwatch.StartNew();
@@ -169,6 +209,96 @@ public static class ScreenHelper
     /// Fast offline OCR bounding-box lookup via Windows.Media.Ocr (zero API cost, zero 503/quota!).
     /// Used automatically whenever UI Automation misses AND cloud vision returns 503/timeout.
     /// </summary>
+    private static readonly SemaphoreSlim OcrWorkerGate = new(1, 1);
+    private static Process? _ocrWorker;
+
+    private static Process? EnsureOcrWorkerLocked()
+    {
+        if (_ocrWorker is { HasExited: false }) return _ocrWorker;
+        try { _ocrWorker?.Dispose(); } catch { }
+        _ocrWorker = null;
+        var script =
+            "$ErrorActionPreference='SilentlyContinue'; " +
+            "[Console]::InputEncoding = [System.Text.Encoding]::UTF8; " +
+            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; " +
+            "Add-Type -AssemblyName System.Runtime.WindowsRuntime; " +
+            "$null = [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType=WindowsRuntime]; " +
+            "$null = [Windows.Storage.StorageFile, Windows.Storage, ContentType=WindowsRuntime]; " +
+            "$null = [Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics, ContentType=WindowsRuntime]; " +
+            "function Await($op,$t){$m=([System.WindowsRuntimeSystemExtensions].GetMethods()|?{$_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'})[0].MakeGenericMethod($t); $tk=$m.Invoke($null,@($op)); $tk.Wait(); $tk.Result}; " +
+            "$e = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages(); " +
+            "while ($null -ne ($path = [Console]::In.ReadLine())) { " +
+            "  try { " +
+            "    if ($null -ne $e -and $path.Length -gt 0 -and (Test-Path $path)) { " +
+            "      $f = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($path)) ([Windows.Storage.StorageFile]); " +
+            "      $s = Await ($f.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream]); " +
+            "      $d = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($s)) ([Windows.Graphics.Imaging.BitmapDecoder]); " +
+            "      $w = $d.PixelWidth; $h = $d.PixelHeight; " +
+            "      $b = Await ($d.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap]); " +
+            "      $r = Await ($e.RecognizeAsync($b)) ([Windows.Media.Ocr.OcrResult]); " +
+            "      foreach ($line in $r.Lines) { " +
+            "        $lt = $line.Text; $minX = 999999; $minY = 999999; $maxX = 0; $maxY = 0; " +
+            "        foreach ($wd in $line.Words) { $rc = $wd.BoundingRect; if ($rc.X -lt $minX) { $minX = $rc.X }; if ($rc.Y -lt $minY) { $minY = $rc.Y }; if (($rc.X + $rc.Width) -gt $maxX) { $maxX = $rc.X + $rc.Width }; if (($rc.Y + $rc.Height) -gt $maxY) { $maxY = $rc.Y + $rc.Height } }; " +
+            "        Write-Output (\"$w|$h|$minX|$minY|$maxX|$maxY|$lt\") " +
+            "      } " +
+            "      $s.Dispose(); " +
+            "    } " +
+            "  } catch {}; " +
+            "  Write-Output '__END_OCR__'; [Console]::Out.Flush(); " +
+            "}";
+        var psi = new ProcessStartInfo("powershell", $"-NoProfile -NonInteractive -WindowStyle Hidden -Command \"{script}\"")
+        {
+            CreateNoWindow = true,
+            UseShellExecute = false,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardInputEncoding = new System.Text.UTF8Encoding(false),
+            StandardOutputEncoding = System.Text.Encoding.UTF8
+        };
+        _ocrWorker = Process.Start(psi);
+        if (_ocrWorker is not null)
+        {
+            _ocrWorker.ErrorDataReceived += (_, _) => { };
+            try { _ocrWorker.BeginErrorReadLine(); } catch { }
+        }
+        return _ocrWorker;
+    }
+
+    private static async Task<string> RunWarmOcrAsync(string imagePath, CancellationToken ct)
+    {
+        await OcrWorkerGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var proc = EnsureOcrWorkerLocked();
+            if (proc is null) return "";
+            await proc.StandardInput.WriteLineAsync(imagePath).ConfigureAwait(false);
+            await proc.StandardInput.FlushAsync().ConfigureAwait(false);
+
+            var sb = new System.Text.StringBuilder();
+            using var tCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            tCts.CancelAfter(TimeSpan.FromSeconds(5));
+            while (!tCts.IsCancellationRequested)
+            {
+                var line = await proc.StandardOutput.ReadLineAsync(tCts.Token).ConfigureAwait(false);
+                if (line is null || line == "__END_OCR__") break;
+                sb.AppendLine(line);
+            }
+            return sb.ToString();
+        }
+        catch
+        {
+            try { if (_ocrWorker is { HasExited: false }) _ocrWorker.Kill(true); } catch { }
+            try { _ocrWorker?.Dispose(); } catch { }
+            _ocrWorker = null;
+            return "";
+        }
+        finally
+        {
+            OcrWorkerGate.Release();
+        }
+    }
+
     public static async Task<(bool Found, System.Windows.Rect? ScreenRect, string MatchedText)> FindTextBoundsWithWindowsOcrAsync(
         byte[] jpegBytes,
         string targetDescription,
@@ -194,44 +324,7 @@ public static class ScreenHelper
         try
         {
             await File.WriteAllBytesAsync(tmp, jpegBytes, ct).ConfigureAwait(false);
-            var script =
-                "$ErrorActionPreference='Stop'; " +
-                "Add-Type -AssemblyName System.Runtime.WindowsRuntime; " +
-                "$null = [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType=WindowsRuntime]; " +
-                "$null = [Windows.Storage.StorageFile, Windows.Storage, ContentType=WindowsRuntime]; " +
-                "$null = [Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics, ContentType=WindowsRuntime]; " +
-                "function Await($op,$t){$m=([System.WindowsRuntimeSystemExtensions].GetMethods()|?{$_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'})[0].MakeGenericMethod($t); $tk=$m.Invoke($null,@($op)); $tk.Wait(); $tk.Result}; " +
-                "$f = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($env:NP_OCR_FILE)) ([Windows.Storage.StorageFile]); " +
-                "$s = Await ($f.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream]); " +
-                "$d = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($s)) ([Windows.Graphics.Imaging.BitmapDecoder]); " +
-                "$w = $d.PixelWidth; $h = $d.PixelHeight; " +
-                "$b = Await ($d.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap]); " +
-                "$e = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages(); " +
-                "if ($null -eq $e) { exit 0 }; " +
-                "$r = Await ($e.RecognizeAsync($b)) ([Windows.Media.Ocr.OcrResult]); " +
-                "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; " +
-                "foreach ($line in $r.Lines) { " +
-                "  $lt = $line.Text; " +
-                "  $minX = 999999; $minY = 999999; $maxX = 0; $maxY = 0; " +
-                "  foreach ($wd in $line.Words) { $rc = $wd.BoundingRect; if ($rc.X -lt $minX) { $minX = $rc.X }; if ($rc.Y -lt $minY) { $minY = $rc.Y }; if (($rc.X + $rc.Width) -gt $maxX) { $maxX = $rc.X + $rc.Width }; if (($rc.Y + $rc.Height) -gt $maxY) { $maxY = $rc.Y + $rc.Height } }; " +
-                "  Write-Output (\"$w|$h|$minX|$minY|$maxX|$maxY|$lt\") " +
-                "}";
-
-            var psi = new ProcessStartInfo("powershell", $"-NoProfile -NonInteractive -WindowStyle Hidden -Command \"{script}\"")
-            {
-                CreateNoWindow = true,
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                StandardOutputEncoding = System.Text.Encoding.UTF8
-            };
-            psi.Environment["NP_OCR_FILE"] = tmp;
-            using var proc = Process.Start(psi);
-            if (proc is null) return (false, null, "");
-            using var tCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            tCts.CancelAfter(TimeSpan.FromSeconds(5));
-            var outTxt = await proc.StandardOutput.ReadToEndAsync(tCts.Token).ConfigureAwait(false);
-            await proc.WaitForExitAsync(tCts.Token).ConfigureAwait(false);
+            var outTxt = await RunWarmOcrAsync(tmp, ct).ConfigureAwait(false);
 
             var tokens = cleaned.Split(' ', StringSplitOptions.RemoveEmptyEntries);
             (int score, System.Windows.Rect rect, string text)? best = null;
@@ -248,14 +341,14 @@ public static class ScreenHelper
                 var lineText = p[6].Trim();
                 var low = lineText.ToLowerInvariant();
                 int score = 0;
-                if (low.Equals(cleaned, StringComparison.Ordinal)) score = 100;
-                else if (low.Contains(cleaned, StringComparison.Ordinal)) score = 80;
+                if (low.Equals(cleaned, StringComparison.Ordinal)) score = 120;
+                else if (System.Text.RegularExpressions.Regex.IsMatch(low, $@"(?<!\w){System.Text.RegularExpressions.Regex.Escape(cleaned)}(?!\w)")) score = 95;
                 else if (tokens.Length > 0)
                 {
-                    int hits = tokens.Count(t => t.Length >= 2 && low.Contains(t, StringComparison.Ordinal));
-                    if (hits > 0 && hits >= Math.Ceiling(tokens.Length * 0.6)) score = 40 + hits * 10;
+                    int hits = tokens.Count(t => t.Length >= 3 && System.Text.RegularExpressions.Regex.IsMatch(low, $@"(?<!\w){System.Text.RegularExpressions.Regex.Escape(t)}(?!\w)"));
+                    if (hits > 0 && hits >= Math.Ceiling(tokens.Length * 0.75)) score = 55 + hits * 10;
                 }
-                if (score == 0 || x1 <= x0 || y1 <= y0) continue;
+                if (score < 60 || x1 <= x0 || y1 <= y0) continue;
                 var sx = captureBounds.Left + (x0 / imgW) * captureBounds.Width;
                 var sy = captureBounds.Top + (y0 / imgH) * captureBounds.Height;
                 var sw = ((x1 - x0) / imgW) * captureBounds.Width;

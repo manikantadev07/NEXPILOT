@@ -8,6 +8,11 @@ namespace NexPilot.App;
 
 public partial class App : System.Windows.Application
 {
+    static App()
+    {
+        Win32Interop.TryEnablePerMonitorV2Dpi();
+    }
+
     private const int HotkeyVoiceId = 1001;
     private const int HotkeyStopId = 1002;
     private const string MutexName = @"Local\NexPilot.SingleInstance";
@@ -60,6 +65,12 @@ public partial class App : System.Windows.Application
         if (e.Args.Length == 2 && e.Args[0] == "--test-desktop")
         {
             DesktopIntegrationTests.RunAll(e.Args[1]);
+            Shutdown(0);
+            return;
+        }
+        if (e.Args.Length == 2 && e.Args[0] == "--bench-local")
+        {
+            RunLocalBenchmark(e.Args[1]);
             Shutdown(0);
             return;
         }
@@ -140,6 +151,7 @@ public partial class App : System.Windows.Application
             if (_settings.ListenOnLaunch)
                 _ = _controller.ToggleVoiceAsync();
         };
+        _launchWindow.ClearAnnotationsRequested += () => _cue.ClearAnnotations();
         _launchWindow.SettingsUpdated += updated =>
         {
             _settings = updated;
@@ -173,6 +185,47 @@ public partial class App : System.Windows.Application
             System.Diagnostics.Process.Start(psi);
         }
         catch { }
+    }
+
+    private static void RunLocalBenchmark(string outPath)
+    {
+        var dir = Path.GetDirectoryName(outPath);
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        string[] commands =
+        [
+            "open chrome", "open notepad", "open calculator", "next tab", "previous tab",
+            "scroll down", "scroll up", "volume up", "volume down", "mute",
+            "unmute", "battery percentage", "minimize window", "maximize window", "close tab",
+            "క్రోమ్ ఓపెన్ చేయి", "నోట్పాడ్ ఓపెన్ చేయి", "పక్క ట్యాబ్", "కిందకి స్క్రోల్ చేయి", "వాల్యూమ్ పెంచు"
+        ];
+        var hw = SystemHardwareProbe.Probe();
+        var timer = new StageTimer();
+        var rows = new List<object>();
+        foreach (var cmd in commands)
+        {
+            var trace = timer.StartTrace(cmd);
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var parsed = CommandParser.TryParseLocal(cmd, 1);
+            sw.Stop();
+            trace.MarkIntentMs(sw.ElapsedMilliseconds);
+            trace.SetRoute(parsed is not null ? "local_rule" : "model_required");
+            var rec = trace.Complete();
+            rows.Add(new { command = cmd, parsedLocal = parsed is not null, actionType = parsed?.Type.ToString() ?? "none", elapsedMs = rec.TotalMs });
+        }
+
+        var report = new
+        {
+            timestampUtc = DateTimeOffset.UtcNow,
+            hardware = new { hw.TotalRamGb, hw.FreeDiskGb, hw.CpuCores, hw.GpuName, hw.GpuVramGb },
+            preferredOllamaModel = OllamaModelSelector.GetPreferredTag(hw),
+            preferredVisionModel = OllamaModelSelector.BuildVisionCandidateTags(hw)[0],
+            ollamaInstalled = ResourceDownloadManager.FindOllamaExecutable() is not null,
+            fastRuleHits = rows.Count(r => (bool)r.GetType().GetProperty("parsedLocal")!.GetValue(r)!),
+            totalCommands = commands.Length,
+            summary = timer.BuildSummaryReport(),
+            results = rows
+        };
+        File.WriteAllText(outPath, System.Text.Json.JsonSerializer.Serialize(report, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
     }
 
     private void SetupTrayIcon()

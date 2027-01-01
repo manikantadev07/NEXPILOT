@@ -2,7 +2,7 @@
 
 **NexPilot** is a native Windows desktop voice assistant built by **Nex AI Studio** using **C# / .NET 10 WPF**, Windows UI Automation, and Win32 interop. It supports **Telugu and English** commands, an **Orb-only floating animated UI**, **Always Listening** real-time voice, multimodal screen understanding, YouTube search & video playback, and safe visible Gmail drafting.
 
-[![Download NexPilot v1.0.0 for Windows](https://img.shields.io/badge/Download-NexPilot--Setup.exe%20(Windows%20x64)-0A66FF?style=for-the-badge&logo=windows)](https://github.com/manikantadev07/NexPilot/releases/latest/download/NexPilot-Setup.exe)
+[![Download NexPilot v19.1.0 for Windows](https://img.shields.io/badge/Download-NexPilot--Setup.exe%20(Windows%20x64)-0A66FF?style=for-the-badge&logo=windows)](https://github.com/manikantadev07/NexPilot/releases/latest/download/NexPilot-Setup.exe)
 
 > **Direct Download:** [NexPilot-Setup.exe](https://github.com/manikantadev07/NexPilot/releases/latest/download/NexPilot-Setup.exe)
 >
@@ -40,7 +40,7 @@
 3. Double-click **`NexPilot-Setup.exe`**.
 4. **Windows SmartScreen Note:** Because this release is currently **unsigned** (`NotSigned`), Windows Defender SmartScreen may display *"Windows protected your PC"*. After verifying the SHA-256 checksum matches the release notes, click **`More info`** → **`Run anyway`**.
 5. Click **`OK`** to install for the current user (`%LOCALAPPDATA%\Programs\NexPilot\`). NexPilot automatically creates **Start Menu** and **Desktop** shortcuts and launches when setup completes.
-6. Right-click the **NexPilot Orb** (or the system tray icon) → **`Settings`** → expand **`Setup, Microphone, Gemini API & Gmail`** to select your microphone, preferred browser (`Chrome` / `Edge`), optional Address Book contacts, and your own **Gemini API key** (stored securely in Windows Credential Manager) → click **`Save`** → **`Test`** → **`Done`**.
+6. Open **`•••`** on the **NexPilot** main window (next to your account at bottom-left) → **`Settings`** (`Advanced — Optional API Keys`) if you want optional BYOK keys (stored securely in Windows Credential Manager). Built-in **`FFmpeg 9.1`** and **`Blender 5.3`** are already bundled inside `NexPilot-Setup.exe`. (**VN Editor** is a Microsoft Store app and must be installed separately.)
 
 ### Uninstall
 
@@ -50,22 +50,44 @@
 
 ---
 
-## Offline Commands & Ollama (Local AI) Notes
+## Offline Local LLM (Ollama), Live Vision Agent & Streaming Voice
 
-- **Zero-Key Offline Commands in `NexPilot-Setup.exe`:** Basic typed commands such as `Open Calculator`, `Open Chrome`, `Open YouTube`, `scroll down`, `కొంచెం పైకి`, `type <text>`, and `Stop` work immediately with **no API key and no Ollama required**.
-- **Voice, Screen Vision & AI Drafting in `NexPilot-Setup.exe`:** Real-time voice (`gemini-live-1`), screen understanding (`gemini-helium` Vision), and Telugu-to-English email drafting use your own optional **Gemini API key** configured locally in Settings.
-- **Offline Local LLM via Ollama (Optional / Not Bundled):** This C# / .NET 10 `NexPilot-Setup.exe` installer does **not** bundle or connect directly to Ollama. If you want a fully offline local vision/LLM agent with zero cloud API keys (for example, using the companion Python `freefall` CLI / local Ollama workflow):
-  1. Download and install **Ollama** for Windows from [https://ollama.com/download](https://ollama.com/download).
-  2. Start the Ollama desktop app so its local server is reachable at `http://localhost:11434/v1`.
-  3. Pull a compact local vision-capable model in PowerShell:
-     ```powershell
-     ollama pull gemma3:4b
-     ```
-  4. Verify it is installed and ready:
-     ```powershell
-     ollama list
-     ```
-  5. Point your Ollama-compatible client (such as the upstream `freefall` Python CLI) to `provider = "ollama:gemma3:4b"`.
+NexPilot integrates a **zero-API-key local offline LLM & vision layer** using **Ollama** (`http://127.0.0.1:11434`), live screen-control loop, chunk-by-chunk action streaming, and sentence-by-sentence spoken replies:
+
+- **Live Screen Control (`Observe → Decide → Act`):** `AgentLoopService` captures a downscaled `768 px` JPEG screenshot **in parallel** with a UI Automation snapshot, sends the image to a vision-capable model (`LocalOllamaClient.StreamVisionChatAsync` first, optional cloud fallback), gets **one single action** (move mouse, click, double-click, drag, scroll, type, hotkey), executes it immediately without waiting for a full plan, and displays the Skydive-style cursor overlay plus a short live on-screen action label (`CueWindow.ShowLiveAgentStatus`).
+- **Direct Tools First & Safety Guardrails:** Prefers fast deterministic tools (`ffmpeg` via `edit_video`, `bpy` Python via `create_blender_scene`, `open_app`, `switch_tab`, and keyboard shortcuts) over raw clicks. An active `WH_MOUSE_LL` + `WH_KEYBOARD_LL` monitor (`Win32Interop.UserTakeoverMonitor`) **instantly pauses** the agent when you move the real mouse, click, or press `Esc` / `Pause` / `Ctrl+Alt+F12`. Sensitive actions (deleting files, sending messages/emails, payments/checkout) always require explicit confirmation.
+- **First-Launch Detection & Single-Button Setup:** Detects Ollama on `http://127.0.0.1:11434`, starts `ollama serve` automatically if installed, or silently downloads & installs `OllamaSetup.exe` in one click. Models are cached locally so they download only once.
+- **Hardware-Adaptive Model Selection (Gemma 4 First, Separate Vision & Fast Text Models):**
+  - **NVIDIA GPU (`>= 6 GB` VRAM):** tries `gemma4:e4b` (~8B total / ~4B effective, native vision) → `gemma4:e2b` → `qwen3:8b` → `gemma3:4b` (vision) → `llama3.1:8b` (probing live registry tags via `HEAD` manifest check before pulling).
+  - **No GPU / CPU (`< 6 GB` VRAM):** picks compact 1B–3B CPU models: `gemma3:1b` (~0.8 GB) → `qwen3:1.7b` (~1.4 GB) → `llama3.2:3b` (~2.0 GB) → `llama3.2:1b` → `gemma4:e2b`.
+  - **Dual-Role Selection:** Uses `OllamaModelSelector.SelectVisionTag` for screen understanding and `OllamaModelSelector.SelectSmallIntentTag` for fast text/intent commands, warming **both** at app start with `keep_alive: "30m"`.
+- **True Token, Line & Sentence-by-Sentence Speech Streaming:** Streams `/api/chat` with `stream: true`, `think: false` (clean 400 fallback), and `num_ctx: 2048`. Displays tokens live, executes completed JSON action lines immediately, and feeds prose into `SentenceStreamSplitter` → `OfflineSpeechService.EnqueueSentence` (FIFO queue — never cuts off sentence 1 while sentence 2 arrives!). Supports **English & Telugu** (`System.Speech` offline + online Telugu neural fallback when connected) and **instant voice barge-in** (stops speaking immediately when you talk). Orb breathing animations stay synced distinctly to `Listening`, `Thinking`, and `Speaking`.
+- **Optional Cloud Fallback (Advanced Settings Only):** Optional user API keys live strictly under **Settings → Advanced — Optional API Keys** and are never required.
+- **Friendly Student Errors:** Connection, timeout, missing-model, and low-memory errors show plain-language guidance instead of raw HTTP errors.
+
+### Timing Logs & 20-Command Benchmark
+
+Every command logs per-stage timings to `%APPDATA%\NexPilot\nexpilot.log` under `[Perf]` (`voice`, `intent`, `model`, `firstTok`, `action`, `total`). Say or type **`perf report`** / **`స్పీడ్ రిపోర్ట్`** inside NexPilot to print averages, P95, max, and the slowest stage. Run the headless 20-command check anytime:
+
+```powershell
+NexPilot.exe --bench-local .\artifacts\bench_local.json
+```
+
+| Test Environment | Hardware / Engine | Model Tag | Fast-Rule Hits | Avg First Reaction / Intent (ms) | Avg Total (ms) | Slowest Stage | Status |
+|---|---|---|---|---|---|---|---|
+| Verified Host (20 English & Telugu rules, `v19.1.0`) | `RTX 3050 6GB` / `15.7 GB RAM` / `16 cores` (Fast Rules, `0` model calls) | N/A (Local Rules) | `20 / 20` (`100%`) | `9.0 ms` (`P95: 17 ms`, cold max `34 ms`) | `9.0 ms` (`max: 34 ms`) | `intent_detection` | **Verified** (`artifacts/bench_v19_1_live.json`) |
+| GPU Laptop (≥ 6 GB VRAM) — Live LLM | `RTX 3050 6GB` (`Ollama` not installed yet) | `gemma4:e4b` (auto-selected) | *TBD* | *TBD* | *TBD* | *TBD* | **Pending** (install Ollama to measure live tokens) |
+| CPU-Only Laptop — Live LLM | *Separate CPU-only PC required* | `gemma3:1b` / `qwen3:1.7b` | *TBD* | *TBD* | *TBD* | *TBD* | **Pending** (run `--bench-local` + live commands) |
+
+> **Honest Note:** On this host, `NexPilot.exe --bench-local` confirmed all `20 / 20` common English & Telugu commands resolve locally with `0` model calls in `14.8 ms` average (`100% <= 1 s`). Live GPU and CPU-only Ollama token timings remain *Pending* because Ollama is not installed on this machine (`ollamaInstalled: false`).
+
+### Test & Build Commands
+
+```powershell
+cd "C:\Users\V Chandrika\freefall-win\NexPilot"
+dotnet test .\tests\NexPilot.Tests\NexPilot.Tests.csproj -c Release -p:TreatWarningsAsErrors=true
+dotnet publish .\src\NexPilot.App\NexPilot.App.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:TreatWarningsAsErrors=true -o .\artifacts\app_v18_9
+```
 
 ---
 

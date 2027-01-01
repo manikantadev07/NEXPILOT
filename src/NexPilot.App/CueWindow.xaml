@@ -39,30 +39,29 @@
               StrokeStartLineCap="Round" StrokeEndLineCap="Round" Visibility="Collapsed"
               HorizontalAlignment="Left" VerticalAlignment="Top"/>
 
-        <!-- Calm monochrome silver-white concentric click ripples centered strictly on the cursor tip hotspot -->
-        <Ellipse x:Name="RippleOuter" Width="44" Height="44" Stroke="#50CBD5E1" StrokeThickness="1.1"
+        <!-- Crisp Skydive-proportioned concentric tap ripples centered strictly on the cursor tip hotspot -->
+        <Ellipse x:Name="RippleOuter" Width="32" Height="32" Stroke="#7538BDF8" StrokeThickness="1.2"
                  Fill="Transparent" Visibility="Collapsed" RenderTransformOrigin="0.5,0.5"
                  HorizontalAlignment="Left" VerticalAlignment="Top">
             <Ellipse.RenderTransform><ScaleTransform x:Name="RippleOuterScale" ScaleX="0.2" ScaleY="0.2"/></Ellipse.RenderTransform>
         </Ellipse>
-        <Ellipse x:Name="Ripple" Width="32" Height="32" Stroke="#99E2E8F0" StrokeThickness="1.6"
-                 Fill="#16FFFFFF" Visibility="Collapsed" RenderTransformOrigin="0.5,0.5"
+        <Ellipse x:Name="Ripple" Width="22" Height="22" Stroke="#D8E0F2FE" StrokeThickness="1.9"
+                 Fill="#2438BDF8" Visibility="Collapsed" RenderTransformOrigin="0.5,0.5"
                  HorizontalAlignment="Left" VerticalAlignment="Top">
             <Ellipse.RenderTransform><ScaleTransform x:Name="RippleScale" ScaleX="0.25" ScaleY="0.25"/></Ellipse.RenderTransform>
         </Ellipse>
 
-        <!-- Skydive-style bold rounded black pointer with crisp pure-white sticker outline (matches uploaded reference).
-             Hotspot is anchored strictly at (10,10); never modifies the user's global system cursor. -->
-        <Canvas x:Name="PointerCue" Width="48" Height="48" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Top">
+        <!-- Compact Skydive-sized (~19x20 px) rounded black pointer with crisp pure-white sticker outline.
+             Hotspot is anchored strictly at (6,6); never modifies the user's global system cursor. -->
+        <Canvas x:Name="PointerCue" Width="30" Height="30" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Top">
             <Canvas.RenderTransform>
-                <ScaleTransform x:Name="PointerScale" CenterX="10" CenterY="10" ScaleX="1" ScaleY="1"/>
+                <ScaleTransform x:Name="PointerScale" CenterX="6" CenterY="6" ScaleX="1" ScaleY="1"/>
             </Canvas.RenderTransform>
 
-            <!-- Soft understated ambient shadow keeps white sticker border crisp on pure-white light apps too -->
-            <Path Data="M 10.6,10.6 C 12.2,9.2 15.2,9.8 18.4,11.1 L 34.4,17.8 C 38.6,19.6 39.2,24.4 35.1,26.6 L 33.4,27.3 C 28.0,28.8 25.4,31.2 23.8,36.2 L 23.0,37.8 C 20.6,41.4 15.6,40.4 14.3,36.0 L 10.0,16.8 C 9.4,13.8 9.6,11.6 10.6,10.6 Z"
-                  Fill="#0A0A0A" Stroke="#FFFFFF" StrokeThickness="3.2" StrokeLineJoin="Round">
+            <Path Data="M 6.4,6.4 C 7.4,5.5 9.3,5.9 11.4,6.8 L 21.6,11.0 C 24.3,12.1 24.6,15.2 22.0,16.6 L 20.9,17.0 C 17.5,18.0 15.8,19.5 14.8,22.6 L 14.3,23.6 C 12.8,25.9 9.6,25.2 8.8,22.4 L 6.0,10.4 C 5.6,8.4 5.8,7.0 6.4,6.4 Z"
+                  Fill="#0A0A0A" Stroke="#FFFFFF" StrokeThickness="2.2" StrokeLineJoin="Round">
                 <Path.Effect>
-                    <DropShadowEffect Color="#000000" BlurRadius="5" ShadowDepth="1.2" Direction="295" Opacity="0.30"/>
+                    <DropShadowEffect Color="#000000" BlurRadius="4" ShadowDepth="1.0" Direction="295" Opacity="0.32"/>
                 </Path.Effect>
             </Path>
         </Canvas>

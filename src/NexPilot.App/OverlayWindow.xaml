@@ -36,24 +36,13 @@
                 <Ellipse.RenderTransform><ScaleTransform x:Name="InnerRingScale" ScaleX="1" ScaleY="1"/></Ellipse.RenderTransform>
             </Ellipse>
 
-            <!-- Actual Orb Button (medium-balanced blue tone; left-click: voice, right-click: menu) -->
+            <!-- Actual Orb Button (medium-balanced blue tone; left-click: voice; Settings & Downloads live in main app '•••' menu) -->
             <Button x:Name="OrbButton" Width="60" Height="60" Cursor="Hand" Click="OrbButton_Click"
                     RenderTransformOrigin="0.5,0.5"
-                    Background="Transparent" BorderThickness="0" ToolTip="NexPilot (Click to listen, Right-click for options)">
+                    Background="Transparent" BorderThickness="0" ToolTip="NexPilot (Click to listen, hover for ×)">
                 <Button.RenderTransform>
                     <ScaleTransform x:Name="OrbScale" ScaleX="1.0" ScaleY="1.0"/>
                 </Button.RenderTransform>
-                <Button.ContextMenu>
-                    <ContextMenu>
-                        <MenuItem Header="Start / Stop Listening" Click="CtxToggleVoice_Click"/>
-                        <MenuItem Header="Type command" Click="CtxShowTyping_Click"/>
-                        <MenuItem x:Name="CtxFastestMode" Header="Fastest Mode" IsCheckable="True" Click="CtxToggleSpeedMode_Click"/>
-                        <MenuItem Header="Clear annotations" Click="CtxClearAnnotations_Click"/>
-                        <MenuItem Header="Settings" Click="CtxSettings_Click"/>
-                        <Separator/>
-                        <MenuItem Header="Quit" Click="CtxQuit_Click"/>
-                    </ContextMenu>
-                </Button.ContextMenu>
                 <Button.Template>
                     <ControlTemplate TargetType="Button">
                         <Grid Width="60" Height="60" Effect="{StaticResource OrbShadow}">

@@ -29,6 +29,11 @@ public sealed class AssistantController : IActionExecutor, IDisposable
     private readonly BlenderKnowledgeStore _blenderKb = new();
     private readonly BlenderKitKnowledgeAdapter _blenderKit = new();
     private readonly SemaphoreSlim _offlineTurnGate = new(1, 1);
+    private readonly StageTimer _perf = new();
+    private CancellationTokenSource? _activeStreamCts;
+    private int _bargeInFrames;
+    private string? _lastApprovedSensitiveTarget;
+    private DateTimeOffset _lastApprovedSensitiveUntilUtc = DateTimeOffset.MinValue;
     private volatile bool _offlineModeActive;
     private DateTimeOffset _supabaseCacheCooldownUntilUtc = DateTimeOffset.MinValue;
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTimeOffset> _directCooldownUntil = new(StringComparer.OrdinalIgnoreCase);
@@ -48,6 +53,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
 
     public ActionDispatcher Dispatcher { get; }
     public ComputerUseControlState ControlState { get; } = new();
+    public string GetPerfSummaryReport() => _perf.BuildSummaryReport();
     public event Action<NexPilotSettings>? SettingsChanged;
     private bool IsFastestSpeed => string.Equals(_settings.SpeedMode, "fastest", StringComparison.OrdinalIgnoreCase);
 
@@ -75,7 +81,27 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         Dispatcher.StateChanged += OnDispatcherStateChanged;
         Dispatcher.PendingDraftChanged += draft => _overlay.ShowDraftReview(draft);
 
-        _audio.MicLevelChanged += lv => _overlay.SetMicLevel(lv);
+        _audio.MicLevelChanged += lv =>
+        {
+            _overlay.SetMicLevel(lv);
+            // Instant voice barge-in: stop speaking & cancel active generation the moment the user talks!
+            if (_speech.IsSpeaking && lv >= 0.36f)
+            {
+                if (Interlocked.Increment(ref _bargeInFrames) >= 2)
+                {
+                    Interlocked.Exchange(ref _bargeInFrames, 0);
+                    _speech.Stop();
+                    _audio.StopPlayback();
+                    CancelActiveStream();
+                    if (_alwaysListening)
+                        _overlay.SetState(AssistantState.Listening, "Listening");
+                }
+            }
+            else
+            {
+                Interlocked.Exchange(ref _bargeInFrames, 0);
+            }
+        };
         _audio.AudioChunkCaptured += OnAudioChunkCaptured;
         _audio.DeviceError += err =>
         {
@@ -148,8 +174,10 @@ public sealed class AssistantController : IActionExecutor, IDisposable
     public Task WarmUpProxyAsync()
     {
 #if !NEXPILOT_LOCAL_ONLY
-        if (OfflinePolicy.AllowsNetwork(_settings))
-            _ = LocalOllamaClient.WarmUpModelAsync();
+        _ = Task.Run(async () =>
+        {
+            try { await LocalOllamaClient.WarmUpModelAsync(); } catch { }
+        });
 #endif
         return OfflinePolicy.AllowsNetwork(_settings) ? _gemini.WarmUpProxyAsync(_settings.ProxyUrl) : Task.CompletedTask;
     }
@@ -171,12 +199,33 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         }
     }
 
+    private async Task DispatchSequentiallyAsync(ActionProposal proposal, CancellationToken ct)
+    {
+        await _toolQueue.WaitAsync(ct);
+        try
+        {
+            var res = await Dispatcher.DispatchAsync(proposal);
+            AppLogger.Info("StreamTool", $"{proposal.Type} ok={res.Ok} msg={res.Message}");
+        }
+        finally
+        {
+            _toolQueue.Release();
+        }
+    }
+
+    private void CancelActiveStream()
+    {
+        try { _activeStreamCts?.Cancel(); } catch { }
+        _activeStreamCts = null;
+    }
+
     public void StopAll(string reason = "Stopped")
     {
         _userStopped = true;
         _alwaysListening = false;
         _offlineModeActive = false;
         _reconnectAttempts = 0;
+        CancelActiveStream();
         ControlState.EmergencyStop(reason);
         Win32Interop.ReleaseAllHeldInputs();
         _offlineVoiceBuf.Reset();
@@ -411,8 +460,21 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         }
 
         var auth = GetGeminiAuth();
+#if !NEXPILOT_LOCAL_ONLY
+        if (LocalOllamaClient.IsLocalPortOpen(180))
+        {
+            var localModels = await LocalOllamaClient.ListLocalModelsAsync(ct: ct);
+            var localVision = OllamaModelSelector.SelectVisionTag(localModels);
+            if (!string.IsNullOrWhiteSpace(localVision))
+            {
+                var localRes = await LocalOllamaClient.FindScreenTargetAsync(localVision, jpegBytes, description, ct);
+                if (localRes.Ok) return localRes;
+                AppLogger.Warn("Vision", $"Local Ollama vision fallback failed ({localVision}): {localRes.Error}");
+            }
+        }
+#endif
         if (!auth.HasAny)
-            return new VisionTargetResult(false, false, 0, 0, "", false, "Sign in to NexPilot in Settings to use screen vision.");
+            return new VisionTargetResult(false, false, 0, 0, "", false, "Install a local Ollama vision model or sign in to NexPilot in Settings.");
         if (!string.IsNullOrWhiteSpace(auth.ProxyUrl) && !string.IsNullOrWhiteSpace(auth.ProxyToken))
             return await _gemini.FindScreenTargetViaProxyAsync(auth.ProxyUrl!, auth.ProxyToken!, jpegBytes, description, ct);
         return new VisionTargetResult(false, false, 0, 0, "", false, "Screen vision failed across configured providers.");
@@ -676,7 +738,20 @@ public sealed class AssistantController : IActionExecutor, IDisposable
                 return;
             }
         }
+        if (normGreet is "perf report" or "timing report" or "speed report" or "స్పీడ్ రిపోర్ట్")
+        {
+            var report = _perf.BuildSummaryReport();
+            _overlay.ShowStreamingReply(report, isFinal: true);
+            _overlay.SetState(AssistantState.Done, "Timing report ready.");
+            return;
+        }
+
         var gen = Dispatcher.BeginNewRequest();
+        CancelActiveStream();
+        using var streamCts = new CancellationTokenSource();
+        _activeStreamCts = streamCts;
+        var streamCt = streamCts.Token;
+        var trace = _perf.StartTrace(text);
         _speech.AllowOnlineTtsFallback = !OfflinePolicy.IsLocalOnly(_settings);
 
         // Instant <5ms zero-network greeting in Telugu voice (NO slow cloud hop, NO silent screen-only reply!)
@@ -688,8 +763,18 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             _overlay.ShowStreamingReply(greetTe, isFinal: true);
             _overlay.SetState(AssistantState.Done, greetTe);
             _speech.Speak(greetTe);
+            trace.SetRoute("local_greeting");
+            trace.Complete();
+            if (ReferenceEquals(_activeStreamCts, streamCts)) _activeStreamCts = null;
             return;
         }
+
+        // Instant visual feedback the moment the user finishes speaking/typing (never silent!).
+        bool isTeInput = text.Any(ch => ch is >= '\u0C00' and <= '\u0C7F');
+        _overlay.SetState(AssistantState.Thinking, isTeInput ? "సరే, చూస్తున్నాను..." : "Working on it...");
+
+        try
+        {
 
         // 0. Strict LocalOnly OR automatic no-internet fallback inside unified EXE!
         if (!OfflinePolicy.CanUseCloudNow(_settings))
@@ -700,33 +785,90 @@ public sealed class AssistantController : IActionExecutor, IDisposable
                 var replyMsg = onlineCheck.OfflineReplyTe ?? "ఈ పనికి ఇంటర్నెట్ కనెక్షన్ అవసరం.";
                 _overlay.SetState(AssistantState.Done, replyMsg);
                 _speech.Speak(replyMsg);
+                trace.SetRoute("offline_blocked");
+                trace.Complete();
                 return;
             }
 
             // Deterministic local execution works even when NO local LLM is installed!
+            var swOffIntent = Stopwatch.StartNew();
             var offlineLocal = CommandParser.TryParseLocal(text, gen);
+            swOffIntent.Stop();
+            trace.MarkIntentMs(swOffIntent.ElapsedMilliseconds);
             if (offlineLocal is not null)
             {
+                trace.SetRoute("local_rule_offline");
+                var swAct = Stopwatch.StartNew();
                 await Dispatcher.DispatchAsync(offlineLocal);
+                swAct.Stop();
+                trace.AddActionMs(swAct.ElapsedMilliseconds);
+                trace.Complete();
                 return;
             }
 
 #if !NEXPILOT_LOCAL_ONLY
-            // Optional local Ollama server (127.0.0.1:11434, keep_alive=30m, think=false) works with Wi-Fi OFF!
+            // Local Ollama streaming (127.0.0.1:11434, keep_alive=30m, think=false) works with Wi-Fi OFF!
             if (LocalOllamaClient.IsLocalPortOpen(180))
             {
-                var offModels = await LocalOllamaClient.ListLocalModelsAsync();
-                if (offModels.Count > 0)
+                var offModels = await LocalOllamaClient.ListLocalModelsAsync(ct: streamCt);
+                var smallModel = OllamaModelSelector.SelectSmallIntentTag(offModels);
+                if (smallModel is not null)
                 {
-                    _overlay.SetState(AssistantState.Thinking, $"Local Ollama ({offModels[0]})...");
-                    var olOff = await LocalOllamaClient.ChatAsync(offModels[0], text,
-                        "You are NexPilot, a WINDOWS DESKTOP assistant (NOT a mobile phone). You CAN open apps, click buttons, and edit files locally. Never say you cannot control a mobile phone, device, or computer. Be brief and helpful in the user's single language (Telugu or English) in plain spoken sentences.");
-                    if (olOff.Ok && !string.IsNullOrWhiteSpace(olOff.Text))
+                    trace.SetRoute("ollama_stream_offline");
+                    var swMod = Stopwatch.StartNew();
+                    var offStreamBuf = new System.Text.StringBuilder();
+                    var offSpeaker = new SentenceStreamSplitter();
+                    bool offSpokeAny = false;
+                    var offActions = new List<Task>();
+                    var olOff = await LocalOllamaClient.StreamChatAsync(
+                        smallModel,
+                        text,
+                        "You are NexPilot, a concise WINDOWS DESKTOP assistant (not a phone). Reply in 1-2 short natural spoken sentences in the user's language (Telugu or English).",
+                        delta =>
+                        {
+                            offStreamBuf.Append(delta);
+                            var cur = offStreamBuf.ToString();
+                            if (!cur.TrimStart().StartsWith('{'))
+                            {
+                                _overlay.ShowStreamingReply(cur, isFinal: false);
+                                foreach (var s in offSpeaker.Push(delta))
+                                {
+                                    if (!offSpokeAny)
+                                    {
+                                        offSpokeAny = true;
+                                        _overlay.SetState(AssistantState.Speaking, s);
+                                    }
+                                    _speech.EnqueueSentence(SanitizeTextOnlyRefusal(s, text));
+                                }
+                            }
+                        },
+                        onCompleteLine: line =>
+                        {
+                            var lineProp = OllamaModelSelector.ParseActionLine(line, gen);
+                            if (lineProp is not null)
+                                offActions.Add(DispatchSequentiallyAsync(lineProp, streamCt));
+                        },
+                        onFirstToken: () => trace.MarkFirstToken(),
+                        ct: streamCt,
+                        numPredict: 200);
+                    if (offActions.Count > 0) await Task.WhenAll(offActions);
+                    swMod.Stop();
+                    trace.MarkModelMs(swMod.ElapsedMilliseconds);
+                    if (olOff.Ok && (offActions.Count > 0 || !string.IsNullOrWhiteSpace(olOff.Text)))
                     {
-                        var cleanOff = SanitizeTextOnlyRefusal(olOff.Text, text);
-                        _overlay.ShowStreamingReply(cleanOff, isFinal: true);
-                        _overlay.SetState(AssistantState.Done, cleanOff);
-                        _speech.Speak(cleanOff);
+                        if (offActions.Count == 0)
+                        {
+                            var cleanOff = SanitizeTextOnlyRefusal(olOff.Text, text);
+                            _overlay.ShowStreamingReply(cleanOff, isFinal: true);
+                            foreach (var tail in offSpeaker.Flush())
+                            {
+                                if (!offSpokeAny) { offSpokeAny = true; _overlay.SetState(AssistantState.Speaking, cleanOff); }
+                                _speech.EnqueueSentence(SanitizeTextOnlyRefusal(tail, text));
+                            }
+                            if (!offSpokeAny) _speech.Speak(cleanOff);
+                            _overlay.SetState(AssistantState.Done, cleanOff);
+                        }
+                        trace.Complete();
                         return;
                     }
                 }
@@ -773,13 +915,111 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             return;
         }
 
-        // 1. Direct local deterministic routing (works offline with ZERO API key!)
+        // 1. Direct local deterministic routing (0 model call, 0 screenshot, <5ms!)
+        var swIntent = Stopwatch.StartNew();
         var local = CommandParser.TryParseLocal(text, gen);
+        swIntent.Stop();
+        trace.MarkIntentMs(swIntent.ElapsedMilliseconds);
         if (local is not null)
         {
+            trace.SetRoute("local_rule");
+            var swAct = Stopwatch.StartNew();
             await Dispatcher.DispatchAsync(local);
+            swAct.Stop();
+            trace.AddActionMs(swAct.ElapsedMilliseconds);
+            trace.Complete();
             return;
         }
+
+        // Parallel screen capture ONLY when the command actually needs visual/screen context (downscaled 960px, 1.5s cached!)
+        Task<ScreenCaptureResult?>? parallelShot = OllamaModelSelector.NeedsScreenCapture(text)
+            ? Task.Run<ScreenCaptureResult?>(() =>
+            {
+                try { return ScreenHelper.CaptureCachedOrFresh(maxWidth: 960, jpegQuality: 72, maxAgeMs: 1500); }
+                catch { return null; }
+            }, streamCt)
+            : null;
+
+#if !NEXPILOT_LOCAL_ONLY
+        // 1a. Local-first Ollama streaming (vision-aware when screen capture was requested; zero API key required!).
+        bool isEmailQuickCheck = text.Contains("mail", StringComparison.OrdinalIgnoreCase) ||
+                                 text.Contains("మెయిల్", StringComparison.OrdinalIgnoreCase) ||
+                                 text.Contains("ఈమెయిల్", StringComparison.OrdinalIgnoreCase);
+        if (!isEmailQuickCheck && !OllamaModelSelector.IsHeavyTask(text) && LocalOllamaClient.IsLocalPortOpen(160))
+        {
+            var localList = await LocalOllamaClient.ListLocalModelsAsync(ct: streamCt);
+            ScreenCaptureResult? capturedForLocal = parallelShot is not null ? await parallelShot : null;
+            var visionTag = capturedForLocal is not null ? OllamaModelSelector.SelectVisionTag(localList) : null;
+            var fastTag = visionTag ?? OllamaModelSelector.SelectSmallIntentTag(localList);
+            if (fastTag is not null)
+            {
+                trace.SetRoute(visionTag is not null ? "ollama_vision_stream" : "ollama_stream");
+                var swLocal = Stopwatch.StartNew();
+                var localBuf = new System.Text.StringBuilder();
+                var localSpeaker = new SentenceStreamSplitter();
+                bool localSpokeAny = false;
+                var queuedActions = new List<Task>();
+                const string shortSysPrompt =
+                    "You are NexPilot, a fast Windows desktop assistant (not a phone). " +
+                    "If the user wants an action, emit ONE JSON line per step: {\"action\":\"open_app|open_site|switch_tab|scroll|click|double_click|right_click|move_mouse|drag_mouse|type_text|press_key|system_volume|system_brightness|window_action\",\"target\":\"...\",\"targetTo\":\"...\",\"url\":\"...\",\"text\":\"...\",\"direction\":\"...\",\"amount\":3}. " +
+                    "Prefer direct tools (open_app, open_site, switch_tab, press_key) over clicks. " +
+                    "Otherwise answer in 1-2 short natural spoken sentences in the user's language (Telugu or English).";
+                void OnLocalDelta(string delta)
+                {
+                    localBuf.Append(delta);
+                    var cur = localBuf.ToString();
+                    if (!cur.TrimStart().StartsWith('{'))
+                    {
+                        _overlay.ShowStreamingReply(cur, isFinal: false);
+                        foreach (var s in localSpeaker.Push(delta))
+                        {
+                            if (!localSpokeAny)
+                            {
+                                localSpokeAny = true;
+                                _overlay.SetState(AssistantState.Speaking, s);
+                            }
+                            _speech.EnqueueSentence(SanitizeTextOnlyRefusal(s, text));
+                        }
+                    }
+                }
+                void OnLocalLine(string line)
+                {
+                    var stepProp = OllamaModelSelector.ParseActionLine(line, gen);
+                    if (stepProp is not null)
+                        queuedActions.Add(DispatchSequentiallyAsync(stepProp, streamCt));
+                }
+
+                var localStream = capturedForLocal is not null && visionTag is not null
+                    ? await LocalOllamaClient.StreamVisionChatAsync(
+                        visionTag, capturedForLocal.JpegBytes, text, shortSysPrompt,
+                        OnLocalDelta, OnLocalLine, () => trace.MarkFirstToken(), streamCt, numPredict: 180, jsonMode: false)
+                    : await LocalOllamaClient.StreamChatAsync(
+                        fastTag, text, shortSysPrompt,
+                        OnLocalDelta, OnLocalLine, () => trace.MarkFirstToken(), streamCt, numPredict: 160);
+                if (queuedActions.Count > 0) await Task.WhenAll(queuedActions);
+                swLocal.Stop();
+                trace.MarkModelMs(swLocal.ElapsedMilliseconds);
+                if (localStream.Ok && (queuedActions.Count > 0 || !string.IsNullOrWhiteSpace(localStream.Text)))
+                {
+                    if (queuedActions.Count == 0)
+                    {
+                        var cleanLocal = SanitizeTextOnlyRefusal(localStream.Text, text);
+                        _overlay.ShowStreamingReply(cleanLocal, isFinal: true);
+                        foreach (var tail in localSpeaker.Flush())
+                        {
+                            if (!localSpokeAny) { localSpokeAny = true; _overlay.SetState(AssistantState.Speaking, cleanLocal); }
+                            _speech.EnqueueSentence(SanitizeTextOnlyRefusal(tail, text));
+                        }
+                        if (!localSpokeAny) _speech.Speak(cleanLocal);
+                        _overlay.SetState(AssistantState.Done, cleanLocal);
+                    }
+                    trace.Complete();
+                    return;
+                }
+            }
+        }
+#endif
+        _ = parallelShot;
 
         // 1b. Shared Supabase Workflows / Macros (0 AI API calls!)
         var matchedWf = SupabaseClient.TryMatchWorkflow(_cachedWorkflows, text);
@@ -883,18 +1123,45 @@ public sealed class AssistantController : IActionExecutor, IDisposable
 #if !NEXPILOT_LOCAL_ONLY
         if (byokList.Count == 0 && !gemAuth.HasAny && !isEmailRequest && LocalOllamaClient.IsLocalPortOpen(180))
         {
-            var localModels = await LocalOllamaClient.ListLocalModelsAsync();
-            if (localModels.Count > 0)
+            var localModels = await LocalOllamaClient.ListLocalModelsAsync(ct: streamCt);
+            var fallbackTag = OllamaModelSelector.SelectVisionTag(localModels) ?? OllamaModelSelector.SelectSmallIntentTag(localModels);
+            if (!string.IsNullOrWhiteSpace(fallbackTag))
             {
-                _overlay.SetState(AssistantState.Thinking, $"Local Ollama ({localModels[0]})...");
-                var olRes = await LocalOllamaClient.ChatAsync(localModels[0], text,
-                    "You are NexPilot, a WINDOWS DESKTOP assistant (NOT a mobile phone). You CAN open apps, click buttons, and edit files locally. Never say you cannot control a mobile phone, device, or computer. Be brief and helpful in the user's single language (Telugu or English) in plain spoken sentences.");
+                trace.SetRoute("ollama_stream_fallback");
+                _overlay.SetState(AssistantState.Thinking, $"Local Ollama ({fallbackTag})...");
+                var fbBuf = new System.Text.StringBuilder();
+                var fbSpeaker = new SentenceStreamSplitter();
+                bool fbSpokeAny = false;
+                var olRes = await LocalOllamaClient.StreamChatAsync(
+                    fallbackTag,
+                    text,
+                    "You are NexPilot, a WINDOWS DESKTOP assistant (NOT a mobile phone). You CAN open apps, click buttons, and edit files locally. Be brief and helpful in 1-2 short natural spoken sentences in the user's language (Telugu or English).",
+                    delta =>
+                    {
+                        fbBuf.Append(delta);
+                        var cur = fbBuf.ToString();
+                        _overlay.ShowStreamingReply(cur, isFinal: false);
+                        foreach (var s in fbSpeaker.Push(delta))
+                        {
+                            if (!fbSpokeAny) { fbSpokeAny = true; _overlay.SetState(AssistantState.Speaking, s); }
+                            _speech.EnqueueSentence(SanitizeTextOnlyRefusal(s, text));
+                        }
+                    },
+                    onFirstToken: () => trace.MarkFirstToken(),
+                    ct: streamCt,
+                    numPredict: 220);
                 if (olRes.Ok && !string.IsNullOrWhiteSpace(olRes.Text))
                 {
                     var cleanOl = SanitizeTextOnlyRefusal(olRes.Text, text);
                     _overlay.ShowStreamingReply(cleanOl, isFinal: true);
+                    foreach (var tail in fbSpeaker.Flush())
+                    {
+                        if (!fbSpokeAny) { fbSpokeAny = true; _overlay.SetState(AssistantState.Speaking, cleanOl); }
+                        _speech.EnqueueSentence(SanitizeTextOnlyRefusal(tail, text));
+                    }
+                    if (!fbSpokeAny) _speech.Speak(cleanOl);
                     _overlay.SetState(AssistantState.Done, cleanOl);
-                    _speech.Speak(cleanOl);
+                    trace.Complete();
                     return;
                 }
             }
@@ -945,10 +1212,18 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         }
 
         var streamed = new System.Text.StringBuilder();
+        var cloudSpeaker = new SentenceStreamSplitter();
+        bool cloudSpokeAny = false;
         void OnStreamDelta(string delta)
         {
+            trace.MarkFirstToken();
             streamed.Append(delta);
             _overlay.ShowStreamingReply(streamed.ToString(), isFinal: false);
+            foreach (var s in cloudSpeaker.Push(delta))
+            {
+                if (!cloudSpokeAny) { cloudSpokeAny = true; _overlay.SetState(AssistantState.Speaking, s); }
+                _speech.EnqueueSentence(SanitizeTextOnlyRefusal(s, text));
+            }
         }
 
         GeminiTextResult reply = new(false, "", "AI request failed.");
@@ -956,6 +1231,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         foreach (var cand in byokList)
         {
             streamed.Clear();
+            cloudSpeaker.Reset();
             reply = cand.Profile.Kind == AiProviderKind.Gemini
                 ? await _gemini.StreamTextAsync(cand.ApiKey!, cand.Model, text, OnStreamDelta, "You are NexPilot, a Windows desktop AI assistant that CAN control the screen, click buttons, open apps, and edit media. Never claim you cannot click or control the screen. Be brief and helpful in the user's single language (Telugu or English) in plain spoken sentences.")
                 : await _multiAi.StreamTextAsync(cand.Profile, cand.ApiKey, cand.BaseUrl, cand.Model, text, OnStreamDelta, "You are NexPilot, a Windows desktop AI assistant that CAN control the screen, click buttons, open apps, and edit media. Never claim you cannot click or control the screen. Be brief and helpful in the user's single language (Telugu or English) in plain spoken sentences.");
@@ -970,6 +1246,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         }
         if (!reply.Ok && streamed.Length == 0 && !string.IsNullOrWhiteSpace(gemAuth.ProxyUrl) && !string.IsNullOrWhiteSpace(gemAuth.ProxyToken))
         {
+            cloudSpeaker.Reset();
             reply = await _gemini.StreamTextViaProxyAsync(gemAuth.ProxyUrl!, gemAuth.ProxyToken!, text, OnStreamDelta);
             winnerLabel = "proxy";
         }
@@ -979,10 +1256,17 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             var answer = SanitizeTextOnlyRefusal(rawAnswer, text);
             AppLogger.Info("TextAI", $"provider={winnerLabel} len={answer.Length}");
             _overlay.ShowStreamingReply(answer, isFinal: true);
+            foreach (var tail in cloudSpeaker.Flush())
+            {
+                if (!cloudSpokeAny) { cloudSpokeAny = true; _overlay.SetState(AssistantState.Speaking, answer); }
+                _speech.EnqueueSentence(SanitizeTextOnlyRefusal(tail, text));
+            }
+            if (!cloudSpokeAny) _speech.Speak(answer);
             _overlay.SetState(AssistantState.Done, answer);
-            _speech.Speak(answer);
             if (sb.Ready && _settings.SupabaseCachePublicQa && answer == rawAnswer)
                 _ = _supabase.SaveKnowledgeAsync(sb.Url!, sb.AnonKey!, text, answer, _settings.DefaultLanguage);
+            trace.SetRoute($"cloud_{winnerLabel}");
+            trace.Complete();
         }
         else
         {
@@ -991,6 +1275,20 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             _overlay.ShowTransientNote(err, 3200);
             _overlay.SetState(AssistantState.Error, err);
             _speech.Speak(err);
+            trace.SetRoute("cloud_error");
+            trace.Complete();
+        }
+        }
+        catch (OperationCanceledException)
+        {
+            _overlay.SetState(AssistantState.Interrupted, "Cancelled.");
+            trace.SetRoute("cancelled");
+            trace.Complete();
+        }
+        finally
+        {
+            trace.Complete();
+            if (ReferenceEquals(_activeStreamCts, streamCts)) _activeStreamCts = null;
         }
     }
 
@@ -1254,29 +1552,93 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             SettingsChanged?.Invoke(_settings);
         }
 
-        if (!OfflinePolicy.AllowsNetwork(_settings))
-            return new ActionResult(false, AssistantState.Error, "Multi-step cloud agent goals are disabled in Offline Local-Only mode.", "offline_blocked");
+        bool hasLocalOllama = false;
+        string? localVisionModel = null;
+        string? localTextModel = null;
+#if !NEXPILOT_LOCAL_ONLY
+        if (LocalOllamaClient.IsLocalPortOpen(180))
+        {
+            var models = await LocalOllamaClient.ListLocalModelsAsync(ct: ct);
+            localVisionModel = OllamaModelSelector.SelectVisionTag(models);
+            localTextModel = OllamaModelSelector.SelectSmallIntentTag(models);
+            hasLocalOllama = !string.IsNullOrWhiteSpace(localVisionModel) || !string.IsNullOrWhiteSpace(localTextModel);
+        }
+#endif
 
-        var cs = await GetCentralSessionAsync();
+        var cs = OfflinePolicy.AllowsNetwork(_settings) ? await GetCentralSessionAsync() : (Url: (string?)null, AnonKey: (string?)null, AccessToken: (string?)null, UserId: (string?)null, Ready: false);
         var active = GetActiveTextAiAuth();
         var gemAuth = GetGeminiAuth();
         bool useMulti = active.Profile.Kind != AiProviderKind.Gemini && active.Ready;
-        if (!cs.Ready && (_settings.CentralManagedMode || (!useMulti && !gemAuth.HasAny)))
-            return new ActionResult(false, AssistantState.Error, "Please sign in to your NexPilot account in Settings for multi-step AI goals.");
+        bool hasCloud = OfflinePolicy.AllowsNetwork(_settings) && (cs.Ready || (!_settings.CentralManagedMode && (useMulti || gemAuth.HasAny)));
+        if (!hasLocalOllama && !hasCloud)
+            return new ActionResult(false, AssistantState.Error, "Start Ollama locally (zero API keys needed) or configure an optional API key inside Advanced Settings for multi-step AI goals.");
 
         async Task<GeminiTextResult> AskPlanner(string sys, string prompt, CancellationToken token)
         {
+#if !NEXPILOT_LOCAL_ONLY
+            if (!string.IsNullOrWhiteSpace(localTextModel))
+            {
+                var ol = await LocalOllamaClient.StreamChatAsync(localTextModel, prompt, sys, _ => { }, ct: token, numPredict: 320, jsonMode: true);
+                if (ol.Ok) return new GeminiTextResult(true, ol.Text, null);
+            }
+#endif
             if (cs.Ready)
                 return await _central.PlanAsync(cs.Url!, cs.AnonKey!, cs.AccessToken!, sys, prompt, token);
             if (useMulti)
                 return await _multiAi.GenerateTextAsync(active.Profile, active.ApiKey, active.BaseUrl, active.Model, prompt, sys, token, maxTokens: 512);
             if (!string.IsNullOrWhiteSpace(gemAuth.ApiKey))
                 return await _gemini.GenerateTextAsync(gemAuth.ApiKey, _settings.TextModel, prompt, sys, token, responseMimeType: "application/json", maxOutputTokens: 600);
-            return await _gemini.GenerateTextViaProxyAsync(gemAuth.ProxyUrl!, gemAuth.ProxyToken!, $"{sys}\n\n{prompt}", token);
+            if (!string.IsNullOrWhiteSpace(gemAuth.ProxyUrl) && !string.IsNullOrWhiteSpace(gemAuth.ProxyToken))
+                return await _gemini.GenerateTextViaProxyAsync(gemAuth.ProxyUrl!, gemAuth.ProxyToken!, $"{sys}\n\n{prompt}", token);
+            return new GeminiTextResult(false, "", "No local Ollama or cloud planner available.");
         }
 
-        var agent = new AgentLoopService(Dispatcher, AskPlanner, (st, msg) => _overlay.SetState(st, msg), _settings.MaxAgentSteps, ControlState, () => IsFastestSpeed);
+        async Task<GeminiTextResult> AskVisionPlanner(byte[]? jpegBytes, string sys, string prompt, CancellationToken token)
+        {
+#if !NEXPILOT_LOCAL_ONLY
+            if (jpegBytes is { Length: > 0 } && !string.IsNullOrWhiteSpace(localVisionModel))
+            {
+                var olVis = await LocalOllamaClient.StreamVisionChatAsync(localVisionModel, jpegBytes, prompt, sys, _ => { }, ct: token, numPredict: 320, jsonMode: true);
+                if (olVis.Ok) return new GeminiTextResult(true, olVis.Text, null);
+                AppLogger.Warn("AgentVision", $"Local vision step failed ({localVisionModel}): {olVis.Error}");
+            }
+#endif
+            return await AskPlanner(sys, prompt, token);
+        }
+
+        bool ConfirmSensitiveAction(string desc)
+        {
+            bool allowed = false;
+            System.Windows.Application.Current?.Dispatcher.Invoke(() =>
+            {
+                var ans = System.Windows.MessageBox.Show(
+                    $"NexPilot paused before a sensitive action:\n\n{desc}\n\nAllow this action?",
+                    "NexPilot Safety Confirmation",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Warning,
+                    MessageBoxResult.No);
+                allowed = ans == MessageBoxResult.Yes;
+            });
+            if (allowed)
+            {
+                _lastApprovedSensitiveTarget = desc;
+                _lastApprovedSensitiveUntilUtc = DateTimeOffset.UtcNow.AddSeconds(12);
+            }
+            return allowed;
+        }
+
+        var agent = new AgentLoopService(
+            Dispatcher,
+            AskPlanner,
+            (st, msg) => _overlay.SetState(st, msg),
+            _settings.MaxAgentSteps,
+            ControlState,
+            () => IsFastestSpeed,
+            askVisionPlannerAsync: AskVisionPlanner,
+            onStatusCue: (x, y, label) => _cue.ShowLiveAgentStatus(x, y, label),
+            confirmSensitive: ConfirmSensitiveAction);
         var run = await agent.RunGoalAsync(goal, Dispatcher.CurrentGeneration, ct);
+        _cue.HideActionFeedbackKeepCursor();
 
         // Optional private task history sync to Supabase (ONLY when user signed in + opted in)
         if (_settings.SupabaseSyncHistory)
@@ -1398,19 +1760,19 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             return new ActionResult(editRun.Ok, editRun.Ok ? AssistantState.Done : AssistantState.Error, editRun.Message, editRun.Ok ? null : "blender_edit_failed");
         }
 
-        // 0b. Explicit legacy studio presets ONLY when explicitly named (never hijack "arrow" or "title" broadly!)
+        // 0b. Fast verified studio templates (all local parametric objects + VFX build cleanly in ~2-4s in ONE live Blender window!)
         var detectedKind = BlenderAutomation.DetectTemplateKind(safePrompt);
-        if ((detectedKind == "cinematic_title" && (safePrompt.Contains("ramayan", StringComparison.OrdinalIgnoreCase) || safePrompt.Contains("రామాయణ", StringComparison.Ordinal))) ||
-            detectedKind == "dragon" ||
-            (detectedKind == "humanoid" && (safePrompt.Contains("knight", StringComparison.OrdinalIgnoreCase) || safePrompt.Contains("rig", StringComparison.OrdinalIgnoreCase) || safePrompt.Contains("walk cycle", StringComparison.OrdinalIgnoreCase) || safePrompt.Contains("armature", StringComparison.OrdinalIgnoreCase) || safePrompt.Contains("నైట్", StringComparison.Ordinal))))
+        if (detectedKind is "chair" or "vfx" or "car" or "house" or "city" or "tree" or "rocket" or "game_level" or "room" or "dragon" or
+            "humanoid" ||
+            (detectedKind == "cinematic_title" && (safePrompt.Contains("ramayan", StringComparison.OrdinalIgnoreCase) || safePrompt.Contains("రామాయణ", StringComparison.Ordinal))))
         {
             var presetBuilt = BlenderAutomation.BuildProceduralSceneScript(safePrompt, projectDir, exportGlb: true, renderPreviewPath: previewPath);
             var presetRun = await BlenderAutomation.ExecuteScriptAsync(presetBuilt.Script, backgroundRender ? previewPath : presetBuilt.BlendPath, backgroundRender, ct, projectDir, presetBuilt.GlbPath);
             if (presetRun.Ok && !backgroundRender)
             {
-                await Task.Delay(150, ct);
+                await Task.Delay(120, ct);
                 _apps.TryFocusExistingWindow("Blender");
-                return new ActionResult(true, AssistantState.Done, $"Opened Blender and built your high-precision {presetBuilt.TemplateKind} studio scene (.blend and .glb saved).");
+                return new ActionResult(true, AssistantState.Done, presetRun.Message);
             }
             return new ActionResult(presetRun.Ok, presetRun.Ok ? AssistantState.Done : AssistantState.Error, presetRun.Message, presetRun.Ok ? null : "blender_failed");
         }
@@ -1892,25 +2254,20 @@ public sealed class AssistantController : IActionExecutor, IDisposable
 
     private async Task<bool> MoveHoverAndClickAsync(int px, int py, Rect highlightRect, string button, CancellationToken ct, int steps = 8, string? label = null)
     {
-        // Glide ONLY the digital Skydive-style cursor onto the target without moving the user's real hardware mouse!
+        // Glide digital Skydive-style cursor onto target, then execute a REAL hover+press+release mouse click
+        // (works accurately across VN Editor/Qt, CapCut, Blender, Chrome, Edge, Electron, and Win32 apps!).
         bool fast = IsFastestSpeed;
-        int effSteps = fast ? 3 : 5;
-        int stepDelay = fast ? 2 : 4;
-        int dwellMs = fast ? 25 : 45;
-        int startX = px - 90;
-        int startY = py - 60;
-        try
+        int effSteps = fast ? 3 : 6;
+        int stepDelay = fast ? 2 : 8;
+        int dwellMs = fast ? 14 : 28;
+        int startX = px - 80;
+        int startY = py - 50;
+        var lastTip = _cue.GetLastTipPhysicalPoint();
+        if (lastTip is not null)
         {
-            _cue.Dispatcher.Invoke(() =>
-            {
-                if (!double.IsNaN(_cue.Left) && !double.IsNaN(_cue.Top))
-                {
-                    startX = (int)Math.Round(_cue.Left + 10);
-                    startY = (int)Math.Round(_cue.Top + 10);
-                }
-            });
+            startX = lastTip.Value.X;
+            startY = lastTip.Value.Y;
         }
-        catch { }
         for (int i = 1; i <= effSteps; i++)
         {
             ct.ThrowIfCancellationRequested();
@@ -1922,16 +2279,14 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             if (stepDelay > 0) await Task.Delay(stepDelay, ct);
         }
         var verb = button switch { "double" => "Double-clicking", "right" => "Right-clicking", _ => "Clicking" };
-        var shortLabel = string.IsNullOrWhiteSpace(label) ? $"{verb}..." : $"{verb} {(label.Length > 30 ? label[..30] + "..." : label)}";
+        var shortLabel = string.IsNullOrWhiteSpace(label) ? $"{verb}..." : $"{verb} {(label.Length > 28 ? label[..28] + "..." : label)}";
         _cue.ShowCursorClickAt(px, py, shortLabel, button);
-        _overlay.ShowTransientNote(shortLabel, fast ? 320 : 450);
-        await Task.Delay(dwellMs, ct);
+        _overlay.ShowTransientNote(shortLabel, fast ? 280 : 420);
+        if (dwellMs > 0) await Task.Delay(dwellMs, ct);
 
-        // Try direct UI Automation Invoke/Toggle/Select first (ZERO real mouse movement!),
-        // then fall back to instant click + restore real hardware cursor position in finally.
-        bool invoked = await Task.Run(() => UiAutomationHelper.TryInvokeAtPoint(px, py, button), ct);
-        if (!invoked)
-            Win32Interop.ClickWithRealCursorRestore(px, py, button);
+        // Always perform a REAL physical mouse click (MOVE -> 28ms hover -> 18ms hold -> UP -> restore)
+        // so custom GPU/Qt/Canvas buttons in VN Editor, Blender, and browsers register every click faithfully!
+        await Task.Run(() => Win32Interop.ClickWithRealCursorRestore(px, py, button), ct);
         return true;
     }
 
@@ -2048,6 +2403,32 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             }
         }
 
+        // Safety confirmation gate before sensitive single clicks (delete, send message, payment)
+        if (SafetyGuard.IsIrreversibleControl(targetDescription))
+        {
+            bool preApproved = DateTimeOffset.UtcNow < _lastApprovedSensitiveUntilUtc &&
+                               !string.IsNullOrWhiteSpace(_lastApprovedSensitiveTarget) &&
+                               (_lastApprovedSensitiveTarget.Contains(targetDescription, StringComparison.OrdinalIgnoreCase) ||
+                                targetDescription.Contains(_lastApprovedSensitiveTarget, StringComparison.OrdinalIgnoreCase));
+            if (!preApproved)
+            {
+                bool confirmed = false;
+                System.Windows.Application.Current?.Dispatcher.Invoke(() =>
+                {
+                    var ans = System.Windows.MessageBox.Show(
+                        $"Confirm sensitive click:\n\n'{targetDescription}'\n\nProceed?",
+                        "NexPilot Safety Confirmation",
+                        MessageBoxButton.YesNo,
+                        MessageBoxImage.Warning,
+                        MessageBoxResult.No);
+                    confirmed = ans == MessageBoxResult.Yes;
+                });
+                if (!confirmed)
+                    return new ActionResult(false, AssistantState.Interrupted, $"Cancelled sensitive action '{targetDescription}'.", "confirmation_declined");
+            }
+            _lastApprovedSensitiveUntilUtc = DateTimeOffset.MinValue;
+        }
+
         // 0. Fast-path: if model tries to click a browser/app icon on the taskbar or desktop, launch/focus directly (<100ms instead of UIA/vision!).
         var lowTarget = targetDescription.ToLowerInvariant();
         if (lowTarget.Contains("taskbar") || lowTarget.Contains("desktop icon"))
@@ -2078,13 +2459,22 @@ public sealed class AssistantController : IActionExecutor, IDisposable
             }
         }
 
-        // 2. Fast local Windows.Media.Ocr bounding-box match (ALWAYS runs BEFORE cloud vision!
-        //    Handles Qt/GPU-rendered apps like VN Editor, CapCut, DaVinci, Blender, dark tiles with ZERO API quota/503!).
-        var ocrShot = ScreenHelper.CaptureActiveScreen();
+        // 2. Fast local Windows.Media.Ocr bounding-box match (960px first, sharp 1280px retry for small VN/Blender labels!).
+        var ocrShot = ScreenHelper.CaptureCachedOrFresh(maxWidth: 960, jpegQuality: 74, maxAgeMs: 1200);
         if (ocrShot is not null)
         {
             var ocrCapRect = new Rect(ocrShot.ScreenBounds.Left, ocrShot.ScreenBounds.Top, ocrShot.ScreenBounds.Width, ocrShot.ScreenBounds.Height);
             var ocrHit = await ScreenHelper.FindTextBoundsWithWindowsOcrAsync(ocrShot.JpegBytes, targetDescription, ocrCapRect, ct);
+            if (!ocrHit.Found)
+            {
+                var sharpShot = ScreenHelper.CaptureActiveScreen(maxWidth: 1280, jpegQuality: 85);
+                if (sharpShot is not null)
+                {
+                    ocrShot = sharpShot;
+                    var sharpRect = new Rect(sharpShot.ScreenBounds.Left, sharpShot.ScreenBounds.Top, sharpShot.ScreenBounds.Width, sharpShot.ScreenBounds.Height);
+                    ocrHit = await ScreenHelper.FindTextBoundsWithWindowsOcrAsync(sharpShot.JpegBytes, targetDescription, sharpRect, ct);
+                }
+            }
             if (ocrHit.Found && ocrHit.ScreenRect is not null)
             {
                 var or = ocrHit.ScreenRect.Value;
@@ -2232,7 +2622,7 @@ public sealed class AssistantController : IActionExecutor, IDisposable
         }
 
         // 2. Local Windows.Media.Ocr lookup (handles dark Qt/GPU apps like VN, CapCut, DaVinci, Blender!)
-        var ocrShot = ScreenHelper.CaptureActiveScreen();
+        var ocrShot = ScreenHelper.CaptureCachedOrFresh(maxWidth: 960, jpegQuality: 72, maxAgeMs: 1500);
         if (ocrShot is not null)
         {
             var ocrCapRect = new Rect(ocrShot.ScreenBounds.Left, ocrShot.ScreenBounds.Top, ocrShot.ScreenBounds.Width, ocrShot.ScreenBounds.Height);

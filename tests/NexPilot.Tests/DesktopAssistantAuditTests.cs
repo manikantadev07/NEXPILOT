@@ -28,7 +28,7 @@ public sealed class DesktopAssistantAuditTests
         Assert.Contains("Fill=\"#0A0A0A\"", cueXaml);
         Assert.Contains("Stroke=\"#FFFFFF\"", cueXaml);
         Assert.Contains("StrokeLineJoin=\"Round\"", cueXaml);
-        Assert.Contains("CenterX=\"10\" CenterY=\"10\"", cueXaml);
+        Assert.Contains("CenterX=\"6\" CenterY=\"6\"", cueXaml);
         Assert.Contains("IsHitTestVisible=\"False\"", cueXaml);
 
         // Old feather/sparkle geometry removed
@@ -70,8 +70,6 @@ public sealed class DesktopAssistantAuditTests
     public void AnnotationsAndPermissions_AreExplicitlyClearableAndRevocable()
     {
         var root = FindRepoRoot();
-        var ovXaml = File.ReadAllText(Path.Combine(root, "src", "NexPilot.App", "OverlayWindow.xaml"));
-        var ovCs = File.ReadAllText(Path.Combine(root, "src", "NexPilot.App", "OverlayWindow.xaml.cs"));
         var appCs = File.ReadAllText(Path.Combine(root, "src", "NexPilot.App", "App.xaml.cs"));
         var cueCs = File.ReadAllText(Path.Combine(root, "src", "NexPilot.App", "CueWindow.xaml.cs"));
         var setXaml = File.ReadAllText(Path.Combine(root, "src", "NexPilot.App", "SettingsWindow.xaml"));
@@ -79,9 +77,10 @@ public sealed class DesktopAssistantAuditTests
         var launchXaml = File.ReadAllText(Path.Combine(root, "src", "NexPilot.App", "LaunchWindow.xaml"));
         var launchCs = File.ReadAllText(Path.Combine(root, "src", "NexPilot.App", "LaunchWindow.xaml.cs"));
 
-        Assert.Contains("Header=\"Clear annotations\"", ovXaml);
-        Assert.Contains("ClearAnnotationsRequested", ovCs);
+        Assert.Contains("Header=\"Clear annotations\"", launchXaml);
+        Assert.Contains("ClearAnnotationsRequested", launchCs);
         Assert.Contains("_overlay.ClearAnnotationsRequested += () => _cue.ClearAnnotations();", appCs);
+        Assert.Contains("_launchWindow.ClearAnnotationsRequested += () => _cue.ClearAnnotations();", appCs);
         Assert.Contains("public void ClearAnnotations()", cueCs);
 
         Assert.Contains("x:Name=\"VisualSharingCheck\"", setXaml);
@@ -331,7 +330,7 @@ public sealed class DesktopAssistantAuditTests
         Assert.Contains("ResolveWritableOutputDir", File.ReadAllText(Path.Combine(root, "src", "NexPilot.App", "BlenderAutomation.cs")));
 
         var manifest = File.ReadAllText(Path.Combine(root, "packaging", "msix", "AppxManifest.xml"));
-        Assert.Contains("Version=\"18.9.0.0\"", manifest);
+        Assert.Contains("Version=\"19.1.0.0\"", manifest);
         Assert.Contains("REPLACE_WITH_STORE_IDENTITY_NAME", manifest);
         Assert.DoesNotContain("AIza", manifest);
 

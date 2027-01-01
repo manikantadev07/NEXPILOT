@@ -99,9 +99,27 @@ public static class SafetyGuard
 
     private static readonly string[] IrreversibleActions =
     [
-        "send", "పంపు", "delete permanently", "permanently delete", "pay now",
-        "purchase", "buy now", "confirm payment", "transfer", "wire money", "format disk", "uninstall"
+        "send", "send message", "send email", "పంపు", "పంపండి", "మెసేజ్ పంపు",
+        "delete permanently", "permanently delete", "delete file", "delete folder", "delete",
+        "empty recycle bin", "remove file", "డిలీట్", "తొలగించు",
+        "pay now", "pay ", "checkout", "place order", "purchase", "buy now", "confirm payment",
+        "transfer", "wire money", "format disk", "uninstall", "చెల్లించు", "బిల్లు కట్టు", "ఆర్డర్ ప్లేస్"
     ];
+
+    public static bool RequiresSensitiveConfirmation(string? actionName, string? target, string? text = null)
+    {
+        var act = (actionName ?? "").Trim().ToLowerInvariant();
+        if (act is "delete_file" or "send_message" or "send_email" or "make_payment")
+            return true;
+        if (IsIrreversibleControl(target))
+            return true;
+        if (act is "click" or "click_named_control" or "click_screen_target" or "double_click_target" or "press_key")
+        {
+            if (string.Equals(target?.Trim(), "delete", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(text))
+                return true;
+        }
+        return false;
+    }
 
     public static bool IsBlockedProcess(string? processName)
     {

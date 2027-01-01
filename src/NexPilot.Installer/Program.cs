@@ -9,7 +9,7 @@ namespace NexPilot.Installer;
 internal static class Program
 {
     private const string AppName = "NexPilot";
-    private const string Version = "18.9.0";
+    private const string Version = "19.1.0";
     private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\NexPilot";
 
     [STAThread]

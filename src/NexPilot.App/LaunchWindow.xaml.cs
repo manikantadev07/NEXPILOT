@@ -33,6 +33,7 @@ public partial class LaunchWindow : Window
 
     public event Action? StartRequested;
     public event Action<NexPilotSettings>? SettingsUpdated;
+    public event Action? ClearAnnotationsRequested;
 
     public LaunchWindow(NexPilotSettings settings, ICredentialStore creds, bool autoAdvanceSplash = true)
     {
@@ -441,7 +442,7 @@ public partial class LaunchWindow : Window
         SettingsHeaderTitle.Text = page switch
         {
             "shortcuts" => "Shortcuts",
-            "api" => "Custom API Keys",
+            "api" => "Advanced — Optional API Keys",
             _ => "Settings"
         };
         SettingsHeaderSub.Text = page switch
@@ -479,8 +480,8 @@ public partial class LaunchWindow : Window
         SetStopShortcutBox.Text = _settings.StopShortcut;
         MenuShortcutsHint.Text = $"Voice: {_settings.VoiceShortcut} · Stop: {_settings.StopShortcut}";
         MenuApiHint.Text = _settings.CustomApiKeys.Count > 0
-            ? $"{_settings.CustomApiKeys.Count} key(s) saved · Model: Auto"
-            : "Optional — default proxy active automatically";
+            ? $"{_settings.CustomApiKeys.Count} optional key(s) saved · Local AI stays primary"
+            : "Optional fallback only — local offline model needs no API key";
 
         var fbSessRaw = _creds.Read(WindowsCredentialStore.FirebaseSessionTarget);
         var fbSess = string.IsNullOrWhiteSpace(fbSessRaw) ? null : FirebaseAuthClient.ParseAuthResponse(fbSessRaw);
@@ -693,17 +694,42 @@ public partial class LaunchWindow : Window
         SettingsUpdated?.Invoke(_settings);
     }
 
+    private bool HasCompletedResourceSetup()
+    {
+        try
+        {
+            var modelsRoot = OfflineManifest.ResolveModelsRoot(_settings.OfflineModelsDir);
+            if (File.Exists(Path.Combine(modelsRoot, "nex_tier_manifest.json")))
+                return true;
+            if (File.Exists(Path.Combine(modelsRoot, OfflineManifest.Qwen3PlannerFileName)))
+                return true;
+#if !NEXPILOT_LOCAL_ONLY
+            if (LocalOllamaClient.IsLocalPortOpen(160))
+            {
+                // Synchronous lightweight cache check happens asynchronously on Downloads screen too
+                var ollamaDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".ollama", "models", "manifests");
+                if (Directory.Exists(ollamaDir) && Directory.EnumerateFiles(ollamaDir, "*", SearchOption.AllDirectories).Any())
+                    return true;
+            }
+#endif
+        }
+        catch { }
+        return false;
+    }
+
     private void AdvanceAfterSplash()
     {
+        // Splash NEVER auto-starts the Orb!
+        // Flow: Splash -> (Login if needed) -> (Downloads on first run until saved/skipped) -> Start screen (user clicks Start!).
         if (OfflinePolicy.IsLocalOnly(_settings))
         {
-            ShowScreen("start");
+            ShowScreen(HasCompletedResourceSetup() ? "start" : "downloads");
             return;
         }
         var fbRaw = _creds.Read(WindowsCredentialStore.FirebaseSessionTarget);
         var fbSess = string.IsNullOrWhiteSpace(fbRaw) ? null : FirebaseAuthClient.ParseAuthResponse(fbRaw);
         if (_settings.HasCompletedLogin || fbSess is not null)
-            ShowScreen("start");
+            ShowScreen(HasCompletedResourceSetup() ? "start" : "downloads");
         else
             ShowScreen("login");
     }
@@ -915,11 +941,31 @@ public partial class LaunchWindow : Window
 
     private void MoreMenuBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (InternalSettingsScreen.Visibility == Visibility.Visible)
-            ShowScreen("start");
-        else
-            ShowScreen("settings");
+        MenuFastestMode.IsChecked = string.Equals(_settings.SpeedMode, "fastest", StringComparison.OrdinalIgnoreCase);
+        if (MoreMenuBtn.ContextMenu is { } menu)
+        {
+            menu.PlacementTarget = MoreMenuBtn;
+            menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+            menu.IsOpen = true;
+        }
     }
+
+    private void MenuOpenDownloads_Click(object sender, RoutedEventArgs e) => ShowScreen("downloads");
+    private void MenuOpenSettings_Click(object sender, RoutedEventArgs e) => ShowScreen("settings");
+    private void MenuToggleFastestMode_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.SpeedMode = MenuFastestMode.IsChecked ? "fastest" : "default";
+        SettingsUpdated?.Invoke(_settings);
+    }
+    private void MenuClearAnnotations_Click(object sender, RoutedEventArgs e) => ClearAnnotationsRequested?.Invoke();
+    private void MenuShowOrb_Click(object sender, RoutedEventArgs e)
+    {
+        PongDrawer.Visibility = Visibility.Collapsed;
+        PongGame.SetActive(false);
+        Hide();
+        StartRequested?.Invoke();
+    }
+    private void MenuQuitApp_Click(object sender, RoutedEventArgs e) => System.Windows.Application.Current?.Shutdown();
 
     private void CloseInternalSettings_Click(object sender, RoutedEventArgs e) => ShowScreen("start");
 
@@ -1070,15 +1116,61 @@ public partial class LaunchWindow : Window
             _dlUiInitialized = true;
             DlTierCombo.ItemsSource = Enum.GetValues<ResourceTierId>();
             _detectedHw = SystemHardwareProbe.Probe(OfflineManifest.ResolveModelsRoot(_settings.OfflineModelsDir));
-            var autoPlan = ResourceTierPlanner.SelectBestTier(_detectedHw, LocalEngineChoice.PrivateGgufStdio);
+            var defaultEngine = OfflinePolicy.IsCompileTimeLocalOnly ? LocalEngineChoice.PrivateGgufStdio : LocalEngineChoice.OllamaLocal;
+            var autoPlan = ResourceTierPlanner.SelectBestTier(_detectedHw, defaultEngine);
             DlTierCombo.SelectedItem = autoPlan.TierId;
 #if NEXPILOT_LOCAL_ONLY
             DlEngineOllama.IsEnabled = false;
+            DlEngineGguf.IsChecked = true;
             DlStatusDetailText.Text = "Local-Only USB build: internet disabled. Copy staged models via USB or use Standard build.";
+#else
+            _ = DetectOllamaStatusAsync();
 #endif
         }
         RefreshDownloadTierPlan();
     }
+
+#if !NEXPILOT_LOCAL_ONLY
+    private async Task DetectOllamaStatusAsync()
+    {
+        try
+        {
+            var hw = _detectedHw ?? SystemHardwareProbe.Probe(OfflineManifest.ResolveModelsRoot(_settings.OfflineModelsDir));
+            bool installed = LocalOllamaClient.IsInstalled();
+            bool running = LocalOllamaClient.IsLocalPortOpen(200);
+            var models = running ? await LocalOllamaClient.ListLocalModelsAsync() : [];
+            var chosen = OllamaModelSelector.GetPreferredTag(hw);
+            var vision = OllamaModelSelector.SelectVisionTag(models);
+            var small = OllamaModelSelector.SelectSmallIntentTag(models);
+            var hwNote = hw.GpuVramGb is double v && v >= 6.0
+                ? $"NVIDIA {hw.GpuName ?? "GPU"} ({v:0.#} GB VRAM) → {chosen}"
+                : $"CPU mode ({hw.TotalRamGb:0.#} GB RAM) → {chosen}";
+            _ = Dispatcher.BeginInvoke(() =>
+            {
+                if (models.Count > 0)
+                {
+                    var roleNote = vision is not null && !string.Equals(vision, small, StringComparison.OrdinalIgnoreCase)
+                        ? $"Fast: {small ?? models[0]} · Vision: {vision}"
+                        : (vision is not null ? $"Vision + Text: {vision}" : $"Text: {small ?? models[0]}");
+                    DlItemNameText.Text = $"Cached: {roleNote}";
+                    DlStatusDetailText.Text = $"Ollama running — {hwNote}. Zero download needed!";
+                    StartStatusSubtitle.Text = $"Offline AI ready ({small ?? models[0]})";
+                }
+                else if (installed)
+                {
+                    DlItemNameText.Text = $"Ollama installed · {chosen}";
+                    DlStatusDetailText.Text = $"Detected {hwNote}. Click Download Offline Model once to save it locally.";
+                }
+                else
+                {
+                    DlItemNameText.Text = $"One-click Ollama + {chosen}";
+                    DlStatusDetailText.Text = $"Detected {hwNote}. Click Download Offline Model — no API key needed!";
+                }
+            });
+        }
+        catch { }
+    }
+#endif
 
     private void DlEngineOrTierChanged(object sender, RoutedEventArgs e)
     {
@@ -1130,7 +1222,7 @@ public partial class LaunchWindow : Window
             UpdateDlProgressVisual(0);
             DlStatusDetailText.Text = !string.IsNullOrWhiteSpace(_currentTierPlan.Warning)
                 ? _currentTierPlan.Warning
-                : "Choose Download Offline Model, Custom API, or continue with Proxy.";
+                : "Choose Download Offline Model, Advanced — Optional API Keys, or continue with Proxy.";
             DlStartBtn.Content = OfflinePolicy.IsCompileTimeLocalOnly ? "Continue offline" : "Skip — Use Proxy";
         }
     }
@@ -1156,7 +1248,7 @@ public partial class LaunchWindow : Window
         var modelsRoot = OfflineManifest.ResolveModelsRoot(_settings.OfflineModelsDir);
         var (ok, _) = await _downloader.DownloadAndSetupTierAsync(_currentTierPlan, modelsRoot, _settings, p =>
         {
-            Dispatcher.BeginInvoke(() =>
+            _ = Dispatcher.BeginInvoke(() =>
             {
                 DlItemNameText.Text = p.ItemName;
                 DlLiquidRing.SetProgress(p.Percent);
@@ -1188,7 +1280,7 @@ public partial class LaunchWindow : Window
         StartDownloadSpinner(false);
         PongDrawer.Visibility = Visibility.Collapsed;
         PongGame.SetActive(false);
-        ShowScreen("settings");
+        ShowScreen("start");
     }
 
     private void AuthEmailBox_TextChanged(object sender, TextChangedEventArgs e)
@@ -1223,7 +1315,7 @@ public partial class LaunchWindow : Window
     {
         PongDrawer.Visibility = Visibility.Collapsed;
         PongGame.SetActive(false);
-        ShowScreen("settings");
+        ShowScreen("start");
     }
 
     private void SaveInternalSettings_Click(object sender, RoutedEventArgs e)

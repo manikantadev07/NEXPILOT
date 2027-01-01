@@ -294,10 +294,12 @@ public static class BlenderStudioEngine
         }
     }
 
+    private static int _liveBlenderPid;
+
     /// <summary>
-    /// Queues a verified .blend file into the active Blender Live Bridge add-on (undo-safe append),
-    /// or launches visible Blender UI framed in MATERIAL preview shading so the user ALWAYS sees
-    /// their real built model right on screen (never a silent black-box or empty grey cube!).
+    /// Queues a verified .blend file into the active Blender Live Bridge timer (single-window live reload),
+    /// or launches ONE visible Blender UI with the built-in NexPilot Live Bridge timer so ALL future
+    /// models update that exact same window framed in MATERIAL preview (zero duplicate Blender windows!).
     /// </summary>
     public static (bool Ok, string Mode, string Message) OpenInLiveBlender(string blendPath, string? jobId = null)
     {
@@ -306,30 +308,69 @@ public static class BlenderStudioEngine
 
         try
         {
-            // 1. If the user already has Blender open with NexPilot Live Bridge active, stream it live!
+            var queueRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "NexPilot", "BlenderQueue");
+            var inbox = Path.Combine(queueRoot, "inbox");
+            var hbPath = Path.Combine(queueRoot, "heartbeat.json");
+            Directory.CreateDirectory(inbox);
+
+            // If we just launched Blender a moment ago, give its bridge timer a short window to come alive
+            if (!IsLiveAddonRunning() && _liveBlenderPid > 0)
+            {
+                try
+                {
+                    var existing = Process.GetProcessById(_liveBlenderPid);
+                    if (!existing.HasExited)
+                    {
+                        for (int i = 0; i < 6 && !IsLiveAddonRunning(); i++)
+                            Thread.Sleep(250);
+                    }
+                    else
+                    {
+                        _liveBlenderPid = 0;
+                    }
+                }
+                catch { _liveBlenderPid = 0; }
+            }
+
+            // 1. Live single-window reload into the already-open Blender viewport!
             if (IsLiveAddonRunning())
             {
-                var inbox = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "NexPilot", "BlenderQueue", "inbox");
-                Directory.CreateDirectory(inbox);
                 var jid = string.IsNullOrWhiteSpace(jobId) ? $"live-{DateTime.UtcNow:HHmmss}-{Guid.NewGuid():N}"[..16] : jobId;
                 var reqPath = Path.Combine(inbox, $"{DateTime.UtcNow.Ticks}_{jid}.json");
                 var payload = JsonSerializer.Serialize(new { jobId = jid, operation = "loadblend", blendPath });
                 File.WriteAllText(reqPath, payload, new UTF8Encoding(false));
-                return (true, "live_addon", $"Sent {Path.GetFileName(blendPath)} directly into your open Blender viewport.");
+                try
+                {
+                    var hwnd = Win32Interop.FindVisibleWindowByTitleOrProcess("Blender");
+                    if (hwnd != IntPtr.Zero) Win32Interop.ForceForegroundWindow(hwnd);
+                }
+                catch { }
+                return (true, "live_addon", $"Updated {Path.GetFileName(blendPath)} live inside your open Blender window.");
             }
 
-            // 2. Otherwise launch visible Blender UI with the verified .blend framed in MATERIAL preview!
+            // 2. Otherwise launch ONE visible Blender UI loaded with the built-in safe Live Bridge timer!
             var blenderExe = BlenderAutomation.FindBlenderExecutable();
             if (blenderExe is null)
                 return (false, "missing_blender", "Blender executable not found.");
 
-            var helperDir = Path.GetDirectoryName(blendPath) ?? Path.GetTempPath();
-            var focusPy = Path.Combine(helperDir, "nexpilot_focus_viewport.py");
-            const string FocusCode = """
-                import bpy
-                def _np_setup_live_view():
+            var bridgePy = Path.Combine(queueRoot, "nexpilot_live_bridge.py");
+            var inboxEsc = inbox.Replace("\\", "\\\\");
+            var hbEsc = hbPath.Replace("\\", "\\\\");
+            var bridgeCode = $$"""
+                import bpy, json, os, time
+
+                _INBOX = r"{{inboxEsc}}"
+                _HB = r"{{hbEsc}}"
+                os.makedirs(_INBOX, exist_ok=True)
+                _last_hb = 0.0
+
+                def _np_frame_viewport():
                     try:
                         bpy.context.scene.frame_set(1)
+                        bpy.ops.object.select_all(action='DESELECT')
+                        for o in bpy.context.scene.objects:
+                            if o.type == 'MESH' and o.name.lower() not in ('floor', 'ground', 'stage', 'baseground'):
+                                o.select_set(True)
                         for win in bpy.context.window_manager.windows:
                             for area in win.screen.areas:
                                 if area.type == 'VIEW_3D':
@@ -338,21 +379,60 @@ public static class BlenderStudioEngine
                                             sp.shading.type = 'MATERIAL'
                                             sp.shading.use_scene_lights = True
                                             sp.shading.use_scene_world = True
-                                            if bpy.context.scene.camera is not None:
-                                                sp.region_3d.view_perspective = 'CAMERA'
                                     reg = next((r for r in area.regions if r.type == 'WINDOW'), None)
                                     if reg is not None:
                                         with bpy.context.temp_override(window=win, area=area, region=reg):
                                             try:
-                                                bpy.ops.view3d.view_camera()
+                                                bpy.ops.view3d.view_selected()
                                             except Exception:
-                                                bpy.ops.view3d.view_all()
+                                                if bpy.context.scene.camera is not None:
+                                                    bpy.ops.view3d.view_camera()
+                                                else:
+                                                    bpy.ops.view3d.view_all()
                     except Exception:
                         pass
+
+                def _np_poll_inbox():
+                    global _last_hb
+                    now = time.time()
+                    if now - _last_hb >= 1.2:
+                        _last_hb = now
+                        try:
+                            with open(_HB, 'w', encoding='utf-8') as f:
+                                json.dump({"ts": now, "pid": os.getpid()}, f)
+                        except Exception:
+                            pass
+                    try:
+                        files = sorted(f for f in os.listdir(_INBOX) if f.endswith('.json'))
+                        for fname in files:
+                            fpath = os.path.join(_INBOX, fname)
+                            try:
+                                with open(fpath, 'r', encoding='utf-8') as f:
+                                    req = json.load(f)
+                                os.remove(fpath)
+                                bp = req.get("blendPath")
+                                if req.get("operation") == "loadblend" and bp and os.path.isfile(bp):
+                                    bpy.ops.wm.open_mainfile(filepath=bp)
+                                    bpy.app.timers.register(_np_frame_once, first_interval=0.2)
+                            except Exception:
+                                try:
+                                    os.remove(fpath)
+                                except Exception:
+                                    pass
+                    except Exception:
+                        pass
+                    return 0.4
+
+                def _np_frame_once():
+                    _np_frame_viewport()
                     return None
-                bpy.app.timers.register(_np_setup_live_view, first_interval=0.25)
+
+                if not getattr(bpy.app, "_nexpilot_bridge_active", False):
+                    bpy.app._nexpilot_bridge_active = True
+                    bpy.app.timers.register(_np_poll_inbox, first_interval=0.25, persistent=True)
+                bpy.app.timers.register(_np_frame_once, first_interval=0.35)
                 """;
-            File.WriteAllText(focusPy, FocusCode, new UTF8Encoding(false));
+            File.WriteAllText(bridgePy, bridgeCode, new UTF8Encoding(false));
 
             var psi = new ProcessStartInfo(blenderExe)
             {
@@ -361,9 +441,10 @@ public static class BlenderStudioEngine
             };
             psi.ArgumentList.Add(blendPath);
             psi.ArgumentList.Add("--python");
-            psi.ArgumentList.Add(focusPy);
-            Process.Start(psi);
-            return (true, "opened_visible_blender", $"Opened {Path.GetFileName(blendPath)} live in Blender (Material Preview).");
+            psi.ArgumentList.Add(bridgePy);
+            var proc = Process.Start(psi);
+            if (proc is not null) _liveBlenderPid = proc.Id;
+            return (true, "opened_visible_blender", $"Opened {Path.GetFileName(blendPath)} live in Blender (Material Preview, single-window bridge active).");
         }
         catch (Exception ex)
         {

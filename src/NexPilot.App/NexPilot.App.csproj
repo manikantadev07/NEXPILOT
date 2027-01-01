@@ -6,10 +6,12 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <AssemblyName>NexPilot</AssemblyName>
     <RootNamespace>NexPilot.App</RootNamespace>
     <ApplicationIcon>Assets\nexpilot.ico</ApplicationIcon>
-    <Version>18.9.0</Version>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Version>19.1.0</Version>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <Product>NexPilot</Product>
     <Company>NexPilot</Company>

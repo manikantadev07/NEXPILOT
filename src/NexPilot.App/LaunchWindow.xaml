@@ -294,7 +294,19 @@
                     </Button>
                     <Button x:Name="MoreMenuBtn" Visibility="Collapsed" Width="34" Height="30" Margin="0,0,6,0"
                             Background="#380E2758" BorderBrush="#667CC8FF" BorderThickness="1" Foreground="#E2E8F0"
-                            Cursor="Hand" ToolTip="Custom API Key &amp; Settings" Click="MoreMenuBtn_Click">
+                            Cursor="Hand" ToolTip="Downloads, Settings &amp; Docs" Click="MoreMenuBtn_Click">
+                        <Button.ContextMenu>
+                            <ContextMenu x:Name="MoreDropdownMenu" Placement="Bottom">
+                                <MenuItem Header="Downloads" Click="MenuOpenDownloads_Click"/>
+                                <MenuItem Header="Settings" Click="MenuOpenSettings_Click"/>
+                                <MenuItem x:Name="MenuFastestMode" Header="Fastest Mode" IsCheckable="True" Click="MenuToggleFastestMode_Click"/>
+                                <MenuItem Header="Clear annotations" Click="MenuClearAnnotations_Click"/>
+                                <MenuItem Header="Docs &amp; Policies" Click="OpenDocs_Click"/>
+                                <Separator/>
+                                <MenuItem Header="Show Voice Orb / Typing" Click="MenuShowOrb_Click"/>
+                                <MenuItem Header="Quit NexPilot" Click="MenuQuitApp_Click"/>
+                            </ContextMenu>
+                        </Button.ContextMenu>
                         <Button.Template>
                             <ControlTemplate TargetType="Button">
                                 <Border x:Name="MBg" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="15">
@@ -681,8 +693,8 @@
                                 </Button.Template>
                                 <Grid>
                                     <StackPanel VerticalAlignment="Center">
-                                        <TextBlock Text="Custom API Keys" FontSize="14" FontWeight="SemiBold" Foreground="#FFFFFF"/>
-                                        <TextBlock x:Name="MenuApiHint" Text="Optional — default proxy active automatically" FontSize="11" Foreground="#9EC5FF"/>
+                                        <TextBlock Text="Advanced — Optional API Keys" FontSize="14" FontWeight="SemiBold" Foreground="#FFFFFF"/>
+                                        <TextBlock x:Name="MenuApiHint" Text="Optional fallback only — local offline model needs no API key" FontSize="11" Foreground="#9EC5FF"/>
                                     </StackPanel>
                                     <TextBlock Text="›" FontSize="22" Foreground="#7DD3FC" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,-2,2,0"/>
                                 </Grid>
@@ -951,8 +963,8 @@
             <Grid x:Name="DownloadingResourcesScreen" Visibility="Collapsed" Panel.ZIndex="8" ClipToBounds="True">
                 <!-- Discreet top-right engine / tier picker (compact, non-intrusive) -->
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,56,22,0" Opacity="0.88" Panel.ZIndex="12">
-                    <RadioButton x:Name="DlEngineGguf" Content="Private GGUF" GroupName="dleng" IsChecked="True" Foreground="#D8E8FF" FontSize="10.2" Margin="0,0,10,0" VerticalAlignment="Center" Checked="DlEngineOrTierChanged"/>
-                    <RadioButton x:Name="DlEngineOllama" Content="Ollama" GroupName="dleng" Foreground="#93C5FD" FontSize="10.2" Margin="0,0,10,0" VerticalAlignment="Center" Checked="DlEngineOrTierChanged"/>
+                    <RadioButton x:Name="DlEngineGguf" Content="Private GGUF" GroupName="dleng" Foreground="#D8E8FF" FontSize="10.2" Margin="0,0,10,0" VerticalAlignment="Center" Checked="DlEngineOrTierChanged"/>
+                    <RadioButton x:Name="DlEngineOllama" Content="Ollama (Auto GPU/CPU)" GroupName="dleng" IsChecked="True" Foreground="#93C5FD" FontSize="10.2" Margin="0,0,10,0" VerticalAlignment="Center" Checked="DlEngineOrTierChanged"/>
                     <ComboBox x:Name="DlTierCombo" Width="108" Height="22" FontSize="10" SelectionChanged="DlEngineOrTierChanged"/>
                 </StackPanel>
 

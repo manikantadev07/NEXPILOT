@@ -212,12 +212,49 @@ public sealed class ResourceDownloadManager : IDisposable
                 {
                     var ollamaExe = FindOllamaExecutable();
                     if (ollamaExe is null)
-                        return (false, "Ollama executable not found after installation.");
+                        return (false, "Ollama isn't installed yet. Click Download Offline Model again to install it automatically.");
 
-                    onProgress(new ResourceDownloadProgress("downloading", item.DisplayName, cumulativeDone, grandTotal,
-                        Math.Min(99, cumulativeDone * 100.0 / grandTotal), 0, 0, $"Pulling local model '{item.FileName}' inside NexPilot..."));
-                    var (pullOk, pullErr) = await PullOllamaModelAsync(ollamaExe, item.FileName, cumulativeDone, grandTotal, item.ApproximateBytes, onProgress, cts.Token);
-                    if (!pullOk) return (false, pullErr ?? $"Failed pulling Ollama model {item.FileName}");
+                    var hw = SystemHardwareProbe.Probe(modelsRoot);
+                    await LocalOllamaClient.EnsureServerRunningAsync(ollamaExe, cts.Token);
+                    var existingModels = await LocalOllamaClient.ListLocalModelsAsync(forceRefresh: true, cts.Token);
+                    var cachedHit = existingModels.FirstOrDefault(m =>
+                        m.Equals(item.FileName, StringComparison.OrdinalIgnoreCase) ||
+                        m.StartsWith(item.FileName + "-", StringComparison.OrdinalIgnoreCase));
+                    if (cachedHit is not null)
+                    {
+                        cumulativeDone += item.ApproximateBytes;
+                        onProgress(new ResourceDownloadProgress("verifying", $"Cached: {cachedHit}", cumulativeDone, grandTotal,
+                            Math.Min(99, cumulativeDone * 100.0 / grandTotal), 0, 0,
+                            $"Local model '{cachedHit}' is already downloaded and cached — skipping re-download!"));
+                        continue;
+                    }
+
+                    var candidates = new List<string> { item.FileName };
+                    foreach (var alt in OllamaModelSelector.BuildCandidateTags(hw))
+                    {
+                        if (!candidates.Contains(alt, StringComparer.OrdinalIgnoreCase))
+                            candidates.Add(alt);
+                    }
+
+                    var bestTag = await LocalOllamaClient.ResolveBestOllamaTagAsync(hw, cts.Token) ?? item.FileName;
+                    candidates.RemoveAll(c => c.Equals(bestTag, StringComparison.OrdinalIgnoreCase));
+                    candidates.Insert(0, bestTag);
+
+                    bool pullOk = false;
+                    string? pullErr = null;
+                    foreach (var tag in candidates)
+                    {
+                        onProgress(new ResourceDownloadProgress("downloading", $"Local model: {tag}", cumulativeDone, grandTotal,
+                            Math.Min(99, cumulativeDone * 100.0 / grandTotal), 0, 0, $"Downloading local model '{tag}' inside NexPilot..."));
+                        (pullOk, pullErr) = await PullOllamaModelAsync(ollamaExe, tag, cumulativeDone, grandTotal, item.ApproximateBytes, onProgress, cts.Token);
+                        if (pullOk)
+                        {
+                            _ = await LocalOllamaClient.ListLocalModelsAsync(forceRefresh: true, cts.Token);
+                            break;
+                        }
+                        if (cts.Token.IsCancellationRequested) break;
+                    }
+                    if (!pullOk) return (false, OllamaModelSelector.FriendlyOllamaError(pullErr));
                     cumulativeDone += item.ApproximateBytes;
                     continue;
                 }
@@ -256,7 +293,7 @@ public sealed class ResourceDownloadManager : IDisposable
             var manifestPath = Path.Combine(modelsRoot, "nex_tier_manifest.json");
             var manifestObj = new
             {
-                appVersion = "18.9.0",
+                appVersion = "19.1.0",
                 tier = plan.TierId.ToString(),
                 tierLabel = plan.TierLabel,
                 ollamaModel = plan.OllamaModelTag,
@@ -447,11 +484,66 @@ public sealed class ResourceDownloadManager : IDisposable
 public static class LocalOllamaClient
 {
     private static readonly HttpClient ProbeHttp = GeminiClient.CreatePooledHttpClient(TimeSpan.FromMilliseconds(450));
-    private static readonly HttpClient ChatHttp = GeminiClient.CreatePooledHttpClient(TimeSpan.FromSeconds(18));
+    private static readonly HttpClient RegistryHttp = GeminiClient.CreatePooledHttpClient(TimeSpan.FromMilliseconds(2500));
+    private static readonly HttpClient ChatHttp = GeminiClient.CreatePooledHttpClient(TimeSpan.FromSeconds(30));
     private static readonly object CacheLock = new();
     private static List<string> _cachedModels = [];
     private static DateTimeOffset _cacheExpiresUtc = DateTimeOffset.MinValue;
     private static string? _lastWarmedModel;
+
+    public static bool IsInstalled() => ResourceDownloadManager.FindOllamaExecutable() is not null;
+
+    public static async Task<bool> EnsureServerRunningAsync(string? ollamaExe = null, CancellationToken ct = default)
+    {
+        if (IsLocalPortOpen(220)) return true;
+        var exe = ollamaExe ?? ResourceDownloadManager.FindOllamaExecutable();
+        if (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe)) return false;
+        try
+        {
+            var psi = new ProcessStartInfo(exe, "serve")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden
+            };
+            Process.Start(psi);
+            for (int i = 0; i < 16; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                await Task.Delay(250, ct);
+                if (IsLocalPortOpen(180)) return true;
+            }
+        }
+        catch { }
+        return IsLocalPortOpen(200);
+    }
+
+    /// <summary>
+    /// Checks the official Ollama registry (HEAD manifest) to pick the first live tag
+    /// in hardware-appropriate order (Gemma 4 first for 6 GB+ GPU VRAM; compact 1B-3B for CPU).
+    /// </summary>
+    public static async Task<string?> ResolveBestOllamaTagAsync(HardwareProfile hw, CancellationToken ct = default)
+    {
+        var candidates = OllamaModelSelector.BuildCandidateTags(hw);
+        foreach (var tag in candidates)
+        {
+            var parts = tag.Split(':');
+            var model = parts[0];
+            var variant = parts.Length > 1 ? parts[1] : "latest";
+            try
+            {
+                using var req = new HttpRequestMessage(HttpMethod.Head, $"https://registry.ollama.ai/v2/library/{Uri.EscapeDataString(model)}/manifests/{Uri.EscapeDataString(variant)}");
+                using var resp = await RegistryHttp.SendAsync(req, ct);
+                if (resp.IsSuccessStatusCode)
+                    return tag;
+            }
+            catch
+            {
+                // Ignore transient probe errors and try next candidate
+            }
+        }
+        return candidates[0];
+    }
 
     public static bool IsLocalPortOpen(int timeoutMs = 250)
     {
@@ -524,23 +616,270 @@ public static class LocalOllamaClient
         {
             var models = string.IsNullOrWhiteSpace(model) ? await ListLocalModelsAsync(ct: ct) : [model];
             if (models.Count == 0) return;
-            var target = models[0];
-            if (string.Equals(_lastWarmedModel, target, StringComparison.OrdinalIgnoreCase)) return;
 
-            var payload = JsonSerializer.Serialize(new
+            var targets = new List<string>();
+            var small = OllamaModelSelector.SelectSmallIntentTag(models) ?? models[0];
+            targets.Add(small);
+            var vision = OllamaModelSelector.SelectVisionTag(models);
+            if (!string.IsNullOrWhiteSpace(vision) && !targets.Contains(vision, StringComparer.OrdinalIgnoreCase))
+                targets.Add(vision);
+
+            foreach (var target in targets)
             {
-                model = target,
-                prompt = "",
-                stream = false,
-                keep_alive = "30m",
-                options = new { num_predict = 1, num_ctx = 2048 }
-            });
-            using var content = new StringContent(payload, Encoding.UTF8, "application/json");
-            using var resp = await ChatHttp.PostAsync("http://127.0.0.1:11434/api/generate", content, ct);
-            if (resp.IsSuccessStatusCode)
-                _lastWarmedModel = target;
+                ct.ThrowIfCancellationRequested();
+                if (string.Equals(_lastWarmedModel, target, StringComparison.OrdinalIgnoreCase) && targets.Count == 1)
+                    continue;
+                var payload = JsonSerializer.Serialize(new
+                {
+                    model = target,
+                    prompt = "",
+                    stream = false,
+                    keep_alive = "30m",
+                    options = new { num_predict = 1, num_ctx = 2048 }
+                });
+                using var content = new StringContent(payload, Encoding.UTF8, "application/json");
+                using var resp = await ChatHttp.PostAsync("http://127.0.0.1:11434/api/generate", content, ct);
+                if (resp.IsSuccessStatusCode)
+                    _lastWarmedModel = target;
+            }
         }
         catch { }
+    }
+
+    /// <summary>
+    /// Streams chat tokens chunk-by-chunk from Ollama's /api/chat endpoint (stream: true).
+    /// Emits onFirstToken on the very first token, onToken for every chunk, and onCompleteLine
+    /// the instant each newline finishes so code or JSON action lines run without waiting for EOF.
+    /// Optional jpegBytes enables native multimodal vision (e.g., gemma4:e4b, gemma4:e2b, gemma3:4b).
+    /// Optional numGpu (e.g., 0) forces CPU-only inference for benchmarking on any machine.
+    /// </summary>
+    public static Task<(bool Ok, string Text, long FirstTokenMs, string? Error)> StreamVisionChatAsync(
+        string model,
+        byte[] jpegBytes,
+        string userPrompt,
+        string systemPrompt,
+        Action<string> onToken,
+        Action<string>? onCompleteLine = null,
+        Action? onFirstToken = null,
+        CancellationToken ct = default,
+        int numPredict = 220,
+        bool jsonMode = true,
+        int? numGpu = null) =>
+        StreamChatCoreAsync(model, userPrompt, systemPrompt, jpegBytes, onToken, onCompleteLine, onFirstToken, ct, numPredict, jsonMode, numGpu);
+
+    public static Task<(bool Ok, string Text, long FirstTokenMs, string? Error)> StreamChatAsync(
+        string model,
+        string userPrompt,
+        string systemPrompt,
+        Action<string> onToken,
+        Action<string>? onCompleteLine = null,
+        Action? onFirstToken = null,
+        CancellationToken ct = default,
+        int numPredict = 220,
+        bool jsonMode = false,
+        int? numGpu = null) =>
+        StreamChatCoreAsync(model, userPrompt, systemPrompt, null, onToken, onCompleteLine, onFirstToken, ct, numPredict, jsonMode, numGpu);
+
+    /// <summary>
+    /// Local zero-API-key vision grounding via a multimodal Ollama model (e.g., gemma4:e4b / gemma3:4b).
+    /// </summary>
+    public static async Task<VisionTargetResult> FindScreenTargetAsync(
+        string model,
+        byte[] jpegBytes,
+        string description,
+        CancellationToken ct = default)
+    {
+        if (jpegBytes.Length == 0 || string.IsNullOrWhiteSpace(description))
+            return new VisionTargetResult(false, false, 0, 0, "", false, "Empty image or target.");
+
+        const string sys =
+            "You are a precise Windows UI target locator. Return ONLY one JSON object: " +
+            "{\"found\":true|false,\"x\":0..1000,\"y\":0..1000,\"label\":\"short name\",\"highRisk\":true|false}. " +
+            "x and y are normalized coordinates (0=left/top, 1000=right/bottom).";
+        var res = await StreamVisionChatAsync(
+            model,
+            jpegBytes,
+            $"Find the center of: {description}",
+            sys,
+            onToken: _ => { },
+            ct: ct,
+            numPredict: 96,
+            jsonMode: true);
+        if (!res.Ok)
+            return new VisionTargetResult(false, false, 0, 0, "", false, res.Error);
+
+        try
+        {
+            var json = GeminiClient.ExtractJsonObject(res.Text);
+            if (string.IsNullOrWhiteSpace(json))
+                return new VisionTargetResult(false, false, 0, 0, "", false, "Could not parse local vision JSON.");
+            using var doc = JsonDocument.Parse(json);
+            var r = doc.RootElement;
+            bool found = r.TryGetProperty("found", out var f) && f.ValueKind == JsonValueKind.True;
+            double x = r.TryGetProperty("x", out var xv) && xv.TryGetDouble(out var xd) ? xd : 0;
+            double y = r.TryGetProperty("y", out var yv) && yv.TryGetDouble(out var yd) ? yd : 0;
+            string lbl = r.TryGetProperty("label", out var lv) && lv.ValueKind == JsonValueKind.String ? lv.GetString() ?? "" : "";
+            bool risk = r.TryGetProperty("highRisk", out var rv) && rv.ValueKind == JsonValueKind.True;
+            if (x > 1.0) x /= 1000.0;
+            if (y > 1.0) y /= 1000.0;
+            return new VisionTargetResult(true, found, Math.Clamp(x, 0, 1), Math.Clamp(y, 0, 1), lbl, risk, null);
+        }
+        catch (Exception ex)
+        {
+            return new VisionTargetResult(false, false, 0, 0, "", false, ex.Message);
+        }
+    }
+
+    private static async Task<(bool Ok, string Text, long FirstTokenMs, string? Error)> StreamChatCoreAsync(
+        string model,
+        string userPrompt,
+        string systemPrompt,
+        byte[]? jpegBytes,
+        Action<string> onToken,
+        Action<string>? onCompleteLine,
+        Action? onFirstToken,
+        CancellationToken ct,
+        int numPredict,
+        bool jsonMode,
+        int? numGpu)
+    {
+        static string BuildStreamPayload(string mdl, string sys, string usr, byte[]? img, int maxTok, bool disableThink, bool useJson, int? gpuOverride)
+        {
+            object userMsg = img is { Length: > 0 }
+                ? new { role = "user", content = usr, images = new[] { Convert.ToBase64String(img) } }
+                : new { role = "user", content = usr };
+
+            object optionsObj = gpuOverride.HasValue
+                ? new { temperature = 0.2, num_predict = maxTok, num_ctx = 2048, num_gpu = gpuOverride.Value }
+                : new { temperature = 0.2, num_predict = maxTok, num_ctx = 2048 };
+
+            var dict = new Dictionary<string, object>
+            {
+                ["model"] = mdl,
+                ["stream"] = true,
+                ["keep_alive"] = "30m",
+                ["options"] = optionsObj,
+                ["messages"] = new object[]
+                {
+                    new { role = "system", content = sys },
+                    userMsg
+                }
+            };
+            if (disableThink) dict["think"] = false;
+            if (useJson) dict["format"] = "json";
+            return JsonSerializer.Serialize(dict);
+        }
+
+        var sw = Stopwatch.StartNew();
+        long firstTokenMs = 0;
+        var full = new StringBuilder();
+        var lineBuf = new StringBuilder();
+
+        try
+        {
+            using var req1 = new HttpRequestMessage(HttpMethod.Post, "http://127.0.0.1:11434/api/chat")
+            {
+                Content = new StringContent(BuildStreamPayload(model, systemPrompt, userPrompt, jpegBytes, numPredict, disableThink: true, useJson: jsonMode, gpuOverride: numGpu), Encoding.UTF8, "application/json")
+            };
+            using var resp1 = await ChatHttp.SendAsync(req1, HttpCompletionOption.ResponseHeadersRead, ct);
+            HttpResponseMessage finalResp = resp1;
+            HttpResponseMessage? retryResp = null;
+
+            if (resp1.StatusCode == System.Net.HttpStatusCode.BadRequest)
+            {
+                using var req2 = new HttpRequestMessage(HttpMethod.Post, "http://127.0.0.1:11434/api/chat")
+                {
+                    Content = new StringContent(BuildStreamPayload(model, systemPrompt, userPrompt, jpegBytes, numPredict, disableThink: false, useJson: jsonMode, gpuOverride: numGpu), Encoding.UTF8, "application/json")
+                };
+                retryResp = await ChatHttp.SendAsync(req2, HttpCompletionOption.ResponseHeadersRead, ct);
+                finalResp = retryResp;
+            }
+
+            try
+            {
+                if (!finalResp.IsSuccessStatusCode)
+                    return (false, "", 0, OllamaModelSelector.FriendlyOllamaError($"HTTP {(int)finalResp.StatusCode}"));
+
+                await using var stream = await finalResp.Content.ReadAsStreamAsync(ct);
+                using var reader = new StreamReader(stream, Encoding.UTF8);
+
+                string? rawLine;
+                while ((rawLine = await reader.ReadLineAsync(ct)) is not null)
+                {
+                    if (string.IsNullOrWhiteSpace(rawLine)) continue;
+                    string delta = "";
+                    bool done = false;
+                    try
+                    {
+                        using var doc = JsonDocument.Parse(rawLine);
+                        if (doc.RootElement.TryGetProperty("error", out var errEl) && errEl.ValueKind == JsonValueKind.String)
+                            return (false, full.ToString(), firstTokenMs, OllamaModelSelector.FriendlyOllamaError(errEl.GetString()));
+                        if (doc.RootElement.TryGetProperty("message", out var msgEl) &&
+                            msgEl.TryGetProperty("content", out var contentEl) &&
+                            contentEl.ValueKind == JsonValueKind.String)
+                        {
+                            delta = contentEl.GetString() ?? "";
+                        }
+                        if (doc.RootElement.TryGetProperty("done", out var doneEl) && doneEl.ValueKind == JsonValueKind.True)
+                            done = true;
+                    }
+                    catch
+                    {
+                        continue;
+                    }
+
+                    if (!string.IsNullOrEmpty(delta))
+                    {
+                        if (firstTokenMs == 0)
+                        {
+                            firstTokenMs = Math.Max(1, sw.ElapsedMilliseconds);
+                            onFirstToken?.Invoke();
+                        }
+                        full.Append(delta);
+                        onToken(delta);
+
+                        if (onCompleteLine is not null)
+                        {
+                            lineBuf.Append(delta);
+                            while (true)
+                            {
+                                var cur = lineBuf.ToString();
+                                int nl = cur.IndexOf('\n');
+                                if (nl < 0) break;
+                                var complete = cur[..nl].Trim();
+                                lineBuf.Remove(0, nl + 1);
+                                if (!string.IsNullOrEmpty(complete))
+                                    onCompleteLine(complete);
+                            }
+                        }
+                    }
+
+                    if (done) break;
+                }
+
+                if (onCompleteLine is not null && lineBuf.Length > 0)
+                {
+                    var tail = lineBuf.ToString().Trim();
+                    if (!string.IsNullOrEmpty(tail))
+                        onCompleteLine(tail);
+                }
+
+                _lastWarmedModel = model;
+                return (true, full.ToString().Trim(), firstTokenMs, null);
+            }
+            finally
+            {
+                retryResp?.Dispose();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            return (false, full.ToString().Trim(), firstTokenMs, "Cancelled.");
+        }
+        catch (Exception ex)
+        {
+            return (false, full.ToString().Trim(), firstTokenMs, OllamaModelSelector.FriendlyOllamaError(ex.Message));
+        }
     }
 
     public static async Task<(bool Ok, string Text, string? Error)> ChatAsync(

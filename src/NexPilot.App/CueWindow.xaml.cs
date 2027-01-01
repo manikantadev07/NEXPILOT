@@ -14,6 +14,11 @@ public partial class CueWindow : Window
 {
     private readonly DispatcherTimer _hideTimer;
     private bool _persistentMode;
+    private int _lastTipPhysicalX = -1;
+    private int _lastTipPhysicalY = -1;
+
+    public (int X, int Y)? GetLastTipPhysicalPoint()
+        => _lastTipPhysicalX >= 0 && _lastTipPhysicalY >= 0 ? (_lastTipPhysicalX, _lastTipPhysicalY) : null;
 
     public CueWindow()
     {
@@ -41,12 +46,23 @@ public partial class CueWindow : Window
             }
             if (!IsVisible)
             {
-                int px = parkPhysicalX ?? (int)Math.Max(120, SystemParameters.WorkArea.Right - 140);
-                int py = parkPhysicalY ?? (int)Math.Max(120, SystemParameters.WorkArea.Bottom - 160);
                 Width = 64;
                 Height = 64;
-                Left = Math.Max(0, px - 10);
-                Top = Math.Max(0, py - 10);
+                if (parkPhysicalX is not null && parkPhysicalY is not null)
+                {
+                    _lastTipPhysicalX = parkPhysicalX.Value;
+                    _lastTipPhysicalY = parkPhysicalY.Value;
+                    var pr = ToDips(new Rect(parkPhysicalX.Value, parkPhysicalY.Value, 1, 1));
+                    Left = Math.Max(0, pr.Left - 10);
+                    Top = Math.Max(0, pr.Top - 10);
+                }
+                else
+                {
+                    double dipX = Math.Max(120, SystemParameters.WorkArea.Right - 140);
+                    double dipY = Math.Max(120, SystemParameters.WorkArea.Bottom - 160);
+                    Left = Math.Max(0, dipX - 10);
+                    Top = Math.Max(0, dipY - 10);
+                }
                 HideFeedbackElements();
                 PointerCue.Margin = new Thickness(0, 0, 0, 0);
                 PointerCue.Visibility = Visibility.Visible;
@@ -122,15 +138,47 @@ public partial class CueWindow : Window
         return physicalBounds;
     }
 
-    public void FollowCursorAt(int physicalX, int physicalY)
+    /// <summary>
+    /// Keeps the Skydive-style cursor overlay + concise live status label visible while the
+    /// observe -> decide -> act loop is running (does not prematurely hide between steps).
+    /// </summary>
+    public void ShowLiveAgentStatus(int physicalX, int physicalY, string label)
     {
+        _lastTipPhysicalX = physicalX;
+        _lastTipPhysicalY = physicalY;
         Dispatcher.BeginInvoke(() =>
         {
             var r = ToDips(new Rect(physicalX, physicalY, 1, 1));
-            Width = 64;
-            Height = 64;
-            Left = Math.Max(0, r.Left - 10);
-            Top = Math.Max(0, r.Top - 10);
+            var clean = string.IsNullOrWhiteSpace(label) ? "Working..." : label.Trim();
+            if (clean.Length > 34) clean = clean[..34] + "...";
+            Width = 220;
+            Height = 76;
+            Left = Math.Max(0, r.Left - 6);
+            Top = Math.Max(0, r.Top - 6);
+            HideFeedbackElements();
+            PointerCue.Margin = new Thickness(0, 0, 0, 0);
+            PointerCue.Visibility = Visibility.Visible;
+            GuideText.Text = clean;
+            GuideBadge.HorizontalAlignment = System.Windows.HorizontalAlignment.Left;
+            GuideBadge.VerticalAlignment = System.Windows.VerticalAlignment.Top;
+            GuideBadge.Margin = new Thickness(24, 18, 0, 0);
+            GuideBadge.Visibility = Visibility.Visible;
+            _hideTimer.Stop();
+            if (!IsVisible) Show();
+        });
+    }
+
+    public void FollowCursorAt(int physicalX, int physicalY)
+    {
+        _lastTipPhysicalX = physicalX;
+        _lastTipPhysicalY = physicalY;
+        Dispatcher.BeginInvoke(() =>
+        {
+            var r = ToDips(new Rect(physicalX, physicalY, 1, 1));
+            Width = 44;
+            Height = 44;
+            Left = Math.Max(0, r.Left - 6);
+            Top = Math.Max(0, r.Top - 6);
             HideFeedbackElements();
             PointerCue.Margin = new Thickness(0, 0, 0, 0);
             PointerCue.Visibility = Visibility.Visible;
@@ -143,58 +191,63 @@ public partial class CueWindow : Window
 
     public void ShowCursorClickAt(int physicalX, int physicalY, string? calloutLabel = null, string button = "left")
     {
+        _lastTipPhysicalX = physicalX;
+        _lastTipPhysicalY = physicalY;
         Dispatcher.Invoke(() =>
         {
             var r = ToDips(new Rect(physicalX, physicalY, 1, 1));
             bool hasLabel = !string.IsNullOrWhiteSpace(calloutLabel);
-            const double tipOffsetX = 30.0;
-            const double tipOffsetY = 30.0;
+            const double tipOffsetX = 24.0;
+            const double tipOffsetY = 24.0;
 
-            Width = hasLabel ? 220 : 88;
-            Height = hasLabel ? 112 : 88;
+            Width = hasLabel ? 210 : 68;
+            Height = hasLabel ? 92 : 68;
             Left = Math.Max(0, r.Left - tipOffsetX);
             Top = Math.Max(0, r.Top - tipOffsetY);
 
             HideFeedbackElements();
-            PointerCue.Margin = new Thickness(tipOffsetX - 10, tipOffsetY - 10, 0, 0);
+            PointerCue.Margin = new Thickness(tipOffsetX - 6, tipOffsetY - 6, 0, 0);
             PointerCue.Visibility = Visibility.Visible;
 
-            // Quiet silver-white dual ripples expand outward directly from exact cursor tip hotspot (10,10)
-            Ripple.Margin = new Thickness(tipOffsetX - 16, tipOffsetY - 16, 0, 0);
+            // Tactile Skydive click ripples centered strictly on exact cursor tip hotspot (6,6)
+            Ripple.Margin = new Thickness(tipOffsetX - 11, tipOffsetY - 11, 0, 0);
             Ripple.Visibility = Visibility.Visible;
-            Ripple.Opacity = 0.85;
-            RippleOuter.Margin = new Thickness(tipOffsetX - 22, tipOffsetY - 22, 0, 0);
+            Ripple.Opacity = 0.96;
+            RippleOuter.Margin = new Thickness(tipOffsetX - 16, tipOffsetY - 16, 0, 0);
             RippleOuter.Visibility = Visibility.Visible;
-            RippleOuter.Opacity = 0.6;
+            RippleOuter.Opacity = 0.80;
 
             if (hasLabel)
             {
                 GuideText.Text = calloutLabel!.Trim();
                 GuideBadge.HorizontalAlignment = System.Windows.HorizontalAlignment.Left;
                 GuideBadge.VerticalAlignment = System.Windows.VerticalAlignment.Bottom;
-                GuideBadge.Margin = new Thickness(12, 0, 0, 4);
+                GuideBadge.Margin = new Thickness(8, 0, 0, 4);
                 GuideBadge.Visibility = Visibility.Visible;
             }
 
             if (!IsVisible) Show();
 
-            double pressedScale = button == "double" ? 0.82 : 0.88;
-            var pressAnim = new DoubleAnimationUsingKeyFrames { Duration = TimeSpan.FromMilliseconds(200) };
+            // Crisp Skydive-style spring press + slight rebound bounce!
+            double pressedScale = button == "double" ? 0.72 : 0.76;
+            var pressAnim = new DoubleAnimationUsingKeyFrames { Duration = TimeSpan.FromMilliseconds(190) };
             pressAnim.KeyFrames.Add(new LinearDoubleKeyFrame(1.0, KeyTime.FromPercent(0)));
-            pressAnim.KeyFrames.Add(new LinearDoubleKeyFrame(pressedScale, KeyTime.FromPercent(0.45)));
+            pressAnim.KeyFrames.Add(new LinearDoubleKeyFrame(pressedScale, KeyTime.FromPercent(0.32)));
+            pressAnim.KeyFrames.Add(new LinearDoubleKeyFrame(1.05, KeyTime.FromPercent(0.72)));
             pressAnim.KeyFrames.Add(new LinearDoubleKeyFrame(1.0, KeyTime.FromPercent(1.0)));
             PointerScale.BeginAnimation(ScaleTransform.ScaleXProperty, pressAnim);
             PointerScale.BeginAnimation(ScaleTransform.ScaleYProperty, pressAnim);
 
-            var ripDur = TimeSpan.FromMilliseconds(480);
-            RippleScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.25, 1.45, ripDur));
-            RippleScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.25, 1.45, ripDur));
-            Ripple.BeginAnimation(OpacityProperty, new DoubleAnimation(0.85, 0, ripDur));
-            RippleOuterScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.22, 1.55, TimeSpan.FromMilliseconds(580)));
-            RippleOuterScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.22, 1.55, TimeSpan.FromMilliseconds(580)));
-            RippleOuter.BeginAnimation(OpacityProperty, new DoubleAnimation(0.6, 0, TimeSpan.FromMilliseconds(580)));
+            var ripDur = TimeSpan.FromMilliseconds(340);
+            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+            RippleScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.28, 1.38, ripDur) { EasingFunction = ease });
+            RippleScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.28, 1.38, ripDur) { EasingFunction = ease });
+            Ripple.BeginAnimation(OpacityProperty, new DoubleAnimation(0.96, 0, ripDur));
+            RippleOuterScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.22, 1.52, TimeSpan.FromMilliseconds(430)) { EasingFunction = ease });
+            RippleOuterScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.22, 1.52, TimeSpan.FromMilliseconds(430)) { EasingFunction = ease });
+            RippleOuter.BeginAnimation(OpacityProperty, new DoubleAnimation(0.80, 0, TimeSpan.FromMilliseconds(430)));
 
-            _hideTimer.Interval = TimeSpan.FromMilliseconds(820);
+            _hideTimer.Interval = TimeSpan.FromMilliseconds(720);
             _hideTimer.Stop();
             _hideTimer.Start();
         });

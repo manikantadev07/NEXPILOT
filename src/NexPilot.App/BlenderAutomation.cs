@@ -868,6 +868,73 @@ public static class BlenderAutomation
                     """);
                 break;
 
+            case "vfx":
+                sb.AppendLine("""
+                    # Cinematic animated VFX energy portal / burst shot (Blender 3.6 - 5.3 compatible)
+                    sc = bpy.context.scene
+                    sc.frame_start = 1
+                    sc.frame_end = 120
+                    sc.render.fps = 24
+                    ground_m = make_pbr_mat("ObsidianGround", (0.04, 0.05, 0.08, 1.0), metallic=0.55, roughness=0.18, noise_scale=18.0, noise_strength=0.10)
+                    add_box("Floor", (0.0, 0.0, -0.05), (9.0, 9.0, 0.05), ground_m)
+                    core_m = make_pbr_mat("PlasmaCore", (0.18, 0.85, 1.0, 1.0), metallic=0.1, roughness=0.05, emission=(0.20, 0.82, 1.0, 1.0), emission_strength=9.0)
+                    halo_m = make_pbr_mat("ShockHalo", (0.65, 0.25, 1.0, 1.0), metallic=0.0, roughness=0.1, emission=(0.65, 0.22, 1.0, 1.0), emission_strength=4.5)
+                    ember_m = make_pbr_mat("VfxEmber", (1.0, 0.52, 0.12, 1.0), emission=(1.0, 0.45, 0.08, 1.0), emission_strength=8.0)
+                    core = add_sphere("Vfx_Core", (0.0, 0.0, 1.7), 0.62, core_m, segs=32, subsurf=1)
+                    ring_specs = [("Vfx_Ring_A", 1.15, 0.06, (0.4, 0.2, 0.0), 0.0, 6.28), ("Vfx_Ring_B", 1.55, 0.045, (1.1, -0.5, 0.3), 0.5, -5.78), ("Vfx_Ring_C", 1.95, 0.035, (-0.7, 0.9, -0.2), 0.2, 6.48)]
+                    for rn, mr, mnr, rot0, rz0, rz1 in ring_specs:
+                        rg = add_torus(rn, (0.0, 0.0, 1.7), mr, mnr, halo_m if rn != "Vfx_Ring_C" else core_m, rot=rot0)
+                        rg.rotation_euler = rot0
+                        rg.keyframe_insert(data_path="rotation_euler", frame=1)
+                        rg.rotation_euler = (rot0[0] + 3.14, rot0[1] + 1.57, rz1)
+                        rg.keyframe_insert(data_path="rotation_euler", frame=120)
+                    core.scale = (0.85, 0.85, 0.85)
+                    core.keyframe_insert(data_path="scale", frame=1)
+                    core.scale = (1.18, 1.18, 1.18)
+                    core.keyframe_insert(data_path="scale", frame=60)
+                    core.scale = (0.90, 0.90, 0.90)
+                    core.keyframe_insert(data_path="scale", frame=120)
+                    for i in range(18):
+                        ang = i * (2.0 * math.pi / 18.0)
+                        rad = 0.85 + (i % 4) * 0.42
+                        z0 = 0.35 + (i % 5) * 0.45
+                        sp = add_sphere(f"Vfx_Spark_{i}", (math.cos(ang) * rad, math.sin(ang) * rad, z0), 0.045 + (i % 3) * 0.015, ember_m, segs=12)
+                        sp.keyframe_insert(data_path="location", frame=1)
+                        sp.location = (math.cos(ang + 1.2) * (rad + 0.55), math.sin(ang + 1.2) * (rad + 0.55), z0 + 1.85)
+                        sp.keyframe_insert(data_path="location", frame=120)
+                    setup_studio((5.4, -6.2, 2.9), (0.0, 0.0, 1.55), world_rgba=(0.008, 0.010, 0.024, 1.0), key_energy=320.0, rim_color=(0.55, 0.25, 1.0), lens=38.0)
+                    sc.frame_set(30)
+                    """);
+                break;
+
+            case "chair":
+                sb.AppendLine("""
+                    # Detailed parametric studio chair (4 tapered legs, stretchers, beveled wood seat, angled backrest & slats, framed studio lighting)
+                    floor_m = make_pbr_mat("StudioFloor", (0.14, 0.16, 0.20, 1.0), roughness=0.72)
+                    add_box("Floor", (0.0, 0.0, -0.02), (4.0, 4.0, 0.02), floor_m)
+                    wood_m = make_pbr_mat("ChairWalnut", (0.36, 0.19, 0.08, 1.0), roughness=0.36, coat_weight=0.22, noise_scale=16.0, noise_strength=0.10)
+                    cushion_m = make_pbr_mat("SeatCushion", (0.14, 0.26, 0.44, 1.0), roughness=0.78, noise_scale=38.0, noise_strength=0.12)
+                    # Seat base + cushion (Z = 0.46 m ergonomic chair height)
+                    add_box("Chair_SeatFrame", (0.0, 0.0, 0.44), (0.24, 0.23, 0.024), wood_m, bevel=0.008)
+                    add_box("Chair_Cushion", (0.0, -0.01, 0.478), (0.22, 0.21, 0.022), cushion_m, bevel=0.016)
+                    # 4 slightly tapered cylindrical legs seated cleanly on Z = 0
+                    for idx, (lx, ly) in enumerate([(-0.19, -0.18), (0.19, -0.18), (-0.19, 0.18), (0.19, 0.18)]):
+                        add_cone(f"Chair_Leg_{idx+1}", (lx, ly, 0.22), 0.016, 0.022, 0.44, wood_m, verts=20)
+                    # Lower cross-stretchers connecting left/right and back legs
+                    add_cyl("Chair_Stretcher_Left", (-0.19, 0.0, 0.14), 0.010, 0.36, wood_m, rot=(math.pi / 2, 0, 0), verts=16)
+                    add_cyl("Chair_Stretcher_Right", (0.19, 0.0, 0.14), 0.010, 0.36, wood_m, rot=(math.pi / 2, 0, 0), verts=16)
+                    add_cyl("Chair_Stretcher_Back", (0.0, 0.18, 0.14), 0.010, 0.38, wood_m, rot=(0, math.pi / 2, 0), verts=16)
+                    # Angled rear backrest stiles + top curved rail + 3 vertical spindles
+                    for sx in (-0.19, 0.19):
+                        add_box(f"Chair_BackStile_{'L' if sx < 0 else 'R'}", (sx, 0.205, 0.69), (0.022, 0.020, 0.26), wood_m, bevel=0.006, rot=(-0.10, 0.0, 0.0))
+                    add_box("Chair_BackTopRail", (0.0, 0.23, 0.92), (0.22, 0.020, 0.048), wood_m, bevel=0.010, rot=(-0.10, 0.0, 0.0))
+                    add_box("Chair_BackMidRail", (0.0, 0.21, 0.68), (0.20, 0.015, 0.022), wood_m, bevel=0.006, rot=(-0.10, 0.0, 0.0))
+                    for sp_x in (-0.09, 0.0, 0.09):
+                        add_cyl(f"Chair_Spindle_{sp_x}", (sp_x, 0.218, 0.78), 0.0085, 0.26, wood_m, rot=(-0.10, 0.0, 0.0), verts=16)
+                    setup_studio((1.35, -1.65, 1.05), (0.0, 0.0, 0.48), key_energy=180.0, lens=42.0)
+                    """);
+                break;
+
             case "room":
                 sb.AppendLine("""
                     add_box("Floor", (0, 0, -0.05), (5, 5, 0.05), make_mat("WoodFloor", (0.48, 0.3, 0.16, 1), roughness=0.55))
@@ -912,9 +979,39 @@ public static class BlenderAutomation
             var reportPath = Path.Combine(projectDir, "quality_report.json");
             sb.AppendLine(BuildQualityReportSnippet(reportPath));
         }
+        sb.AppendLine(BuildViewportFramingSnippet());
 
         return (sb.ToString(), kind, blendPath, glbPath);
     }
+
+    public static string BuildViewportFramingSnippet() =>
+        """
+        try:
+            bpy.ops.object.select_all(action='DESELECT')
+            for _o in bpy.context.scene.objects:
+                if _o.type == 'MESH' and _o.name.lower() not in ('floor', 'ground', 'stage', 'baseground'):
+                    _o.select_set(True)
+            for _w in bpy.context.window_manager.windows:
+                for _a in _w.screen.areas:
+                    if _a.type == 'VIEW_3D':
+                        for _sp in _a.spaces:
+                            if _sp.type == 'VIEW_3D':
+                                _sp.shading.type = 'MATERIAL'
+                                _sp.shading.use_scene_lights = True
+                                _sp.shading.use_scene_world = True
+                        _reg = next((r for r in _a.regions if r.type == 'WINDOW'), None)
+                        if _reg is not None:
+                            with bpy.context.temp_override(window=_w, area=_a, region=_reg):
+                                try:
+                                    bpy.ops.view3d.view_selected()
+                                except Exception:
+                                    if bpy.context.scene.camera is not None:
+                                        bpy.ops.view3d.view_camera()
+                                    else:
+                                        bpy.ops.view3d.view_all()
+        except Exception:
+            pass
+        """;
 
     public static string DetectTemplateKind(string? prompt)
     {
@@ -937,7 +1034,11 @@ public static class BlenderAutomation
             return "rocket";
         if (p.Contains("game") || p.Contains("level") || p.Contains("platform") || p.Contains("island") || p.Contains("గేమ్"))
             return "game_level";
-        if (p.Contains("room") || p.Contains("table") || p.Contains("chair") || p.Contains("furniture"))
+        if (p.Contains("vfx") || p.Contains("వీఎఫ్ఎక్స్") || p.Contains("విఎఫ్ఎక్స్") || p.Contains("explosion") || p.Contains("plasma") || p.Contains("portal") || p.Contains("magic") || p.Contains("energy"))
+            return "vfx";
+        if (p.Contains("chair") || p.Contains("కుర్చీ") || p.Contains("కుర్చి") || p.Contains("kursi") || p.Contains("seat"))
+            return "chair";
+        if (p.Contains("room") || p.Contains("table") || p.Contains("furniture"))
             return "room";
         return "showcase";
     }
@@ -1051,6 +1152,7 @@ public static class BlenderAutomation
         }
         if (!string.IsNullOrWhiteSpace(reportPath))
             sb.AppendLine(BuildQualityReportSnippet(reportPath));
+        sb.AppendLine(BuildViewportFramingSnippet());
         return sb.ToString();
     }
 
@@ -1154,25 +1256,22 @@ public static class BlenderAutomation
                 $"Saved your Blender script at {scriptPath}, but Blender is not installed on this PC. Install Blender from blender.org or run: winget install --id BlenderFoundation.Blender --exact",
                 scriptPath, expectedOutputPath, glbPath);
 
-        var args = background
-            ? $"--background --python \"{scriptPath}\""
-            : $"--python \"{scriptPath}\"";
-
+        // Always execute modeling & save/export silently in --background FIRST so:
+        // 1) We NEVER falsely say "built!" if Python fails, and
+        // 2) We NEVER spawn duplicate Blender windows when the user already has Blender open!
+        var bgArgs = $"--background --python \"{scriptPath}\"";
         try
         {
-            var psi = new ProcessStartInfo(blenderExe, args)
+            var psi = new ProcessStartInfo(blenderExe, bgArgs)
             {
                 UseShellExecute = false,
-                CreateNoWindow = background,
-                RedirectStandardOutput = background,
-                RedirectStandardError = background
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
             };
             using var proc = Process.Start(psi);
             if (proc is null)
                 return new BlenderRunResult(false, "Could not start Blender.", scriptPath, expectedOutputPath, glbPath);
-
-            if (!background)
-                return new BlenderRunResult(true, "Opened Blender and built your 3D scene.", scriptPath, expectedOutputPath, glbPath);
 
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeoutCts.CancelAfter(TimeSpan.FromMinutes(3));
@@ -1185,12 +1284,23 @@ public static class BlenderAutomation
             if (proc.ExitCode != 0)
                 return new BlenderRunResult(false, $"Blender exited with code {proc.ExitCode}.", scriptPath, expectedOutputPath, glbPath, errText);
 
-            if (!string.IsNullOrWhiteSpace(expectedOutputPath))
-            {
-                if (File.Exists(expectedOutputPath) && new FileInfo(expectedOutputPath).Length > 0)
-                    return new BlenderRunResult(true, $"Rendered and verified {Path.GetFileName(expectedOutputPath)}.", scriptPath, expectedOutputPath, glbPath);
+            if (!string.IsNullOrWhiteSpace(expectedOutputPath) && (!File.Exists(expectedOutputPath) || new FileInfo(expectedOutputPath).Length == 0))
                 return new BlenderRunResult(false, "Blender finished, but the expected output file was not created.", scriptPath, expectedOutputPath, glbPath, errText);
+
+            // If visible mode was requested AND we verified a .blend file exists, live-reload it
+            // inside the ONE existing NexPilot Blender window (zero duplicate Blender windows/tabs!).
+            if (!background && !string.IsNullOrWhiteSpace(expectedOutputPath) &&
+                expectedOutputPath.EndsWith(".blend", StringComparison.OrdinalIgnoreCase) &&
+                File.Exists(expectedOutputPath))
+            {
+                var live = BlenderStudioEngine.OpenInLiveBlender(expectedOutputPath);
+                return live.Ok
+                    ? new BlenderRunResult(true, live.Message, scriptPath, expectedOutputPath, glbPath)
+                    : new BlenderRunResult(true, $"Built and verified {Path.GetFileName(expectedOutputPath)}. ({live.Message})", scriptPath, expectedOutputPath, glbPath);
             }
+
+            if (!string.IsNullOrWhiteSpace(expectedOutputPath))
+                return new BlenderRunResult(true, $"Rendered and verified {Path.GetFileName(expectedOutputPath)}.", scriptPath, expectedOutputPath, glbPath);
 
             return new BlenderRunResult(true, "Blender script executed successfully.", scriptPath, expectedOutputPath, glbPath);
         }

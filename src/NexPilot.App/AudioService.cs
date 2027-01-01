@@ -311,12 +311,30 @@ public sealed class OfflineSpeechService : IDisposable
     private bool _disposed;
     private bool _loggedNoTeluguVoice;
     private bool _spokenNoOfflineTeluguHint;
+    private DateTimeOffset _speechBusyUntilUtc = DateTimeOffset.MinValue;
+    private readonly System.Collections.Concurrent.ConcurrentQueue<string> _onlineQueue = new();
+    private bool _onlinePumpRunning;
 #if !NEXPILOT_LOCAL_ONLY
     private static readonly HttpClient TtsHttp = new() { Timeout = TimeSpan.FromSeconds(5) };
     private CancellationTokenSource? _onlineTtsCts;
     private WaveOutEvent? _onlineWaveOut;
 #endif
     public bool AllowOnlineTtsFallback { get; set; } = true;
+    public bool IsSpeaking
+    {
+        get
+        {
+            if (DateTimeOffset.UtcNow < _speechBusyUntilUtc) return true;
+#if !NEXPILOT_LOCAL_ONLY
+            lock (_lock)
+            {
+                if (_onlineWaveOut?.PlaybackState == PlaybackState.Playing || _onlinePumpRunning)
+                    return true;
+            }
+#endif
+            return false;
+        }
+    }
 
     public static bool HasTeluguScript(string? text)
     {
@@ -328,7 +346,18 @@ public sealed class OfflineSpeechService : IDisposable
         return false;
     }
 
-    public void Speak(string text)
+    /// <summary>
+    /// Speaks a single reply immediately, cancelling any previous speech.
+    /// </summary>
+    public void Speak(string text) => SpeakInternal(text, interruptPrevious: true);
+
+    /// <summary>
+    /// Queues one completed sentence during streaming so speech starts on sentence 1
+    /// while later sentences play cleanly back-to-back without cutting each other off.
+    /// </summary>
+    public void EnqueueSentence(string sentence) => SpeakInternal(sentence, interruptPrevious: false);
+
+    private void SpeakInternal(string text, bool interruptPrevious)
     {
         if (_disposed || string.IsNullOrWhiteSpace(text)) return;
         var clean = text.Replace("\r", " ").Replace("\n", " ").Trim();
@@ -341,18 +370,23 @@ public sealed class OfflineSpeechService : IDisposable
             AppLogger.Info("TTS", "Telugu reply detected — using neural online Telugu TTS when connected, or local Windows Telugu voice when offline.");
         }
 
+        // Rough duration estimate (~75 ms per char, minimum 900 ms) for barge-in tracking when SAPI runs in worker.
+        var estDuration = TimeSpan.FromMilliseconds(Math.Clamp(clean.Length * 75, 900, 12000));
+        var now = DateTimeOffset.UtcNow;
+        _speechBusyUntilUtc = interruptPrevious || _speechBusyUntilUtc < now
+            ? now + estDuration
+            : _speechBusyUntilUtc + estDuration;
+
 #if !NEXPILOT_LOCAL_ONLY
         if (hasTe && AllowOnlineTtsFallback && OfflinePolicy.HasActiveNetwork())
         {
-            CancelOnlineTts();
-            StopSapiOnly();
-            var cts = new CancellationTokenSource();
-            lock (_lock)
+            if (interruptPrevious)
             {
-                if (_disposed) { cts.Dispose(); return; }
-                _onlineTtsCts = cts;
+                CancelOnlineTts();
+                StopSapiOnly();
             }
-            _ = Task.Run(() => PlayOnlineTeluguTtsAsync(clean, cts.Token), cts.Token);
+            _onlineQueue.Enqueue(clean);
+            StartOnlinePumpIfNeeded();
             return;
         }
 #endif
@@ -362,15 +396,15 @@ public sealed class OfflineSpeechService : IDisposable
             if (!_spokenNoOfflineTeluguHint)
             {
                 _spokenNoOfflineTeluguHint = true;
-                SpeakViaSapiLocked("Telugu voice pack is not installed for offline audio.");
+                SpeakViaSapiLocked("Telugu voice pack is not installed for offline audio.", interruptPrevious);
             }
             return;
         }
 
-        SpeakViaSapiLocked(clean);
+        SpeakViaSapiLocked(clean, interruptPrevious);
     }
 
-    private void SpeakViaSapiLocked(string line)
+    private void SpeakViaSapiLocked(string line, bool interruptPrevious)
     {
         lock (_lock)
         {
@@ -378,7 +412,8 @@ public sealed class OfflineSpeechService : IDisposable
             try
             {
                 EnsureWorkerLocked();
-                _proc?.StandardInput.WriteLine(line);
+                var payload = interruptPrevious ? line : "__QUEUE__:" + line;
+                _proc?.StandardInput.WriteLine(payload);
                 _proc?.StandardInput.Flush();
             }
             catch (Exception ex)
@@ -390,6 +425,37 @@ public sealed class OfflineSpeechService : IDisposable
     }
 
 #if !NEXPILOT_LOCAL_ONLY
+    private void StartOnlinePumpIfNeeded()
+    {
+        CancellationToken token;
+        lock (_lock)
+        {
+            if (_disposed || _onlinePumpRunning) return;
+            _onlinePumpRunning = true;
+            _onlineTtsCts ??= new CancellationTokenSource();
+            token = _onlineTtsCts.Token;
+        }
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                while (!token.IsCancellationRequested && _onlineQueue.TryDequeue(out var next))
+                {
+                    await PlayOnlineTeluguTtsAsync(next, token);
+                }
+            }
+            finally
+            {
+                lock (_lock)
+                {
+                    _onlinePumpRunning = false;
+                }
+                if (!_disposed && !_onlineQueue.IsEmpty)
+                    StartOnlinePumpIfNeeded();
+            }
+        }, token);
+    }
+
     private async Task PlayOnlineTeluguTtsAsync(string text, CancellationToken ct)
     {
         var chunks = SplitTtsChunks(text, 180);
@@ -456,10 +522,12 @@ public sealed class OfflineSpeechService : IDisposable
 
     private void CancelOnlineTts()
     {
+        while (_onlineQueue.TryDequeue(out _)) { }
         CancellationTokenSource? oldCts;
         WaveOutEvent? oldWave;
         lock (_lock)
         {
+            _onlinePumpRunning = false;
             oldCts = _onlineTtsCts;
             _onlineTtsCts = null;
             oldWave = _onlineWaveOut;
@@ -485,6 +553,7 @@ public sealed class OfflineSpeechService : IDisposable
 
     public void Stop()
     {
+        _speechBusyUntilUtc = DateTimeOffset.MinValue;
 #if !NEXPILOT_LOCAL_ONLY
         CancelOnlineTts();
 #endif
@@ -526,6 +595,14 @@ public sealed class OfflineSpeechService : IDisposable
             "$s.Volume = 100; $s.Rate = 2; " +
             "while ($null -ne ($line = [Console]::In.ReadLine())) { " +
             "if ($line -eq '__STOP__') { $s.SpeakAsyncCancelAll() } " +
+            "elseif ($line.StartsWith('__QUEUE__:')) { " +
+            "$txt = $line.Substring(10); " +
+            "if ($txt.Length -gt 0) { " +
+            "if ($txt -match '[\\u0C00-\\u0C7F]') { " +
+            "if ($teVoice) { try { $s.SelectVoice($teVoice.VoiceInfo.Name); [void]$s.SpeakAsync($txt) } catch {} } " +
+            "} else { " +
+            "if ($enVoice) { try { $s.SelectVoice($enVoice.VoiceInfo.Name) } catch {} }; try { [void]$s.SpeakAsync($txt) } catch {} " +
+            "} } } " +
             "elseif ($line.Length -gt 0) { " +
             "$s.SpeakAsyncCancelAll(); " +
             "if ($line -match '[\\u0C00-\\u0C7F]') { " +

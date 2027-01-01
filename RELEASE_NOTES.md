@@ -1,3 +1,101 @@
+# NexPilot v19.1.0 — Release Notes (PerMonitorV2 DPI Universal Clicking, Realistic Mouse Physics, Warm OCR Worker & Animated Blender VFX)
+
+**Release Date:** 2026-12-31  
+**Publisher:** Nex AI Studio  
+**Platform:** Windows 10 / 11 (64-bit, `win-x64`)  
+**Version Policy:** Increments `+0.1` each release (`19.0` → `19.1` → ... → `19.9` → `20.0`) with a fresh all-in-one `NexPilot-Setup.exe`.
+
+## Download & Verified Checksums (`v19.1.0.0`, `NotSigned`)
+- **All-in-One Installer (`NexPilot-Setup.exe`):** `787,392,056` bytes (`750.92 MB`, bundles `NexPilot.exe`, `FFmpeg 9.1` + `ffprobe`, and `Blender 5.3`) — SHA-256: `45D87965C8A55EFDF29A029FA24F6DF7A6748D5DCCD3D342987486A0541AF7BC`
+- **Standalone App (`NexPilot.exe`):** `76,678,102` bytes (`73.13 MB`, `FileVersion: 19.1.0.0`) — SHA-256: `67F54666A25B2A9EFDCABA3172396EF20B79FDA855A0EBEBEB0763B454B6AEBB`
+
+## What's Fixed & Upgraded in v19.1.0
+- **Universal Accurate Clicking on ALL Laptops (`PerMonitorV2` DPI):**
+  - Added `src/NexPilot.App/app.manifest` (`version="19.1.0.0"`, `asInvoker`), `<ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>` in `NexPilot.App.csproj` (cleanly avoiding WinForms `WFO0003`), and `Win32Interop.TryEnablePerMonitorV2Dpi()` in `static App()` so `CopyFromScreen`, `GetCursorPos`, UIA `BoundingRectangle`, and `SendInput` all share exact physical pixels on **100% / 125% / 150% / 175% / 200%** Windows laptops and multi-monitor setups.
+  - Fixed `CueWindow` physical-pixel tracking (`GetLastTipPhysicalPoint()` and `ToDips()` in `SetPersistentMode`) so the sleek `19×20 px` Skydive cursor always glides from the exact previous physical tip position rather than jumping from DIP coordinates.
+- **Realistic Physical Mouse Clicks (`Win32Interop.cs` & `AssistantController.cs`):**
+  - Upgraded `ClickAtScreenPoint` / `ClickWithRealCursorRestore` with real human hover dwell and press hold (`MOVE → 28ms hover → DOWN → 18ms hold → UP → 16ms settle → restore physical cursor`, wrapped in `RunWithSyntheticMouseGuard` so `UserTakeoverMonitor` never self-pauses).
+  - Updated `MoveHoverAndClickAsync` to use real `ClickWithRealCursorRestore` as the primary click path so Qt/GPU apps (VN Editor, Blender, CapCut, Chrome, Edge, Electron) register every click reliably.
+- **Faster & Sharper Local OCR (`ScreenHelper.cs` & `AssistantController.cs`):**
+  - Replaced cold per-click PowerShell OCR process launches with a persistent warm `Windows.Media.Ocr` worker (`EnsureOcrWorkerLocked` + `RunWarmOcrAsync` serialized via `OcrWorkerGate`, async stderr draining to prevent pipe deadlocks, auto-restart on exit/crash).
+  - Added a `1280px` (`q=85`) sharp OCR retry when the initial `960px` (`q=74`) pass misses small VN Editor or Blender labels.
+- **Animated Blender VFX & All 13 Local Templates Fast-Pathed (`BlenderAutomation.cs` & `AssistantController.cs`):**
+  - Added animated **`vfx`** template (`Vfx_Core` pulse + 3 rotating tilted rings + 18 rising embers, frames `1..120`, Telugu keywords `వీఎఫ్ఎక్స్` / `విఎఫ్ఎక్స్`).
+  - Fast-pathed all 12 named studio templates (`chair`, `vfx`, `car`, `house`, `city`, `tree`, `rocket`, `game_level`, `room`, `dragon`, `humanoid`, `cinematic_title` Ramayana) so they build locally in ~2–4s inside the single live Blender window with `MATERIAL` viewport framing (`BuildViewportFramingSnippet()` also applied to `BuildEditSceneScript()`).
+- **Verification Status:**
+  - **Unit Tests:** **`410/410` passed** (`0` failed, `0` skipped, `-p:TreatWarningsAsErrors=true`, including new `V191UniversalFixesTests`).
+  - **Build & Publish:** `NexPilot.Core`, `NexPilot.App`, and `NexPilot.Installer` built and published with **0 warnings, 0 errors** (`PAYLOAD_REMAINING=0`).
+  - **Proxy JS & Secret Scan:** `node --check` passed on `proxy/api/health.js` and `proxy/api/token.js` (`EXIT=0`); `SECRET_HITS=0` across `git diff`.
+  - **Local Fast-Rule Benchmark (`artifacts/bench_v19_1_live.json`):** **`20/20`** English & Telugu commands resolved locally — avg **`9.0 ms`**, P95 **`17 ms`**, max cold **`34 ms`** (`100% <= 1s`). Hardware detected: `NVIDIA GeForce RTX 3050 6GB Laptop GPU` (`6 GB` VRAM), `15.7 GB` RAM, `135.6 GB` free disk, `16` CPU cores (`ollamaInstalled: false`).
+  - **Real Blender 5.3.1 Smoke Test (`13/13` passed):** `cinematic_title` (`15` meshes, `2` anims), `dragon` (`47`), `humanoid` (`41`, `1` anim), `vfx` (`23`, `22` anims), `chair` (`17`), `car` (`17`), `city` (`17`), `tree` (`13`), `game_level` (`11`), `rocket` (`9`), `room` (`9`), `house` (`8`), `default`/`showcase` (`3`) — every template exited `0` and exported valid `.blend` + `.glb`.
+- **Honest Notes & Known Limits:**
+  - **VN Editor** is a proprietary Microsoft Store app and **cannot** be bundled inside `NexPilot-Setup.exe`; users install VN from Microsoft Store while NexPilot controls it. **FFmpeg 9.1** and **Blender 5.3** **are** bundled inside `Setup.exe`.
+  - Installer is **unsigned (`NotSigned`)** — Windows SmartScreen may show `More info` → `Run anyway`.
+  - Standard local builds embed `runtime.local.json`; review before publishing publicly to GitHub Releases and include GPL/LGPL notices for bundled FFmpeg and Blender.
+  - **Live Desktop Items Still Pending User Verification:** real interactive clicks on 125%/150% DPI laptops (VN Editor, Chrome, Edge, CapCut), live single-window Blender reload GUI test, and live GPU/CPU Ollama token benchmarks (requires Ollama installed locally).
+  - **Live Vercel Proxy Note:** `proxy/api/health.js` and `proxy/api/token.js` version strings are updated to `19.1.0`/`v19.1` locally; live `https://nexpilot-proxy.vercel.app` remains on `18.9.0` until committed/pushed and redeployed.
+
+---
+
+# NexPilot v19.0.0 — Release Notes (Single-Window Live Blender, Sleek Skydive Cursor & Accurate Clicking)
+
+**Release Date:** 2026-12-31  
+**Publisher:** Nex AI Studio  
+**Platform:** Windows 10 / 11 (64-bit, `win-x64`)  
+**Version Policy:** Increments `+0.1` each release (`19.0` → `19.1` → ... → `19.9` → `20.0`) with a fresh all-in-one `NexPilot-Setup.exe`.
+
+## Download & Verified Checksums (`v19.0.0.0`, `NotSigned`)
+- **All-in-One Installer (`NexPilot-Setup.exe`):** `787,388,984` bytes (`750.91 MB`, bundles `NexPilot.exe`, `FFmpeg 9.1` + `ffprobe`, and `Blender 5.3`) — SHA-256: `61E34307202D09FE09018A6D277529F8A71D5F855B4B9B3AF48DEB7CF76605FE`
+- **Standalone App (`NexPilot.exe`):** `76,675,003` bytes (`73.12 MB`, `FileVersion: 19.0.0.0`) — SHA-256: `DD4793546C15C22251BBAC7B89D84DF0B059029F2AAC428D9763CDF8AD644E20`
+
+## What's Fixed & Upgraded in v19.0.0
+- **Blender Single-Window Live Reload & Real Chair Model (`BlenderAutomation.cs` & `BlenderStudioEngine.cs`):**
+  - Fixed `DetectTemplateKind("chair")` (previously fell into `"room"`, creating a table with no chair!). Added a real 17-mesh parametric walnut & cushion **`chair`** model (`Chair_SeatFrame`, `Chair_Cushion`, 4 tapered legs, 3 stretchers, angled stiles, top/mid rails, 3 spindles) verified directly on **Blender 5.3.1**.
+  - Added built-in zero-socket **`nexpilot_live_bridge.py`** timer loaded automatically into the ONE visible Blender window (with `MATERIAL` preview & `view_selected()` framing). All future models build & verify in `--background` first, then live-reload inside that **same open Blender window** — zero duplicate Blender windows/tabs and zero premature success messages!
+- **Splash → Download → Start Flow & Main-Window `•••` Menu (`LaunchWindow.xaml` & `OverlayWindow.xaml`):**
+  - Splash **never** auto-starts the Orb. First run goes Splash → (Login if needed) → **Downloads** → **Start** screen; subsequent runs go Splash → **Start** screen once setup is complete (`HasCompletedResourceSetup()`). Clicking **`Start`** launches the Orb.
+  - Added a real dropdown popup menu to **`•••`** with **`Downloads`**, **`Settings`** (`Advanced — Optional API Keys`), **`Fastest Mode`**, **`Clear annotations`**, **`Docs & Policies`**, **`Show Voice Orb / Typing`**, and **`Quit NexPilot`**. Removed the Settings right-click `ContextMenu` from the Orb.
+- **Sleek Skydive Cursor Size & Tactile Click Animation (`CueWindow.xaml` & `.cs`):**
+  - Reduced cursor arrow from `29×30 px` down to sleek Skydive-matched **`19×20 px`** (`Width="30" Height="30"`, crisp `2.2 px` white border, hotspot `(6,6)`).
+  - Upgraded clicks to a snappy spring press (`1.0 → 0.76 → 1.05 → 1.0`, `190 ms`) + tight concentric sky-blue tap rings (`340 ms`).
+- **Accurate Button Clicking & Zero Tab Misrouting (`UiAutomationHelper.cs`, `ScreenHelper.cs`, `CommandParser.cs`):**
+  - Tightened `FindNamedControlBounds` (`bestScore >= 115`, exact/word-boundary priority, min `12×12 px`), `TryInvokeAtPoint` (`depth < 2`, blocks invoking parent `ToolBar`/`Pane`/`List` containers), and `FindTextBoundsWithWindowsOcrAsync` (whole-word boundaries, score `>= 60`) to stop wrong clicks in VN Editor and browsers.
+  - Expanded English/Telugu/Romanized tab open (`ctrl+t`) and close (`ctrl+w`) commands and guarded `namedTe` so words like `కొత్త`, `న్యూ`, `ఈ`, `పాత`, `క్లోజ్`, `మూసే` never hijack tab switching.
+- **Verification Status:**
+  - **Unit Tests:** **`403/403` passed** (`0` failed, `0` skipped, `-p:TreatWarningsAsErrors=true`, including new `V190FixesTests`).
+  - **Real Blender 5.3.1 Check:** `CHAIR_OK meshes= 17` (`98,941` bytes saved cleanly).
+  - **All-in-One Publish Build:** `NexPilot.Core`, `NexPilot.App`, and `NexPilot.Installer` published with **0 compiler errors and 0 compiler warnings** (`-p:TreatWarningsAsErrors=true`); temp `payload\` cleaned (`PAYLOAD_REMAINING: 0`).
+  - **Prior `v18.9.0` Live Vision & Ollama Streaming Features Preserved:** `AgentLoopService` live vision loop, `UserTakeoverMonitor` instant mouse/key pause, `SentenceStreamSplitter` + FIFO `EnqueueSentence` TTS, barge-in, `StageTimer`, and `--bench-local` (`20/20` local fast rules, `14.8 ms` avg).
+  - **Pending / Distribution Notes:** Installer is unsigned (`NotSigned` — SmartScreen may show `More info` → `Run anyway`). Standard local builds embed `runtime.local.json`; review before uploading publicly to GitHub Releases and include FFmpeg/Blender GPL/LGPL license notices. Live GPU/CPU Ollama token benchmarks require Ollama installed on each machine. Interactive desktop test of VN Editor, Chrome, and live Blender single-window reload is recommended after installing `NexPilot-Setup.exe`.
+
+---
+
+# NexPilot v18.9.0 — Release Notes (Local Ollama, Streaming & Fast Voice Agent)
+
+**Release Date:** 2026-12-31  
+**Publisher:** Nex AI Studio  
+**Platform:** Windows 10 / 11 (64-bit, `win-x64`)
+
+## What's New in v18.9.0 (Live Vision Agent Upgrade — Unit-Tested & Fast-Rule Benchmarked)
+- **Live Vision Computer-Use Loop (`AgentLoopService.cs`):** Parallel UI Automation + downscaled `768 px` JPEG capture sent directly to a vision-capable model (`LocalOllamaClient.StreamVisionChatAsync` first, cloud fallback optional). Returns and executes **one action immediately** (move, click, double-click, drag, scroll, type, hotkey), prefers direct tools (`ffmpeg`, Blender `bpy`, shortcuts), and keeps the Skydive cursor + live label pill visible (`CueWindow.ShowLiveAgentStatus`).
+- **Instant User-Takeover Pause & Sensitive Action Confirmations (`Win32Interop.UserTakeoverMonitor` & `SafetyGuard`):** Dedicated low-level `WH_MOUSE_LL` / `WH_KEYBOARD_LL` monitor (ignores NexPilot's synthetic events) pauses the agent the instant the user moves the real mouse, clicks, or presses `Esc` / `Pause` / `Ctrl+Alt+F12`. Confirmations required before delete, send-message, checkout, or payment actions (English & Telugu).
+- **Dual-Role Ollama Selection & Zero-Key Vision Grounding:** Added `OllamaModelSelector.IsVisionCapable`, `SelectVisionTag`, `BuildVisionCandidateTags`, `LocalOllamaClient.FindScreenTargetAsync`, and `num_gpu` override for CPU-only benchmarking. Warms both the fast text model and best vision model at startup with `keep_alive: "30m"`.
+- **Sentence-by-Sentence Streaming TTS & Voice Barge-In (`SentenceStreamSplitter.cs` & `OfflineSpeechService`):** Speaks each completed sentence via non-cancelling FIFO queue (`EnqueueSentence` / `__QUEUE__:`) while tokens are still streaming (suppressing JSON action lines and markdown). Instant voice barge-in stops speech and cancels generation when the user talks. Distinct Orb animations synced to `Listening`, `Thinking`, and `Speaking`.
+- **Live Browser & Desktop Tool Fix (`proxy/api/token.js` & `supabase/functions/ai-brain/index.ts`):** Added full `LIVE_SYSTEM_INSTRUCTION`, all **28 `functionDeclarations`**, `inputAudioTranscription`, and `outputAudioTranscription` inside `bidiGenerateContentSetup` so `BidiGenerateContentConstrained` no longer refuses browser/app control when no direct Gemini key is set.
+- **Stage-by-Stage Timing Profiler (`StageTimer.cs` & `--bench-local`):** Logs `voice_input`, `intent_detection`, `model_call`, `first_token`, `action_execution`, and `total` ms per command (`[Perf]`), plus `perf report` / `స్పీడ్ రిపోర్ట్` and headless `NexPilot.exe --bench-local <out.json>`.
+- **Latest Verified Standalone Build (`NotSigned`):**
+  - **`NexPilot.exe`:** `76,672,063` bytes (`73.12 MB`, `FileVersion: 18.9.0.0`) — SHA-256: `3E7A0A9CAE9CF6E3B9CA97B64B0C7A5F2310EDEEE8CD269333CE2016D8D1B092`
+  - **Prior All-in-One Installer Note:** Earlier `NexPilot-Setup.exe` (`792,171,576` bytes / `755.47 MB`, SHA-256 `35207BF30423E4D4B4D4326E96A76A6A56A467AE01D0A0DB81B7C1D2740E8F92`) **predates** the `LiveAgentV191` upgrade; rebuild `NexPilot-Setup.exe` with FFmpeg/Blender payloads before publishing the next installer release.
+- **Verification Status:**
+  - **Unit Tests:** **`389/389` passed** (`0` failed, `0` skipped, `-p:TreatWarningsAsErrors=true`, including new `LiveAgentV191Tests`).
+  - **Publish Build:** `NexPilot.Core` & `NexPilot.App` published cleanly with **0 compiler errors and 0 compiler warnings** (`-p:TreatWarningsAsErrors=true`).
+  - **20-Command Local Fast-Rule Benchmark (`--bench-local`):** On `NVIDIA GeForce RTX 3050 6GB Laptop GPU` (`15.7 GB RAM`, `16 cores`, `ollamaInstalled: false`), **`20/20` English & Telugu commands** resolved locally with `0` model calls — avg **`14.8 ms`**, P95 **`15 ms`**, cold max **`131 ms`**, slowest stage `intent_detection` (`100% <= 1 s`).
+  - **Live Proxy (`https://nexpilot-proxy.vercel.app`):** Verified live on `18.9.0` — `GET /api/health` returned `HTTP 200` (`configuredCount: 11`), and `POST /api/token` + `BidiGenerateContentConstrained` WebSocket returned a real `open_app("Google Chrome")` tool call (`1,085 ms`).
+  - **Pending Verification:** Live Ollama GPU (`gemma4:e4b`) and CPU-only (`gemma3:1b`) token benchmarks require Ollama installed on each machine; interactive desktop smoke test of mouse-takeover hook and sentence-queued Telugu/English audio.
+  - **Distribution Notes:** Installer/app are unsigned (`NotSigned`). Standard local builds embed `runtime.local.json`; review before uploading publicly to GitHub Releases and include FFmpeg/Blender GPL/LGPL license notices.
+
+---
+
 # NexPilot v14.0.0 — Release Notes
 
 **Release Date:** 2026-12-26  

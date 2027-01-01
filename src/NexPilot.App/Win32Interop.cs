@@ -106,6 +106,27 @@ public static class Win32Interop
     public static extern bool SetWindowDisplayAffinity(IntPtr hWnd, uint dwAffinity);
 
     [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetProcessDpiAwarenessContext(IntPtr dpiContext);
+
+    /// <summary>
+    /// Ensures PerMonitorV2 DPI awareness before WPF/WinForms windows initialize so
+    /// CopyFromScreen, UIA BoundingRectangle, GetCursorPos, and SendInput share exact physical pixels
+    /// on 100%, 125%, 150%, 175%, and 200% Windows laptops and multi-monitor rigs.
+    /// </summary>
+    public static bool TryEnablePerMonitorV2Dpi()
+    {
+        try
+        {
+            // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = (DPI_AWARENESS_CONTEXT)-4
+            return SetProcessDpiAwarenessContext(new IntPtr(-4));
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
     public static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
 
     [DllImport("user32.dll")]
@@ -143,6 +164,14 @@ public static class Win32Interop
     private const uint SPIF_SENDWININICHANGE = 0x02;
     private const uint SWP_NOZORDER = 0x0004;
     private const uint SWP_SHOWWINDOW = 0x0040;
+    private static int _syntheticMouseGuardDepth;
+
+    public static void RunWithSyntheticMouseGuard(Action action)
+    {
+        Interlocked.Increment(ref _syntheticMouseGuardDepth);
+        try { action(); }
+        finally { Interlocked.Decrement(ref _syntheticMouseGuardDepth); }
+    }
 
     public static bool SetDesktopWallpaper(string imagePath)
     {
@@ -406,8 +435,13 @@ public static class Win32Interop
         };
         uint sent = SendInput(1, [inp], Marshal.SizeOf<INPUT>());
         int sendErr = sent == 1 ? 0 : Marshal.GetLastWin32Error();
-        bool posOk = SetCursorPos(screenX, screenY);
-        int posErr = posOk ? 0 : Marshal.GetLastWin32Error();
+        bool posOk = false;
+        int posErr = 0;
+        RunWithSyntheticMouseGuard(() =>
+        {
+            posOk = SetCursorPos(screenX, screenY);
+            posErr = posOk ? 0 : Marshal.GetLastWin32Error();
+        });
         return (sent, posOk, sendErr != 0 ? sendErr : posErr);
     }
 
@@ -491,34 +525,51 @@ public static class Win32Interop
     public static void ClickWithRealCursorRestore(int screenX, int screenY, string button = "left")
     {
         bool hadOrig = GetCursorPos(out var orig);
-        try
+        RunWithSyntheticMouseGuard(() =>
         {
-            ClickAtScreenPoint(screenX, screenY, button);
-        }
-        finally
-        {
-            if (hadOrig)
-                SetCursorPos(orig.X, orig.Y);
-        }
+            try
+            {
+                ClickAtScreenPoint(screenX, screenY, button);
+                Thread.Sleep(16); // Let Qt/Chromium/VN finish processing WM_MOUSEUP before restoring cursor
+            }
+            finally
+            {
+                if (hadOrig)
+                    SetCursorPos(orig.X, orig.Y);
+            }
+        });
     }
 
     public static void ClickAtScreenPoint(int screenX, int screenY, string button = "left")
     {
         SendMouseMoveAbsolute(screenX, screenY);
+        // Real human hover dwell so Qt/VN Editor, Blender, CapCut, and Chromium register hover before click!
+        Thread.Sleep(28);
         if (button == "right")
         {
-            SendInput(2, [
-                new INPUT { type = INPUT_MOUSE, u = new InputUnion { mi = new MOUSEINPUT { dwFlags = MOUSEEVENTF_RIGHTDOWN, dwExtraInfo = OurTag } } },
-                new INPUT { type = INPUT_MOUSE, u = new InputUnion { mi = new MOUSEINPUT { dwFlags = MOUSEEVENTF_RIGHTUP, dwExtraInfo = OurTag } } }
-            ], Marshal.SizeOf<INPUT>());
+            SendInput(1, [new INPUT { type = INPUT_MOUSE, u = new InputUnion { mi = new MOUSEINPUT { dwFlags = MOUSEEVENTF_RIGHTDOWN, dwExtraInfo = OurTag } } }], Marshal.SizeOf<INPUT>());
+            Thread.Sleep(18);
+            SendInput(1, [new INPUT { type = INPUT_MOUSE, u = new InputUnion { mi = new MOUSEINPUT { dwFlags = MOUSEEVENTF_RIGHTUP, dwExtraInfo = OurTag } } }], Marshal.SizeOf<INPUT>());
             return;
         }
         var down = new INPUT { type = INPUT_MOUSE, u = new InputUnion { mi = new MOUSEINPUT { dwFlags = MOUSEEVENTF_LEFTDOWN, dwExtraInfo = OurTag } } };
         var up = new INPUT { type = INPUT_MOUSE, u = new InputUnion { mi = new MOUSEINPUT { dwFlags = MOUSEEVENTF_LEFTUP, dwExtraInfo = OurTag } } };
         if (button == "double")
-            SendInput(4, [down, up, down, up], Marshal.SizeOf<INPUT>());
+        {
+            SendInput(1, [down], Marshal.SizeOf<INPUT>());
+            Thread.Sleep(18);
+            SendInput(1, [up], Marshal.SizeOf<INPUT>());
+            Thread.Sleep(45);
+            SendInput(1, [down], Marshal.SizeOf<INPUT>());
+            Thread.Sleep(18);
+            SendInput(1, [up], Marshal.SizeOf<INPUT>());
+        }
         else
-            SendInput(2, [down, up], Marshal.SizeOf<INPUT>());
+        {
+            SendInput(1, [down], Marshal.SizeOf<INPUT>());
+            Thread.Sleep(18);
+            SendInput(1, [up], Marshal.SizeOf<INPUT>());
+        }
     }
 
     /// <summary>
@@ -937,5 +988,171 @@ public static class Win32Interop
             sc.IconLocation = iconPath;
         sc.Description = description;
         sc.Save();
+    }
+
+    // ── Live User-Takeover Safety Monitor (WH_MOUSE_LL + WH_KEYBOARD_LL on dedicated pump thread) ──
+    private const int WH_KEYBOARD_LL = 13;
+    private const int WH_MOUSE_LL = 14;
+    private const int WM_QUIT = 0x0012;
+    private const int WM_MOUSEMOVE = 0x0200;
+    private const int WM_LBUTTONDOWN = 0x0201;
+    private const int WM_RBUTTONDOWN = 0x0204;
+    private const int WM_KEYDOWN = 0x0100;
+    private const int WM_SYSKEYDOWN = 0x0104;
+    private const int VK_ESCAPE = 0x1B;
+    private const int VK_PAUSE = 0x13;
+    private const uint LLMHF_INJECTED = 0x00000001;
+    private const uint LLKHF_INJECTED = 0x00000010;
+
+    private delegate IntPtr LowLevelHookProc(int nCode, IntPtr wParam, IntPtr lParam);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MSLLHOOKSTRUCT
+    {
+        public POINT pt;
+        public uint mouseData, flags, time;
+        public UIntPtr dwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct KBDLLHOOKSTRUCT
+    {
+        public uint vkCode, scanCode, flags, time;
+        public UIntPtr dwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MSG
+    {
+        public IntPtr hwnd;
+        public uint message;
+        public IntPtr wParam, lParam;
+        public uint time;
+        public POINT pt;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern IntPtr SetWindowsHookExW(int idHook, LowLevelHookProc lpfn, IntPtr hMod, uint dwThreadId);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool UnhookWindowsHookEx(IntPtr hhk);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern int GetMessageW(out MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax);
+
+    [DllImport("user32.dll")]
+    private static extern bool PostThreadMessageW(uint idThread, uint Msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr GetModuleHandleW(string? lpModuleName);
+
+    /// <summary>
+    /// Active ONLY during an autonomous computer-use loop.
+    /// Instantly invokes onTakeover if the user physically moves the mouse (> thresholdPx),
+    /// clicks a real mouse button, or presses Escape / Pause — ignoring NexPilot's own injected events.
+    /// </summary>
+    public sealed class UserTakeoverMonitor : IDisposable
+    {
+        private readonly Action<string> _onTakeover;
+        private readonly int _thresholdPx;
+        private readonly Thread _thread;
+        private readonly ManualResetEventSlim _ready = new(false);
+        private uint _threadId;
+        private int _triggered;
+        private int _disposed;
+        private POINT _origin;
+        private bool _hasOrigin;
+        private LowLevelHookProc? _mouseProc;
+        private LowLevelHookProc? _keyProc;
+
+        public UserTakeoverMonitor(Action<string> onTakeover, int thresholdPx = 22)
+        {
+            _onTakeover = onTakeover;
+            _thresholdPx = Math.Max(10, thresholdPx);
+            if (GetCursorPos(out var p)) { _origin = p; _hasOrigin = true; }
+            _thread = new Thread(PumpLoop) { IsBackground = true, Name = "NexPilot-TakeoverHook" };
+            _thread.Start();
+            _ready.Wait(TimeSpan.FromMilliseconds(250));
+        }
+
+        private void Trigger(string reason)
+        {
+            if (Interlocked.Exchange(ref _triggered, 1) != 0) return;
+            try { _onTakeover(reason); } catch { }
+        }
+
+        private void PumpLoop()
+        {
+            _threadId = GetCurrentThreadId();
+            var hMod = GetModuleHandleW(null);
+            _mouseProc = (code, wp, lp) =>
+            {
+                if (code >= 0 && Volatile.Read(ref _triggered) == 0 && Volatile.Read(ref _syntheticMouseGuardDepth) == 0)
+                {
+                    int msg = wp.ToInt32();
+                    var ms = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lp);
+                    bool isOurs = (ms.flags & LLMHF_INJECTED) != 0 || ms.dwExtraInfo == OurTag;
+                    if (!isOurs)
+                    {
+                        if (msg is WM_LBUTTONDOWN or WM_RBUTTONDOWN)
+                        {
+                            Trigger("Paused because you clicked the mouse.");
+                        }
+                        else if (msg == WM_MOUSEMOVE)
+                        {
+                            if (!_hasOrigin) { _origin = ms.pt; _hasOrigin = true; }
+                            else if (Math.Abs(ms.pt.X - _origin.X) > _thresholdPx || Math.Abs(ms.pt.Y - _origin.Y) > _thresholdPx)
+                            {
+                                Trigger("Paused because you moved the mouse.");
+                            }
+                        }
+                    }
+                }
+                return CallNextHookEx(IntPtr.Zero, code, wp, lp);
+            };
+
+            _keyProc = (code, wp, lp) =>
+            {
+                if (code >= 0 && Volatile.Read(ref _triggered) == 0)
+                {
+                    int msg = wp.ToInt32();
+                    if (msg is WM_KEYDOWN or WM_SYSKEYDOWN)
+                    {
+                        var kb = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lp);
+                        bool isOurs = (kb.flags & LLKHF_INJECTED) != 0 || kb.dwExtraInfo == OurTag;
+                        if (!isOurs && (kb.vkCode == VK_ESCAPE || kb.vkCode == VK_PAUSE))
+                            Trigger("Paused because you pressed a stop key.");
+                    }
+                }
+                return CallNextHookEx(IntPtr.Zero, code, wp, lp);
+            };
+
+            IntPtr hMouse = IntPtr.Zero;
+            IntPtr hKey = IntPtr.Zero;
+            try
+            {
+                hMouse = SetWindowsHookExW(WH_MOUSE_LL, _mouseProc, hMod, 0);
+                hKey = SetWindowsHookExW(WH_KEYBOARD_LL, _keyProc, hMod, 0);
+                _ready.Set();
+                while (Volatile.Read(ref _disposed) == 0 && GetMessageW(out _, IntPtr.Zero, 0, 0) > 0) { }
+            }
+            catch { _ready.Set(); }
+            finally
+            {
+                if (hMouse != IntPtr.Zero) UnhookWindowsHookEx(hMouse);
+                if (hKey != IntPtr.Zero) UnhookWindowsHookEx(hKey);
+            }
+        }
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            if (_threadId != 0) PostThreadMessageW(_threadId, WM_QUIT, IntPtr.Zero, IntPtr.Zero);
+            try { _thread.Join(200); } catch { }
+            _ready.Dispose();
+        }
     }
 }
